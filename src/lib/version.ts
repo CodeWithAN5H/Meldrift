@@ -3,7 +3,7 @@
  * Kept in sync with package.json / tauri.conf.json / Cargo.toml by
  * scripts/check-version.mjs (run in CI).
  */
-export const APP_VERSION = '0.7.0-alpha.1';
+export const APP_VERSION = '0.7.1-alpha.1';
 
 export type ReleaseChannel = 'Alpha' | 'Beta' | 'Stable';
 
