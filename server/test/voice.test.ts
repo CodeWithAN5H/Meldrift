@@ -46,7 +46,9 @@ function startServer(options: ServiceOptions = {}) {
 }
 
 beforeAll(() => {
-  const harness = startServer({ authBurst: 1000 });
+  // The room cap is raised here so the independent voice cap can be exercised;
+  // production defaults to three people per group.
+  const harness = startServer({ authBurst: 1000, maxRoomMembers: 5 });
   service = harness.service;
   server = harness.server;
   base = harness.base;
@@ -146,7 +148,7 @@ describe('voice ICE configuration', () => {
     const user = await registerUser('Player One');
     const config = await api('/api/voice/ice', {}, user.token);
     expect(config.status).toBe(200);
-    expect(config.data.maxParticipants).toBe(8);
+    expect(config.data.maxParticipants).toBe(3);
     expect(config.data.iceServers[0].urls).toEqual(['stun:stun.l.google.com:19302']);
     expect(config.data.iceServers).toHaveLength(1);
   });
@@ -566,7 +568,7 @@ describe('voice state, leaving and cleanup', () => {
     guestSocket.close();
   });
 
-  it('enforces the eight-participant mesh cap', async () => {
+  it('enforces the three-person voice cap', async () => {
     const host = await registerUser('Host');
     const room = await createRoom(host.token);
     const hostSocket = await connect(host.token);
@@ -575,7 +577,7 @@ describe('voice state, leaving and cleanup', () => {
     await voiceJoined(hostSocket);
 
     const sockets: Socket[] = [];
-    for (let index = 0; index < 7; index += 1) {
+    for (let index = 0; index < 2; index += 1) {
       const user = await registerUser(`P${index}`);
       await joinRoom(user.token, room.inviteCode);
       const socket = await connect(user.token);
@@ -585,16 +587,16 @@ describe('voice state, leaving and cleanup', () => {
       sockets.push(socket);
     }
 
-    const ninth = await registerUser('Ninth');
-    await joinRoom(ninth.token, room.inviteCode);
-    const ninthSocket = await connect(ninth.token);
-    await waitFor(ninthSocket.events, (event) => event.t === 'ready');
-    ninthSocket.send({ t: 'voice.join', roomId: room.id });
-    const full = await waitFor(ninthSocket.events, (event) => event.t === 'voice.error');
-    expect(full.t === 'voice.error' && full.error).toContain('hold 8');
+    const extra = await registerUser('Extra');
+    await joinRoom(extra.token, room.inviteCode);
+    const extraSocket = await connect(extra.token);
+    await waitFor(extraSocket.events, (event) => event.t === 'ready');
+    extraSocket.send({ t: 'voice.join', roomId: room.id });
+    const full = await waitFor(extraSocket.events, (event) => event.t === 'voice.error');
+    expect(full.t === 'voice.error' && full.error).toContain('hold 3');
 
     hostSocket.close();
-    ninthSocket.close();
+    extraSocket.close();
     for (const socket of sockets) socket.close();
   }, 20_000);
 });

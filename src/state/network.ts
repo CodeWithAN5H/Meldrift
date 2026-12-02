@@ -8,6 +8,7 @@ import type {
   RoomMemberView,
   ServerEvent,
 } from '@shared/protocol';
+import { isProtocolCompatible, protocolMismatchMessage, type ServerCapabilitiesView } from '@shared/contract';
 import { port } from '@/lib/ipc';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
@@ -49,6 +50,8 @@ export interface AuthResult {
 interface NetworkState {
   status: NetworkStatus;
   serverUrl: string;
+  /** What the connected server promised; null until a contract handshake ran. */
+  capabilities: ServerCapabilitiesView | null;
   user: PublicUser | null;
   error: string | null;
   busy: boolean;
@@ -75,6 +78,7 @@ let token: string | null = null;
 let initializing = false;
 let activeServer = '';
 let iceServers: IceServerView[] = [];
+let iceTimer: ReturnType<typeof setTimeout> | null = null;
 let probeTimer: ReturnType<typeof setTimeout> | null = null;
 let probing = false;
 /** peerId → conversationId, so DMs keep using the friend id as their scope. */
@@ -93,6 +97,7 @@ function requireToken(): string {
 export const useNetwork = create<NetworkState>((set, get) => ({
   status: 'signed-out',
   serverUrl: '',
+  capabilities: null,
   user: null,
   error: null,
   busy: false,
@@ -194,6 +199,7 @@ export const useNetwork = create<NetworkState>((set, get) => ({
     set({
       status: 'signed-out',
       user: null,
+      capabilities: null,
       requests: [],
       presence: {},
       members: {},
@@ -296,6 +302,7 @@ async function expireSession(): Promise<void> {
   useNetwork.setState({
     status: 'signed-out',
     user: null,
+    capabilities: null,
     error: 'Your session expired. Sign in again.',
     requests: [],
     presence: {},
@@ -311,6 +318,8 @@ async function expireSession(): Promise<void> {
 function clearInternal(): void {
   setRemoteAdapter(null);
   setVoiceTransport(null);
+  if (iceTimer) clearTimeout(iceTimer);
+  iceTimer = null;
   token = null;
   activeServer = '';
   iceServers = [];
@@ -327,6 +336,33 @@ function installVoiceTransport(selfId: string): void {
   });
 }
 
+/**
+ * ICE configuration is fetched while signed in and refreshed before a
+ * short-lived TURN credential expires. Peers that already exist keep the
+ * configuration they were created with; the next connection (reconnect, new
+ * participant) uses the fresh one, so an expired credential cannot be reused.
+ */
+async function loadIce(serverUrl: string, authToken: string, selfId: string): Promise<void> {
+  try {
+    const config = await signalingApi.voiceConfig(serverUrl, authToken);
+    iceServers = config.iceServers;
+    installVoiceTransport(selfId);
+    if (iceTimer) clearTimeout(iceTimer);
+    iceTimer = null;
+    if (config.expiresAt) {
+      const delay = Math.max(30_000, config.expiresAt - Date.now() - 120_000);
+      iceTimer = setTimeout(() => {
+        iceTimer = null;
+        if (token && activeServer) void loadIce(activeServer, token, selfId);
+      }, delay);
+    }
+  } catch {
+    // A server without ICE configuration still works on a LAN.
+    iceServers = [];
+    installVoiceTransport(selfId);
+  }
+}
+
 async function establish(serverUrl: string, authToken: string, hintUser?: PublicUser): Promise<void> {
   // Also covers a session stored by an older build: never send a bearer token
   // to a public plain-http server. Loopback and private LAN remain allowed.
@@ -336,6 +372,14 @@ async function establish(serverUrl: string, authToken: string, hintUser?: Public
   useNetwork.setState({ error: null, status: 'connecting', serverUrl, user: hintUser ?? null });
 
   try {
+    // Contract handshake first: a server on another protocol version is
+    // reported plainly instead of failing later in an obscure way.
+    const capabilities = await signalingApi.capabilities(serverUrl);
+    if (!isProtocolCompatible(capabilities.protocol)) {
+      throw new ApiError(protocolMismatchMessage(capabilities.protocol), 0);
+    }
+    useNetwork.setState({ capabilities });
+
     const data = await signalingApi.bootstrap(serverUrl, authToken);
     applyBootstrap(data);
     connectSocket(serverUrl, authToken);
@@ -343,15 +387,7 @@ async function establish(serverUrl: string, authToken: string, hintUser?: Public
     useNetwork.setState({ user: data.user, status: 'connecting' });
     installVoiceTransport(data.user.id);
     // ICE configuration is optional: voice still works on a LAN without STUN.
-    void signalingApi
-      .voiceConfig(serverUrl, authToken)
-      .then((config) => {
-        iceServers = config.iceServers;
-        installVoiceTransport(data.user.id);
-      })
-      .catch(() => {
-        iceServers = [];
-      });
+    void loadIce(serverUrl, authToken, data.user.id);
     try {
       await port.saveSession({ serverUrl, token: authToken, user: data.user });
     } catch {

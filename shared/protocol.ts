@@ -163,15 +163,27 @@ export interface ApiError {
   code?: string;
 }
 
+/* ---- Group size --------------------------------------------------------- */
+
+/**
+ * A group is at most three people, host included. This is a product decision,
+ * not a hint: every adapter enforces it on room membership, and voice,
+ * spectators and control are bounded by it because they all require
+ * membership. Operators can raise the room cap in server configuration;
+ * `GET /api/capabilities` reports the effective numbers, and those are
+ * authoritative over these defaults.
+ */
+export const ROOM_MAX_MEMBERS = 3;
+
 /* ---- Voice (M3) -------------------------------------------------------- */
 
 /**
  * Room voice is a peer-to-peer mesh: every participant encodes one Opus
- * stream per other participant. Eight people is 7 upstream streams (~40 kbps
- * each), which is the point where a mesh stops being reasonable without an
- * SFU. The server enforces this cap so clients cannot exceed it.
+ * stream per other participant. Three people is two upstream streams (~40
+ * kbps each); a mesh past a handful is the wrong shape without an SFU. The
+ * server enforces this cap so clients cannot exceed it.
  */
-export const VOICE_MAX_PARTICIPANTS = 8;
+export const VOICE_MAX_PARTICIPANTS = ROOM_MAX_MEMBERS;
 export const VOICE_MAX_SDP_LENGTH = 60_000;
 export const VOICE_MAX_CANDIDATE_LENGTH = 2_000;
 /** Signaling (SDP + ICE) is chattier than chat, but still bounded. */
@@ -201,10 +213,15 @@ export interface IceServerView {
   credential?: string;
 }
 
-/** Returned to signed-in clients only; TURN credentials never go public. */
+/**
+ * Returned to signed-in clients only; TURN credentials never go public.
+ * `expiresAt` is present when the server minted a short-lived TURN credential;
+ * the client refetches before it lapses rather than reusing a dead credential.
+ */
 export interface VoiceConfigView {
   iceServers: IceServerView[];
   maxParticipants: number;
+  expiresAt?: number;
 }
 
 export type VoiceSignalEvent =
@@ -222,10 +239,10 @@ export type VoiceServerSignalEvent =
 /**
  * The host sends one video stream to each viewer (a host→viewer mesh), on the
  * same peer-to-peer path as voice but on a separate RTCPeerConnection per
- * viewer. Four viewers keeps a 1080p host upload near 12–16 Mbps; beyond that
- * an SFU is required.
+ * viewer. In a three-person group the host has two potential viewers, so two
+ * 1080p encodes is the worst case; beyond that an SFU is required.
  */
-export const STREAM_MAX_VIEWERS = 4;
+export const STREAM_MAX_VIEWERS = ROOM_MAX_MEMBERS - 1;
 export const STREAM_MAX_SDP_LENGTH = 60_000;
 export const STREAM_MAX_CANDIDATE_LENGTH = 2_000;
 /** SDP + ICE for every viewer, bounded per socket. */
@@ -267,7 +284,7 @@ export type StreamServerSignalEvent =
  * the host approves each grant explicitly, so the queue is a request list,
  * not an automatic baton pass.
  */
-export const CONTROL_MAX_QUEUE = 8;
+export const CONTROL_MAX_QUEUE = ROOM_MAX_MEMBERS - 1;
 export const CONTROL_MAX_TARGET_LABEL = 120;
 export const CONTROL_MAX_SDP_LENGTH = 60_000;
 export const CONTROL_MAX_CANDIDATE_LENGTH = 2_000;

@@ -21,11 +21,13 @@ describe('server addresses', () => {
     expect(() => normalizeServerUrl('ftp://example.com')).toThrow();
   });
 
-  it('derives the socket URL and carries the token', () => {
+  it('derives the socket URL, carries the token and states the protocol version', () => {
     expect(websocketUrl('http://127.0.0.1:8787', 'abc 123')).toBe(
-      'ws://127.0.0.1:8787/ws?token=abc+123',
+      'ws://127.0.0.1:8787/ws?token=abc+123&protocol=1',
     );
-    expect(websocketUrl('https://example.com', 'abc')).toBe('wss://example.com/ws?token=abc');
+    expect(websocketUrl('https://example.com', 'abc')).toBe(
+      'wss://example.com/ws?token=abc&protocol=1',
+    );
   });
 });
 

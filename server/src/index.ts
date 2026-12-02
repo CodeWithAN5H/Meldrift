@@ -17,10 +17,17 @@ import { SignalingService, type SocketData } from './app';
                             default stun:stun.l.google.com:19302
      MELDRIFT_TURN_URLS     comma-separated turn:/turns: URLs (none by default)
      MELDRIFT_TURN_USERNAME TURN username (pair with a credential)
-     MELDRIFT_TURN_CREDENTIAL TURN password or static-auth-secret credential
+     MELDRIFT_TURN_CREDENTIAL TURN password for that username
+     MELDRIFT_TURN_SECRET   coturn static-auth-secret; preferred, because each
+                            response mints a short-lived credential instead
+     MELDRIFT_TURN_TTL_SECONDS  lifetime of a minted credential (1h default)
 
    Without TURN, two peers behind symmetric NATs cannot connect. Relaying is
    the operator's cost; see docs/VOICE.md.
+
+   Group size:
+     MELDRIFT_MAX_ROOM_MEMBERS   people per room, host included (default 3).
+                                 This also bounds voice, spectators and control.
    -------------------------------------------------------------------------- */
 
 const port = Number(process.env.MELDRIFT_PORT ?? 8787);
@@ -38,11 +45,18 @@ function urlList(value: string | undefined): string[] | undefined {
 mkdirSync(dirname(dataPath), { recursive: true });
 const service = new SignalingService(dataPath, {
   trustProxy: process.env.MELDRIFT_TRUST_PROXY === '1',
+  maxRoomMembers: process.env.MELDRIFT_MAX_ROOM_MEMBERS
+    ? Number(process.env.MELDRIFT_MAX_ROOM_MEMBERS)
+    : undefined,
   voice: {
     stunUrls: urlList(process.env.MELDRIFT_STUN_URLS),
     turnUrls: urlList(process.env.MELDRIFT_TURN_URLS),
     turnUsername: process.env.MELDRIFT_TURN_USERNAME || undefined,
     turnCredential: process.env.MELDRIFT_TURN_CREDENTIAL || undefined,
+    turnSecret: process.env.MELDRIFT_TURN_SECRET || undefined,
+    turnTtlSeconds: process.env.MELDRIFT_TURN_TTL_SECONDS
+      ? Number(process.env.MELDRIFT_TURN_TTL_SECONDS)
+      : undefined,
   },
 });
 
@@ -74,6 +88,9 @@ const server = Bun.serve<SocketData>({
 
 console.log(`Meldrift signaling listening on http://${server.hostname}:${server.port}`);
 console.log(`Database: ${dataPath}`);
+console.log(
+  `Groups: up to ${service.maxRoomMembers} people · TURN: ${service.turnStatus().mode}`,
+);
 
 function shutdown(): void {
   console.log('Shutting down Meldrift signaling…');

@@ -10,6 +10,7 @@ import {
   CONTROL_SIGNAL_WINDOW_MS,
   MAX_MESSAGE_LENGTH,
   PROTOCOL_VERSION,
+  ROOM_MAX_MEMBERS,
   STREAM_MAX_CANDIDATE_LENGTH,
   STREAM_MAX_SDP_LENGTH,
   STREAM_MAX_VIEWERS,
@@ -47,8 +48,15 @@ import {
   type VoiceIceCandidate,
   type VoiceParticipantView,
 } from '../../shared/protocol';
+import {
+  CONTRACT_VERSION,
+  type ErrorCode,
+  type ServerCapabilitiesView,
+  type TurnStatusView,
+} from '../../shared/contract';
 import { AuthError, createSession, hashPassword, revokeSession, toPublicUser, tokenFromRequest, userForToken, validateCredentials, verifyPassword } from './auth';
 import { makeInviteCode, openDatabase, orderedPair, type MessageRow, type RoomRow, type UserRow } from './db';
+import { clampTurnTtl, shortLivedTurnCredential } from './turn';
 
 export interface SocketData {
   userId: string;
@@ -70,8 +78,13 @@ export interface VoiceOptions {
   stunUrls?: string[];
   /** turn:/turns: URLs; credentials are only sent to signed-in clients. */
   turnUrls?: string[];
+  /** Static credential pair (coturn user/password). */
   turnUsername?: string;
   turnCredential?: string;
+  /** coturn `static-auth-secret`; when set, credentials are minted per request. */
+  turnSecret?: string;
+  /** Lifetime of a minted credential. Clamped by `clampTurnTtl`. */
+  turnTtlSeconds?: number;
 }
 
 interface VoiceMember {
@@ -154,6 +167,12 @@ export interface ServiceOptions {
   trustProxy?: boolean;
   /** STUN/TURN configuration advertised through GET /api/voice/ice. */
   voice?: VoiceOptions;
+  /**
+   * People per group, host included. Defaults to ROOM_MAX_MEMBERS and bounds
+   * voice, spectators and control participants too. Deliberately server-side:
+   * a client cannot raise it.
+   */
+  maxRoomMembers?: number;
 }
 
 function asUser(row: UserRow): PublicUser {
@@ -162,6 +181,8 @@ function asUser(row: UserRow): PublicUser {
 
 export class SignalingService {
   readonly db: Database;
+  /** Effective group cap for this deployment, reported through capabilities. */
+  readonly maxRoomMembers: number;
   private sockets = new Map<string, Set<AuthedSocket>>();
   private authAttempts = new Map<string, { count: number; resetAt: number }>();
   /** roomId → userId → voice membership. Voice is live state, never persisted. */
@@ -177,6 +198,17 @@ export class SignalingService {
     private readonly options: ServiceOptions = {},
   ) {
     this.db = openDatabase(dbPath);
+    const configured = Math.trunc(this.options.maxRoomMembers ?? ROOM_MAX_MEMBERS);
+    this.maxRoomMembers = Math.max(1, Math.min(32, Number.isFinite(configured) ? configured : ROOM_MAX_MEMBERS));
+  }
+
+  /** Spectators are everyone except the host. */
+  get maxStreamViewers(): number {
+    return Math.min(STREAM_MAX_VIEWERS, Math.max(0, this.maxRoomMembers - 1));
+  }
+
+  get maxVoiceParticipants(): number {
+    return Math.min(VOICE_MAX_PARTICIPANTS, this.maxRoomMembers);
   }
 
   close(): void {
@@ -202,8 +234,13 @@ export class SignalingService {
     });
   }
 
-  private fail(message: string, status = 400, origin: string | null = null): Response {
-    return this.json({ error: message }, status, origin);
+  private fail(
+    message: string,
+    status = 400,
+    origin: string | null = null,
+    code?: ErrorCode,
+  ): Response {
+    return this.json(code ? { error: message, code } : { error: message }, status, origin);
   }
 
   private readonly startedAt = Date.now();
@@ -257,14 +294,22 @@ export class SignalingService {
       return this.json(
         {
           ok: true,
+          contract: CONTRACT_VERSION,
           protocol: PROTOCOL_VERSION,
           name: 'meldrift-signaling',
+          provider: 'bun',
           version: process.env.MELDRIFT_VERSION ?? 'dev',
           uptimeMs: Date.now() - this.startedAt,
         },
         200,
         origin,
       );
+    }
+
+    // The contract handshake is public: a client must be able to tell an
+    // incompatible or foreign server apart before it asks for a password.
+    if (method === 'GET' && path === '/api/capabilities') {
+      return this.json(this.capabilities(), 200, origin);
     }
 
     if (method === 'POST' && path === '/api/auth/register') {
@@ -288,7 +333,7 @@ export class SignalingService {
       return this.json(this.bootstrap(user), 200, origin);
     }
     if (method === 'GET' && path === '/api/voice/ice') {
-      return this.json(this.voiceConfig(), 200, origin);
+      return this.json(this.voiceConfig(user.id), 200, origin);
     }
     if (method === 'POST' && path === '/api/rooms') {
       return this.createRoom(request, user, origin);
@@ -641,6 +686,19 @@ export class SignalingService {
       .query('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?')
       .get(row.id, user.id);
     if (!membership) {
+      // Group size is a server rule, not a UI hint. A code cannot be used to
+      // push a room past its cap, even by a client that ignores the UI.
+      const count = this.db
+        .query('SELECT COUNT(*) AS n FROM room_members WHERE room_id = ?')
+        .get(row.id) as { n: number };
+      if (count.n >= this.maxRoomMembers) {
+        return this.fail(
+          `This room is full (${this.maxRoomMembers} people, host included)`,
+          409,
+          origin,
+          'room_full',
+        );
+      }
       this.db
         .query('INSERT INTO room_members (room_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)')
         .run(row.id, user.id, 'member', Date.now());
@@ -849,21 +907,109 @@ export class SignalingService {
    * relay credential, so it is never served without authentication. Self-hosters
    * can rotate it by restarting the service with new environment variables.
    */
-  voiceConfig(): VoiceConfigView {
+  voiceConfig(userId: string): VoiceConfigView {
     const stun = validIceUrls(this.options.voice?.stunUrls);
     const turn = validIceUrls(this.options.voice?.turnUrls);
     const iceServers: VoiceConfigView['iceServers'] = [];
     iceServers.push({ urls: stun.length > 0 ? stun : DEFAULT_STUN_URLS });
+
+    let expiresAt: number | undefined;
     if (turn.length > 0) {
-      iceServers.push({
-        urls: turn,
-        ...(this.options.voice?.turnUsername ? { username: this.options.voice.turnUsername } : {}),
-        ...(this.options.voice?.turnCredential
-          ? { credential: this.options.voice.turnCredential }
-          : {}),
-      });
+      const secret = this.options.voice?.turnSecret;
+      if (secret) {
+        // Per-request credential: a leaked response stops working at expiry.
+        const minted = shortLivedTurnCredential(
+          secret,
+          userId,
+          this.options.voice?.turnTtlSeconds ?? 0,
+        );
+        iceServers.push({ urls: turn, username: minted.username, credential: minted.credential });
+        expiresAt = minted.expiresAt;
+      } else {
+        iceServers.push({
+          urls: turn,
+          ...(this.options.voice?.turnUsername ? { username: this.options.voice.turnUsername } : {}),
+          ...(this.options.voice?.turnCredential
+            ? { credential: this.options.voice.turnCredential }
+            : {}),
+        });
+      }
     }
-    return { iceServers, maxParticipants: VOICE_MAX_PARTICIPANTS };
+    return {
+      iceServers,
+      maxParticipants: this.maxVoiceParticipants,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+    };
+  }
+
+  /**
+   * What this deployment actually implements. The client uses it instead of
+   * hardcoding limits, and a provider adapter reports its own numbers here.
+   */
+  capabilities(): ServerCapabilitiesView {
+    return {
+      name: 'meldrift-signaling',
+      contract: CONTRACT_VERSION,
+      protocol: PROTOCOL_VERSION,
+      provider: 'bun',
+      version: process.env.MELDRIFT_VERSION ?? 'dev',
+      features: {
+        chat: true,
+        directMessages: true,
+        friends: true,
+        presence: true,
+        invitations: true,
+        voice: true,
+        streaming: true,
+        remoteControl: true,
+      },
+      limits: {
+        maxRoomMembers: this.maxRoomMembers,
+        maxVoiceParticipants: this.maxVoiceParticipants,
+        maxStreamViewers: this.maxStreamViewers,
+        maxControlQueue: CONTROL_MAX_QUEUE,
+        maxMessageLength: MAX_MESSAGE_LENGTH,
+      },
+      turn: this.turnStatus(),
+    };
+  }
+
+  /** TURN state for diagnostics. Never includes the secret or a credential. */
+  turnStatus(): TurnStatusView {
+    const turn = validIceUrls(this.options.voice?.turnUrls);
+    if (turn.length === 0) {
+      return {
+        enabled: false,
+        mode: 'none',
+        provider: null,
+        ttlSeconds: null,
+        reason: 'No TURN relay is configured, so only direct connections are attempted.',
+      };
+    }
+    if (this.options.voice?.turnSecret) {
+      return {
+        enabled: true,
+        mode: 'short-lived',
+        provider: 'custom',
+        ttlSeconds: clampTurnTtl(this.options.voice.turnTtlSeconds),
+      };
+    }
+    if (this.options.voice?.turnUsername && this.options.voice?.turnCredential) {
+      return {
+        enabled: true,
+        mode: 'static',
+        provider: 'custom',
+        ttlSeconds: null,
+        reason: 'Static TURN credentials; rotate them by restarting with new values.',
+      };
+    }
+    return {
+      enabled: false,
+      mode: 'none',
+      provider: null,
+      ttlSeconds: null,
+      reason: 'TURN URLs are configured without credentials, so no relay is advertised.',
+    };
   }
 
   /**
@@ -903,11 +1049,11 @@ export class SignalingService {
 
     const existing = members.get(userId);
     const user = this.db.query('SELECT * FROM users WHERE id = ?').get(userId) as UserRow;
-    if (!existing && members.size >= VOICE_MAX_PARTICIPANTS) {
+    if (!existing && members.size >= this.maxVoiceParticipants) {
       this.send(socket, {
         t: 'voice.error',
         roomId,
-        error: `Voice channels hold ${VOICE_MAX_PARTICIPANTS} people in this build`,
+        error: `Voice channels hold ${this.maxVoiceParticipants} people in this build`,
       });
       return;
     }
@@ -1221,11 +1367,11 @@ export class SignalingService {
       });
       return;
     }
-    if (!existing && session.viewers.size >= STREAM_MAX_VIEWERS) {
+    if (!existing && session.viewers.size >= this.maxStreamViewers) {
       this.send(socket, {
         t: 'stream.error',
         roomId,
-        error: `This stream is full (${STREAM_MAX_VIEWERS} viewers)`,
+        error: `This stream is full (${this.maxStreamViewers} viewers)`,
       });
       return;
     }

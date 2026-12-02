@@ -47,7 +47,8 @@ Only the room host can enable, approve, reject, revoke or disable control. The
 server derives the host from the room record and the stream session, never from
 a client-supplied role. A viewer can only affect its own request or grant.
 
-The queue is first-in, first-out and capped at eight pending requests. The host
+The queue is first-in, first-out and capped at two pending requests (everyone
+else in a three-person group). The host
 can approve any queued player, not only the head, skip a request, or turn
 control off entirely. Approving a second player revokes the first grant in the
 same server action, so two controllers never overlap.

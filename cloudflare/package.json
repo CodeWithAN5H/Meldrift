@@ -1,0 +1,20 @@
+{
+  "name": "meldrift-cloudflare",
+  "private": true,
+  "version": "0.7.1-alpha.1",
+  "type": "module",
+  "description": "Cloudflare adapter for the Meldrift server contract: Workers, Durable Objects, D1 and optional Realtime TURN.",
+  "scripts": {
+    "dev": "wrangler dev --port 8788",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "db:migrate:local": "wrangler d1 migrations apply meldrift --local",
+    "db:migrate": "wrangler d1 migrations apply meldrift --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250620.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.42.0"
+  }
+}

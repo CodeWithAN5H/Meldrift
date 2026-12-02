@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import type { Server } from 'bun';
 import type { ServerEvent } from '../../shared/protocol';
 import { SignalingService, type ServiceOptions, type SocketData } from '../src/app';
+import { apiOn, connectTo, registerUserOn } from './harness';
 
 /* Game streaming signaling tests. Like the API and voice suites these use a
    real HTTP + WebSocket server and in-memory SQLite; SDP/ICE are opaque strings
@@ -288,35 +289,55 @@ describe('stream viewers and routing', () => {
     guestSocket.close();
   });
 
-  it('enforces the four-viewer cap and rejects the host watching its own stream', async () => {
-    const host = await registerUser('Cap Host');
-    const room = await createRoom(host.token);
-    const guests = [];
-    for (let index = 0; index < 5; index += 1) {
-      const guest = await registerUser(`Viewer ${index + 1}`);
-      await joinRoom(guest.token, room.inviteCode);
-      guests.push({ ...guest, socket: await connect(guest.token) });
+  it('enforces the viewer cap and rejects the host watching its own stream', async () => {
+    // This server allows a larger room so the spectator cap can be reached
+    // independently of the room cap; production groups are three people.
+    const wide = startServer({ authBurst: 1000, maxRoomMembers: 4 });
+    try {
+      const wideApi = apiOn(wide.base);
+      const host = await registerUserOn(wide.base, 'Cap Host');
+      const createdResponse = await wideApi(
+        '/api/rooms',
+        { method: 'POST', body: JSON.stringify({ name: 'Cap room', kind: 'game' }) },
+        host.token,
+      );
+      const created = createdResponse.data as { id: string; inviteCode: string };
+      const guests: Array<{ socket: Awaited<ReturnType<typeof connectTo>> }> = [];
+      for (let index = 0; index < 3; index += 1) {
+        const guest = await registerUserOn(wide.base, `Viewer ${index + 1}`);
+        await wideApi(
+          '/api/rooms/join',
+          { method: 'POST', body: JSON.stringify({ code: created.inviteCode }) },
+          guest.token,
+        );
+        guests.push({ socket: await connectTo(wide.wsBase, guest.token) });
+      }
+      const hostSocket = await connectTo(wide.wsBase, host.token);
+      hostSocket.send({ t: 'stream.start', roomId: created.id, mode: 'window', preset: 'auto' });
+      await waitFor(hostSocket.events, (event) => event.t === 'stream.started');
+
+      hostSocket.send({ t: 'stream.watch', roomId: created.id });
+      const selfError = await waitFor(hostSocket.events, (event) => event.t === 'stream.error');
+      expect(selfError.t === 'stream.error' && selfError.error).toContain('hosting');
+
+      for (const guest of guests.slice(0, 2)) {
+        guest.socket.events.length = 0;
+        guest.socket.send({ t: 'stream.watch', roomId: created.id });
+        await waitFor(guest.socket.events, (event) => event.t === 'stream.started');
+      }
+      guests[2].socket.events.length = 0;
+      guests[2].socket.send({ t: 'stream.watch', roomId: created.id });
+      const error = await waitFor(
+        guests[2].socket.events,
+        (event) => event.t === 'stream.error',
+      );
+      expect(error.t === 'stream.error' && error.error).toContain('full');
+
+      hostSocket.close();
+      for (const guest of guests) guest.socket.close();
+    } finally {
+      wide.stop();
     }
-    const hostSocket = await connect(host.token);
-    hostSocket.send({ t: 'stream.start', roomId: room.id, mode: 'window', preset: 'auto' });
-    await streamStarted(hostSocket);
-
-    hostSocket.send({ t: 'stream.watch', roomId: room.id });
-    const selfError = await streamError(hostSocket);
-    expect(selfError.t === 'stream.error' && selfError.error).toContain('hosting');
-
-    for (const guest of guests.slice(0, 4)) {
-      guest.socket.events.length = 0;
-      guest.socket.send({ t: 'stream.watch', roomId: room.id });
-      await streamStarted(guest.socket);
-    }
-    guests[4].socket.events.length = 0;
-    guests[4].socket.send({ t: 'stream.watch', roomId: room.id });
-    const error = await streamError(guests[4].socket);
-    expect(error.t === 'stream.error' && error.error).toContain('full');
-
-    hostSocket.close();
-    for (const guest of guests) guest.socket.close();
   });
 
   it('relays offer, answer and ICE only between the host and its viewers', async () => {

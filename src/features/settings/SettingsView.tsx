@@ -22,6 +22,7 @@ import { AVATAR_COLORS, vars, type ServerMode } from '@/lib/model';
 import { DISPLAY_NAME_PLACEHOLDER, USERNAME_PLACEHOLDER } from '@/lib/profileText';
 import { resolutionLabel } from '@/lib/format';
 import { normalizeServerUrl, signalingApi } from '@/lib/net/api';
+import { isProtocolCompatible, protocolMismatchMessage } from '@shared/contract';
 import { STREAM_PRESET_ORDER, STREAM_PRESET_SPECS } from '@/lib/stream/model';
 import { APP_VERSION, versionLabel } from '@/lib/version';
 import { MicLevel } from '@/features/voice/MicLevel';
@@ -141,6 +142,7 @@ function AccountSection() {
   const busy = useNetwork((state) => state.busy);
   const error = useNetwork((state) => state.error);
   const currentServer = useNetwork((state) => state.serverUrl);
+  const capabilities = useNetwork((state) => state.capabilities);
   const signIn = useNetwork((state) => state.signIn);
   const signUp = useNetwork((state) => state.signUp);
   const signOut = useNetwork((state) => state.signOut);
@@ -188,13 +190,18 @@ function AccountSection() {
     setTestState({ state: 'testing', message: '' });
     try {
       const url = normalizeServerUrl(remoteUrl);
-      const health = await signalingApi.health(url);
-      if (health.name !== 'meldrift-signaling') {
+      const caps = await signalingApi.capabilities(url);
+      if (caps.name !== 'meldrift-signaling' || typeof caps.protocol !== 'number') {
         throw new Error('That address answered, but it is not a Meldrift signaling server.');
       }
+      if (!isProtocolCompatible(caps.protocol)) {
+        throw new Error(protocolMismatchMessage(caps.protocol));
+      }
+      const provider = caps.provider === 'cloudflare' ? 'Cloudflare' : 'Bun';
+      const relay = caps.turn.enabled ? 'TURN fallback available' : 'direct P2P only';
       setTestState({
         state: 'ok',
-        message: `${url} answered${health.version ? ` (v${health.version})` : ''}.`,
+        message: `${url} answered${caps.version ? ` (v${caps.version})` : ''} · ${provider} · groups up to ${caps.limits.maxRoomMembers} · ${relay}.`,
       });
     } catch (error) {
       setTestState({
@@ -231,7 +238,7 @@ function AccountSection() {
           title="Status"
           hint={
             signedIn && currentServer
-              ? currentServer
+              ? `${currentServer}${capabilities ? ` · ${capabilities.provider === 'cloudflare' ? 'Cloudflare' : 'Bun'} server` : ''}`
               : serverMode === 'local'
                 ? 'Local mode — this PC only.'
                 : 'Remote server mode.'

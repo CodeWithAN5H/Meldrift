@@ -1,6 +1,6 @@
 # Meldrift status
 
-Version: `0.7.0-alpha.1` · Updated: 2026-11-26
+Version: `0.7.1-alpha.1` · Updated: 2026-11-30
 
 ## Completed
 
@@ -438,6 +438,53 @@ separate WebView2 profile and a distinct account. This caused local session
 interference between test clients, so it is not equivalent to the required
 separate app-data directories or two machines.
 
+**M8 — provider-independent networking (unreleased)**
+- `shared/contract.ts` defines the contract every backend implements:
+  required operations, capabilities (`GET /api/capabilities`), stable error
+  codes, protocol version negotiation at sign-in and at the WebSocket, and the
+  behaviour both adapters must preserve.
+- The Bun service is the first adapter and is still the bundled sidecar for
+  local mode; its internals were not rewritten, only wrapped in the contract.
+- `cloudflare/` is the second adapter: Workers + two Durable Object classes +
+  D1 with versioned migrations and indexes. `SessionHub` (one per user) owns
+  sockets and presence with the WebSocket hibernation API; `RoomHub` (one per
+  room) owns the voice roster, the single stream and the single control grant.
+  Room events cross one object hop instead of landing on a single global object,
+  so rooms do not queue behind each other. Passwords use PBKDF2-SHA256
+  (documented deviation from Argon2id, since Workers has no native Argon2),
+  session tokens are stored as digests, and auth is throttled in D1.
+- TURN is off by default and issues short-lived Cloudflare credentials per
+  request. The byte budget is read from Cloudflare's GraphQL analytics
+  (`callsTurnUsageAdaptiveGroups`, egress bytes) in `analytics` mode, or from an
+  operator-recorded total in `manual` mode; both fail closed when the reading is
+  stale, missing, or a truncated page. That dataset is adaptively sampled, so a
+  measurement is an estimate of billed traffic, not an invoice. The default
+  `unmeasured` mode enforces only the daily credential count and says so in
+  capabilities. Credentials already issued stay valid until they expire — stopping
+  issuance is not revocation — so this is a spending brake, not a billing cap.
+- Group size is now three people including the host, enforced server-side by
+  both adapters and configurable per deployment. Voice, spectators and control
+  are bounded by the same cap.
+- Bun can also mint short-lived HMAC TURN credentials (`MELDRIFT_TURN_SECRET`)
+  instead of a static pair; the client refreshes before `expiresAt`.
+- Automated: 60 Bun server tests (13 of them the shared contract suite), 103
+  client tests, 57 Cloudflare adapter unit tests, and the same 13 contract tests
+  run against the Worker's per-room objects under `wrangler dev`. The adapter
+  suite now includes a Durable Object lifecycle set: presence and attachments
+  across an instance swap, storage-backed restoration of voice/stream/control
+  state, stale sockets not evicting a newer seat, room-chat fan-out, a failed
+  object-to-object call, and room deletion.
+- **Deployed and verified:** the Cloudflare adapter runs on a real account's
+  `workers.dev` address (D1 `meldrift`, Durable Object migration `v1`). The 13
+  contract tests and 23 targeted live checks pass against that deployment, and
+  the same suite still passes locally under `wrangler dev`.
+- **Not verified:** no real TURN relay traffic (TURN stays off), no real GraphQL
+  analytics query against an account, no custom domain, and no two-network
+  NAT/TURN test. Durable Object hibernation and eviction are **simulated** in
+  tests (instance discarded, storage and sockets retained), not observed in
+  workerd. Real cross-machine media behaviour is still unmeasured for every
+  adapter.
+
 ## In progress
 
 - M7's unsigned path is complete and `v0.7.0-alpha.1` is published from it as
@@ -445,6 +492,9 @@ separate app-data directories or two machines.
   blocked on a certificate and repository secrets. Gamepad forwarding, multiple
   simultaneous controllers, TURN deployment and two-machine verification remain
   future work and are not presented as available.
+- The Cloudflare adapter is deployed from a developer machine to a personal
+  account. Nothing is deployed automatically by this repository; redeploying is
+  the manual `wrangler deploy` in `cloudflare/README.md`.
 
 ## Fixed after the 0.6.0-alpha.1 tag
 

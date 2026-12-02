@@ -1,12 +1,22 @@
 # Signaling server deployment
 
-Meldrift has two explicit deployment modes. There is no third mode and no silent
-fallback between them.
+Meldrift has two explicit deployment modes, and remote mode accepts either
+server implementation. There is no silent fallback between them.
 
 | Mode | Server | Who can join | Needs internet |
 | --- | --- | --- | --- |
-| **Local** (default) | Bundled sidecar started and supervised by the desktop app on `127.0.0.1` | Only this PC | No |
-| **Remote** | A Bun/Docker service you host at an `https://` address | Everyone pointed at the same server | Yes, for cross-PC play |
+| **Local** (default) | Bundled Bun sidecar started and supervised by the desktop app on `127.0.0.1` | Only this PC | No |
+| **Remote, self-hosted** | Your Bun/Docker service at an `https://` address | Everyone pointed at the same server | Yes, for cross-PC play |
+| **Remote, Cloudflare** | The Worker/Durable Object/D1 adapter in `cloudflare/` | Everyone pointed at the same `*.workers.dev` or custom domain | Yes |
+
+Both remote options implement the same contract (`shared/contract.ts`), so the
+desktop client does not change when you switch. `docs/SERVER_CONTRACT.md` covers
+the contract, versioning, P2P/TURN behaviour and free-tier safeguards;
+`cloudflare/README.md` is the step-by-step Cloudflare deployment guide.
+
+The client shows which provider answered: **Test connection** and the signed-in
+status line report Bun or Cloudflare, the effective group cap and whether a TURN
+fallback is available.
 
 ## Local mode
 

@@ -1,3 +1,5 @@
+import { PROTOCOL_VERSION } from '@shared/protocol';
+import type { ServerCapabilitiesView } from '@shared/contract';
 import type {
   AuthResponse,
   BootstrapView,
@@ -85,11 +87,18 @@ export function assertSecureTransport(serverUrl: string): void {
   }
 }
 
-export function websocketUrl(serverUrl: string, token: string): string {
+export function websocketUrl(
+  serverUrl: string,
+  token: string,
+  protocol: number = PROTOCOL_VERSION,
+): string {
   const url = new URL(serverUrl);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.pathname = `${url.pathname.replace(/\/+$/, '')}/ws`;
   url.searchParams.set('token', token);
+  // A server that speaks a different protocol version refuses the upgrade
+  // with an explicit message instead of dropping frames later.
+  url.searchParams.set('protocol', String(protocol));
   return url.toString();
 }
 
@@ -146,10 +155,19 @@ async function request<T>(
 
 export const signalingApi = {
   health: (serverUrl: string) =>
-    request<{ ok: boolean; protocol: number; name: string; version?: string; uptimeMs?: number }>(
-      serverUrl,
-      '/api/health',
-    ),
+    request<{
+      ok: boolean;
+      protocol: number;
+      contract?: number;
+      provider?: string;
+      name: string;
+      version?: string;
+      uptimeMs?: number;
+    }>(serverUrl, '/api/health'),
+
+  /** Contract handshake: provider, limits and feature flags, before sign-in. */
+  capabilities: (serverUrl: string) =>
+    request<ServerCapabilitiesView>(serverUrl, '/api/capabilities'),
 
   register: (serverUrl: string, body: RegisterBody) =>
     request<AuthResponse>(serverUrl, '/api/auth/register', { method: 'POST', body }),

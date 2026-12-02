@@ -58,8 +58,12 @@ describe('server addresses', () => {
   });
 
   it('uses wss with https and ws with http', () => {
-    expect(websocketUrl('https://voice.example.com', 't')).toMatch(/^wss:\/\/voice\.example\.com\/ws\?token=t$/);
-    expect(websocketUrl('http://127.0.0.1:8787', 't')).toMatch(/^ws:\/\/127\.0\.0\.1:8787\/ws\?token=t$/);
+    expect(websocketUrl('https://voice.example.com', 't')).toMatch(
+      /^wss:\/\/voice\.example\.com\/ws\?token=t&protocol=1$/,
+    );
+    expect(websocketUrl('http://127.0.0.1:8787', 't')).toMatch(
+      /^ws:\/\/127\.0\.0\.1:8787\/ws\?token=t&protocol=1$/,
+    );
   });
 });
 

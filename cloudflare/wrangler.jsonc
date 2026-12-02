@@ -1,0 +1,52 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "meldrift",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "observability": {
+    "enabled": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SESSIONS",
+        "class_name": "SessionHub"
+      },
+      {
+        "name": "ROOMS",
+        "class_name": "RoomHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SessionHub", "RoomHub"]
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "meldrift",
+      "database_id": "60ef9b79-be8b-4be9-8100-9df25bb2cc46",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "MELDRIFT_VERSION": "0.7.1-alpha.1",
+    "MELDRIFT_MAX_ROOM_MEMBERS": "3",
+    // 30 minutes: bounds how long an already-issued credential can keep
+    // relaying after the budget gate stops issuing new ones.
+    "MELDRIFT_TURN_TTL_SECONDS": "1800",
+    // 100,000 is the highest PBKDF2 count the Workers runtime accepts.
+    "MELDRIFT_PASSWORD_ITERATIONS": "100000",
+    "MELDRIFT_TURN_ENABLED": "false",
+    "MELDRIFT_TURN_DAILY_CREDENTIAL_LIMIT": "100",
+    "MELDRIFT_TURN_MONTHLY_GB_LIMIT": "1000",
+    "MELDRIFT_TURN_SAFETY_PERCENT": "80",
+    "MELDRIFT_TURN_USAGE_MODE": "unmeasured",
+    // Empty accepts any browser origin (local mode keeps working). Set this to
+    // the deployed client origins to enforce an allowlist.
+    "MELDRIFT_ALLOWED_ORIGINS": ""
+  }
+}

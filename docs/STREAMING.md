@@ -9,7 +9,8 @@ spectator only sees a picture when frames are actually arriving.
 - **Audio:** voice keeps its own WebRTC connections. Video never renegotiates or
   tears down voice.
 - **Format:** one video-only peer connection per viewer (host → viewer mesh),
-  capped at four viewers per room.
+  capped at two viewers per room, which is everyone else in a three-person group.
+  The server enforces the cap.
 
 ## Starting from the Games library
 

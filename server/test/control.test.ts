@@ -18,7 +18,9 @@ let base: string;
 let wsBase: string;
 
 beforeAll(() => {
-  const harness = startServer({ authBurst: 1000 });
+  // A wider room than production's three lets the queue cap be reached on its
+  // own; the cap itself is still enforced server-side.
+  const harness = startServer({ authBurst: 1000, maxRoomMembers: 5 });
   service = harness.service;
   server = harness.server;
   base = harness.base;
@@ -299,18 +301,18 @@ describe('control queue', () => {
 
     await enableControl(hostSocket, room.id);
     const guests = [];
-    for (let index = 0; index < 9; index += 1) {
+    for (let index = 0; index < 3; index += 1) {
       const guest = await registerUser(`Queue ${index}`);
       await joinRoom(guest.token, room.inviteCode);
       guests.push({ ...guest, socket: await connect(guest.token) });
     }
 
-    for (const guest of guests.slice(0, 8)) {
+    for (const guest of guests.slice(0, 2)) {
       guest.socket.send({ t: 'control.request', roomId: room.id });
       await waitForState(hostSocket, (state) => state.queue.some((player) => player.userId === guest.user.id));
     }
-    guests[8].socket.send({ t: 'control.request', roomId: room.id });
-    const full = await waitFor(guests[8].socket.events, (event) => event.t === 'control.error');
+    guests[2].socket.send({ t: 'control.request', roomId: room.id });
+    const full = await waitFor(guests[2].socket.events, (event) => event.t === 'control.error');
     expect(full.t === 'control.error' && full.error).toContain('full');
 
     hostSocket.close();

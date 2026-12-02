@@ -15,7 +15,7 @@ signaling deployment fix).
 | Styling | **Hand-written CSS + tokens** | Zero runtime CSS cost and exact control over the reference design. No utility framework, no CSS-in-JS. |
 | Icons | **Lucide** | Tree-shaken SVG set; the brand mark is a local SVG. |
 | Persistence | **SQLite via rusqlite (bundled)** | Real relational data, WAL for non-blocking reads, no external database. |
-| Networking | **Bun + bun:sqlite + WebSocket** | One compiled binary, no Node/native build step. The same binary runs as a bundled local Tauri sidecar (default, loopback only) or as a self-hosted HTTPS/WSS service for cross-PC play; the same TypeScript protocol file is imported by the client. |
+| Networking | **Provider-independent server contract** | `shared/contract.ts` + `shared/protocol.ts` define what any backend must do. Two adapters implement it: **Bun + bun:sqlite + WebSocket** (one compiled binary, bundled local Tauri sidecar or self-hosted HTTPS/WSS) and **Cloudflare Workers + one Durable Object + D1** (`cloudflare/`). The client only speaks the contract, so switching providers needs no client change. See `docs/SERVER_CONTRACT.md`. |
 | Voice | **WebRTC in WebView2 (Chromium)** | A maintained WebRTC stack with Opus, ICE, DTLS-SRTP, echo cancellation (AEC3), noise suppression and gain control already inside the WebView2 runtime. No extra native audio/WebRTC dependency, no second process, and the same code path on every Windows machine. See `docs/VOICE.md` for why not `webrtc-rs` + a native audio stack. |
 | Video capture | **WebView2 `getDisplayMedia` (Windows Graphics Capture)** | Chromium's supported Win32 capture path, no full-resolution frame copies over IPC and no second capture/WebRTC stack. The same picker provides window and display sources. See `docs/STREAMING.md`. |
 | Video transport | **WebRTC video-only peer connections, host → viewer mesh** | Reuses the WebView2 codec and ICE stack while keeping voice SDP independent. One connection per viewer, capped at four because the host uploads each encoded stream itself. |
@@ -56,14 +56,27 @@ src-tauri/                 Rust core — owns disk, Windows APIs, capture
   src/lib.rs               Builder, window lifecycle, command registration
   binaries/                Built sidecar (gitignored; `bun run server:build`)
 
-server/                    Signaling service (Bun, self-hosted)
+server/                    Signaling service (Bun): local sidecar and self-hosting
   src/db.ts                Server schema, invite codes, session tokens
   src/auth.ts              argon2id hashing, sessions, bearer extraction
   src/app.ts               HTTP routes, WebSocket fan-out, presence, limits
+  src/turn.ts              Static or short-lived (HMAC) TURN credentials
   src/index.ts             Bun.serve entry point
-  test/api.test.ts         Integration tests against a real server
+  test/contract.test.ts    Provider-independent conformance suite
+  test/*.test.ts           Bun integration tests (auth, voice, stream, control)
 
-shared/protocol.ts         Wire types imported by both sides
+cloudflare/                Second adapter: Workers, Durable Object, D1
+  src/index.ts             HTTP routes, auth, D1 queries, WS handoff
+  src/session.ts           SessionHub DO (one per user): sockets, presence, DMs
+  src/room.ts              RoomHub DO (one per room): voice, stream, control
+  src/live.ts              Types and fan-out shared by the two objects
+  src/db.ts                D1 queries (no N+1, batched writes)
+  src/auth.ts              PBKDF2-SHA256 hashing, hashed session tokens
+  src/turn.ts              Realtime TURN credentials and usage gates
+  migrations/0001_init.sql Schema v1, indexes, rate-limit and TURN tables
+
+shared/contract.ts         Provider-independent contract, capabilities, errors
+shared/protocol.ts         Wire types imported by both sides and both adapters
 
 src/
   lib/ipc.ts               DataPort interface + desktop/localStorage adapters
@@ -173,10 +186,10 @@ peer → RTCPeerConnection → <audio> element + analyser (remote speaking level
   DTX so silence costs almost nothing. Echo cancellation, noise suppression and
   AGC are requested through `getUserMedia` from user settings; no additional
   competing noise-suppression layer is applied in JS.
-- **Topology.** One `RTCPeerConnection` per remote participant, capped at eight
-  people by the server. Eight participants means seven upstream Opus streams
-  per client (~340 kbps upstream); beyond that a mesh is the wrong shape and an
-  SFU is required. The cap is enforced server-side, not just in the UI.
+- **Topology.** One `RTCPeerConnection` per remote participant, capped at three
+  people (the group cap) by the server, which means two upstream Opus streams
+  per client (~96 kbps upstream). The cap is enforced server-side by every
+  adapter, not just in the UI, and is reported through `GET /api/capabilities`.
 - **Offer direction.** The participant who joins later offers to each person
   already in the roster; existing participants answer. This removes glare
   without perfect negotiation, and a duplicate join replaces the existing

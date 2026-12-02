@@ -23,7 +23,10 @@ localhost.
 
 ## What the service is
 
-`server/` — one Bun process, one SQLite file, no external services.
+`server/` — one Bun process, one SQLite file, no external services. It is one
+of two implementations of the provider-independent contract in
+`shared/contract.ts`; `cloudflare/` is the other, and `docs/SERVER_CONTRACT.md`
+explains what both must do and how the client negotiates protocol versions.
 
 - Accounts: argon2id password hashes, opaque 256-bit session tokens.
 - Rooms with 7-character invite codes (`A–H`, `J–N`, `P–Z`, `2–9`).
@@ -56,6 +59,7 @@ a protocol change breaks the build on whichever side was not updated.
 | Transport | Purpose |
 | --- | --- |
 | `POST /api/auth/register`, `/login`, `/logout` | Account and session lifecycle |
+| `GET /api/health`, `/api/capabilities` | Public readiness and contract handshake: provider, protocol, features, effective limits, TURN state |
 | `GET /api/bootstrap` | Signed-in snapshot: user, rooms, friends, requests, conversations |
 | `POST /api/rooms`, `/api/rooms/join` | Create a room / join by invite code |
 | `DELETE /api/rooms/:id` | Host-only, permanent room deletion (members are notified over the socket) |
@@ -90,7 +94,7 @@ src/state/controlRoom.ts  Controller/host control session, queue and cleanup
 ```
 stream.start   host only (room owner); same host socket may update mode/preset
 stream.stop    host socket only
-stream.watch   member, not host, up to four distinct viewers
+stream.watch   member, not host, up to two distinct viewers
 stream.unwatch viewer slot only
 stream.preset  host socket only
 stream.sync    asking for the current session snapshot
@@ -107,7 +111,7 @@ state is in-memory; media is peer-to-peer. Host upload grows with each viewer
 
 ```
 control.enable/disable   host socket only, requires a live stream and target label
-control.request/cancel   member, not host; queue capped at eight, deduplicated
+control.request/cancel   member, not host; queue capped at two, deduplicated
 control.approve/reject   host socket only; approve also revokes any previous grant
 control.revoke/release   host revoke / current controller release
 control.active           host socket, current grant id only (input channel state)
@@ -149,7 +153,7 @@ Voice uses the same socket and session. Membership is authorisation:
 
 - `voice.join` requires persistent room membership, is idempotent (a duplicate
   join replaces the membership rather than creating a second one), moves the
-  user out of any other voice channel and enforces an eight-participant cap.
+  user out of any other voice channel and enforces the group cap (three people).
 - `voice.state` is accepted only from the socket that owns the current voice
   membership; it updates and broadcasts mute, deafen and speaking flags.
 - `voice.offer`, `voice.answer` and `voice.ice` are relayed only when both
@@ -161,7 +165,9 @@ Voice uses the same socket and session. Membership is authorisation:
 - Voice membership is in-memory and is removed on socket close, on `voice.leave`
   and when joining a different room's channel.
 - `GET /api/voice/ice` returns configuration only to authenticated clients, so a
-  TURN credential is never public.
+  TURN credential is never public. When the server is configured with a shared
+  secret, each response mints a short-lived credential and returns `expiresAt`;
+  the client refetches two minutes before it lapses.
 
 On reconnect the client re-sends `voice.join`, rebuilds peers for the returned
 roster and re-offers; the server has already lost the old membership when the
@@ -230,8 +236,8 @@ address/merge/mapping and voice mesh logic.
 - One session per device; signing in on a second device does not revoke the
   first (each session token is independent and can be revoked by signing out).
 - The service does not terminate TLS itself. Use Caddy, nginx or a tunnel.
-- Voice is a mesh capped at eight people. The service relays signaling only; it
-  is not an SFU and does not carry audio.
+- Voice is a mesh capped at three people (the group cap). The service relays
+  signaling only; it is not an SFU and does not carry audio.
 - No TURN server is bundled. The default STUN server covers friendly NATs only;
   strict NATs and restrictive firewalls need a TURN relay you host. See
   `docs/VOICE.md` for coturn, ports and bandwidth.

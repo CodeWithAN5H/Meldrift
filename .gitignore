@@ -24,5 +24,11 @@ artifacts/
 *.log
 server/data/
 
+# Cloudflare adapter
+cloudflare/node_modules/
+cloudflare/.wrangler/
+cloudflare/.dev.vars
+cloudflare/.dev.vars.*
+
 # Local M6 verification data
 .m6-test/

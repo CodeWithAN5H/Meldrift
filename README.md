@@ -27,8 +27,11 @@ premium tier.
 | Settings (audio devices, PTT, stream prefs, appearance, data) | Working, persisted |
 | Local signaling server | Working: bundled Bun sidecar starts with the app on a loopback port, health-checked before account controls unlock, restarted after a crash and stopped on exit |
 | Accounts, rooms, chat, DMs, friends, presence across PCs | Working in Remote mode against the same self-hosted signaling server (M2) |
-| Room voice (M3) | Working WebRTC/Opus mesh for up to 8 people: real capture, mute/deafen, push-to-talk, mic and output selection, input meter, real speaking and connection states, ICE restart and signaling reconnection |
-| Game/window streaming (M4) | Working real capture through WebView2 + Windows Graphics Capture, live WebRTC video to up to 4 viewers, window or entire-display source, adaptive Auto/Smooth/Balanced/Quality presets, real encoder/viewer stats, voice unaffected |
+| Server contract | Provider-independent (`shared/contract.ts`): capabilities handshake, protocol version check at sign-in *and* at the WebSocket, effective limits read from the server, stable error codes. Two adapters implement it — the Bun service below and the Cloudflare one. See `docs/SERVER_CONTRACT.md`. |
+| Group size | A group is **3 people including the host**, enforced by the server on membership (and therefore on voice, spectators and control). Configurable per deployment. |
+| Room voice (M3) | Working WebRTC/Opus mesh for the whole group (3 people): real capture, mute/deafen, push-to-talk, mic and output selection, input meter, real speaking and connection states, ICE restart and signaling reconnection |
+| Game/window streaming (M4) | Working real capture through WebView2 + Windows Graphics Capture, live WebRTC video to up to 2 viewers (the rest of a 3-person group), window or entire-display source, adaptive Auto/Smooth/Balanced/Quality presets, real encoder/viewer stats, voice unaffected |
+| Cloudflare backend | Working adapter in `cloudflare/`: Workers + two Durable Object classes (one `SessionHub` per user, one `RoomHub` per room; hibernating sockets) + D1 with versioned migrations, short-lived session and TURN credentials, PBKDF2-SHA256 passwords, rate limiting, and a TURN budget gate that can read real egress from Cloudflare analytics. Verified locally under workerd, not deployed. |
 | Remote input and control handoff (M5) | Working: real Win32 `SendInput` for keyboard, mouse buttons, movement and wheel; host-selected target window, one controller at a time with a FIFO queue, explicit approval, instant revoke/retake, emergency stop (`Ctrl+Alt+F12`), automatic release on every disconnect/stream-stop/app-exit path. Focus-based, not a security sandbox. |
 | Reliability and soak (M6) | Working: reconnect matrix, stream/voice/control lifecycle cleanup, revoked-session detection, 35-minute two-pair soak, CPU/memory profiles and an installer upgrade test. Results and limitations in `docs/M6_VERIFICATION.md`. |
 | Gamepad forwarding | **Not built** — requires a privileged virtual-gamepad driver; documented future work |
@@ -99,15 +102,24 @@ TURN relays media and consumes bandwidth. See `docs/DEPLOYMENT.md` for Docker,
 reverse-proxy HTTPS/WSS, ports, persistence, backups, TURN and troubleshooting;
 `docs/VOICE.md` covers relay sizing and `server/README.md` the service.
 
+### Cloudflare instead of a server
+
+If you would rather not run a machine, `cloudflare/` is the same server contract
+on Workers + per-user and per-room Durable Objects + D1, with optional Realtime
+TURN as a relay fallback. Nothing in the desktop app changes: choose Remote server and enter the
+Worker address. It is not deployed for you, and TURN is off by default because
+relay traffic is billed. Steps, secrets, migrations, limits and safeguards are
+in `cloudflare/README.md`.
+
 ## Streaming
 
 In a room, the host chooses **Share game window** or **Share entire display**.
 Windows' own picker selects the real surface; capture never starts before that
 explicit choice. Video is sent peer-to-peer on one video-only WebRTC connection
-per viewer, while voice keeps its separate connections. Up to **four viewers**
-are allowed because the host uploads one encoded stream per viewer (roughly
-3–8 Mbps each at the presets); larger audiences need an SFU, which is not part
-of M4.
+per viewer, while voice keeps its separate connections. Up to **two viewers**
+are allowed, because a group is at most three people and the host uploads one
+encoded stream per viewer (roughly 3–8 Mbps each at the presets); larger
+audiences need an SFU, which is not part of M4.
 
 Quality presets are real: Auto adapts bitrate and resolution to loss, available
 bitrate and RTT; Smooth protects frame rate; Quality protects resolution.
@@ -152,6 +164,9 @@ Release and publishes that draft as a prerelease for an alpha/beta tag. See
 bun run typecheck
 bun run test                              # Vitest: model, persistence, networking, voice logic
 cd server && bun test                     # real HTTP + WebSocket integration tests
+cd cloudflare && bun test                 # Workers adapter: hashing and TURN gates
+# same contract suite against either adapter:
+# MELDRIFT_CONTRACT_URL=http://127.0.0.1:8788 bun test server/test/contract.test.ts
 cargo test --manifest-path src-tauri/Cargo.toml
 bun run server:build && bun run server:test:packaged  # real sidecar lifecycle
 ```
@@ -159,7 +174,9 @@ bun run server:build && bun run server:test:packaged  # real sidecar lifecycle
 ## Documentation
 
 - `docs/ARCHITECTURE.md` — modules, data flow, performance and security decisions
-- `docs/DEPLOYMENT.md` — local sidecar lifecycle and self-hosted remote deployment
+- `docs/SERVER_CONTRACT.md` — provider-independent contract, versioning, P2P/TURN, quotas
+- `docs/DEPLOYMENT.md` — local sidecar lifecycle, self-hosted and Cloudflare remote deployment
+- `cloudflare/README.md` — Cloudflare Workers/Durable Object/D1 deployment runner
 - `docs/NETWORKING.md` — signaling service, wire protocol, client behaviour, limits
 - `docs/VOICE.md` — voice architecture, signaling flow, STUN/TURN, ports, costs, limits
 - `docs/REMOTE_CONTROL.md` — input transport, Win32 injection, consent, safety, limits

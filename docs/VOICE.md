@@ -103,6 +103,17 @@ Server environment variables (all optional):
 | `MELDRIFT_TURN_URLS` | none | Comma-separated `turn:`/`turns:` URLs |
 | `MELDRIFT_TURN_USERNAME` | none | TURN username |
 | `MELDRIFT_TURN_CREDENTIAL` | none | TURN password / static credential |
+| `MELDRIFT_TURN_SECRET` | none | coturn `static-auth-secret`; preferred, because each response mints a short-lived `expiry:userId` credential |
+| `MELDRIFT_TURN_TTL_SECONDS` | `1800` | Lifetime of a minted credential (clamped to 60 s – 48 h). This is also how long an already-issued credential keeps relaying after the gate stops issuing, so keep it short. |
+
+With `MELDRIFT_TURN_SECRET` the client is told `expiresAt` with its ICE servers
+and refetches a couple of minutes before it lapses, so a long session never
+starts a new peer connection with a dead credential. Existing peer connections
+keep the configuration they were created with.
+
+The Cloudflare adapter can use Cloudflare Realtime TURN instead, with
+short-lived credentials minted per request and usage gates; it is off by
+default because relay traffic is billed. See `docs/SERVER_CONTRACT.md`.
 
 The client merges these with optional per-device overrides in **Settings →
 Audio → Voice network**: a STUN URL, a TURN URL, username and credential. Bad
