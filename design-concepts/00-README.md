@@ -30,15 +30,18 @@ specification or a prototype: **no production code has been changed.**
 | `mockups/stage6.css`, `mockups/stage6.js` | Stage 6 prototype extension: new screens, overlays, dialogs, routed navigation | Working prototype extension |
 | `stage4/` | Approved Home + Server Workspace references (1920 and 1280) | Approved |
 | `stage5/` | Approved Friends, Messages, Voice, Streaming, Settings, Notifications, states (1920 and 1280) | Approved |
-| `stage6/` | Stage 6 references: 13 screens × 2 sizes (26 PNGs) — Rooms, Groups, Server overview, Text, Camera, Remote, Pop-out, Search, Palette and 4 dialogs; index in `stage6/README.md` | Captured; see `stage6/README.md` §5 |
+| `stage6/` | Stage 6 references: 13 screens × 2 sizes (26 PNGs) — Rooms, Groups, Server overview, Text, Camera, Remote, Pop-out, Search, Palette and 4 dialogs; index in `stage6/README.md` | Captured; Stage 7 Rooms recaptures and validation in `stage7/VALIDATION.md` |
 | `stage6/AUDIT.md` | Correction-pass audit: token counts, contrast measurements, font licences, code facts and verification levels | Evidence; not production verification |
 | `stage6/GIT-BASELINE.md` | Recorded Git baseline before the correction pass | Evidence |
+| `stage7/VALIDATION.md` | Stage 7 final prototype validation: inspected screens, interaction tests, fixes, remaining gaps and pending approvals | Evidence; prototype only |
 
 **Status vocabulary.** Nothing in this package is production-verified. Captures
 were made and visually inspected; prototype interactions were exercised; none of
-that proves a feature works in the real application. The gated milestones
-(M5a–M5c, M7, M9 in `09-ROADMAP.md`) are not implemented, and M10 is the only
-step that can mark production verification.
+that proves a feature works in the real application. Stage 7 completed the final
+prototype pass and recorded it in `stage7/VALIDATION.md`; production code and M8
+work were not touched. The gated milestones (M5a–M5c, M7, M9 in
+`09-ROADMAP.md`) are not implemented, and M10 is the only step that can mark
+production verification.
 
 `concept-a/`, `concept-b/`, `concept-c/`, `final/` hold the earlier Stage 2–3
 exploration that led to Concept A. They are kept for traceability, not for

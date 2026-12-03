@@ -88,12 +88,12 @@ session, and nothing marks itself connected to a server.
 - Search here is presentation only; the in-memory index is M5a and the FTS5
   index is M5b.
 - The camera screen uses generated media; no real capture is shown.
-- Every capture was inspected for layout on the fixed screens (Rooms, Overview at
-  both sizes, Remote at both sizes, Groups, Text, Camera, Search, Palette,
-  Create/Leave dialogs and the pop-out); Add friend and Block dialogs and most
-  1280 variants were captured but not visually re-inspected.
+- Every capture was inspected for layout on the fixed screens; Stage 7 then
+  inspected the five remaining 1280 screens (Create, Leave, Add friend, Block and
+  the pop-out) and recaptured Rooms at 1920/1280 after its search/empty-state
+  fix.
 - Chrome logged no console errors on the routes checked.
 
 **Verification level:** captures exist and were visually inspected; prototype
 interactions were tested; **no screen is production-verified**. See
-`stage6/AUDIT.md` §6 and `08-QA-CHECKLIST.md` §11.
+`stage6/AUDIT.md` §6, `stage7/VALIDATION.md` and `08-QA-CHECKLIST.md` §11.

@@ -15,7 +15,7 @@
   <div class="ctx__head">
     <div class="ctx__icon">${icon('pad')}</div>
     <div><div class="ctx__title">Rooms</div><div class="ctx__sub">4 open &middot; voice-first</div></div>
-    <button class="ctx__add" aria-label="Create room">${icon('plus')}</button>
+    <button class="ctx__add" aria-label="Create room" data-hash="#a/dialog/create">${icon('plus')}</button>
   </div>
   <div class="ctx__scroll">
     <div class="cat"><span class="label">Browse</span></div>
@@ -48,8 +48,8 @@
     <span class="mainbar__title">Rooms</span>
     <span class="mainbar__topic">No auto-join &middot; capacity is measured</span>
     <div class="mainbar__right">
-      <div class="field" style="width:190px">${icon('search')}<span class="field__ph">Search rooms</span></div>
-      <button class="btn btn--sm btn--accent">${icon('plus')}Create room</button>
+      <label class="field" style="width:190px">${icon('search')}<input class="field__in" id="roomSearch" placeholder="Search rooms" aria-label="Search rooms"></label>
+      <button class="btn btn--sm btn--accent" data-hash="#a/dialog/create">${icon('plus')}Create room</button>
     </div>
   </div>
   <div class="rv">
@@ -68,10 +68,10 @@
         <button class="btn btn--sm btn--accent">${icon('phone')}Join voice</button>` })}
       ${roomCard('C', 'Clips Review', 'Kabir &middot; streaming &middot; 2 viewers', { label: 'Stream', on: true }, ['K', 'D'], { faces: '2 watching', buttons: `
         <button class="btn btn--sm" data-state="disabled">${icon('lock')}Stream full &middot; 2 of 2</button>` })}
-      <div class="rv__empty">
+      <div class="rv__empty" id="roomEmpty" hidden>
         ${icon('search')}
-        <span><b>No rooms match &ldquo;study&rdquo;.</b> Try a name, a game or a friend.</span>
-        <button class="btn btn--sm" style="margin-left:auto">Clear search</button>
+        <span><b>No rooms match your search.</b> Try a name, a game or a friend.</span>
+        <button class="btn btn--sm" style="margin-left:auto" data-clear-search>Clear search</button>
       </div>
     </div>
   </div>`;
@@ -455,7 +455,7 @@
      ------------------------------------------------------------ */
   const searchOverlay = () => `
   <div class="ovl ovl--right">
-    <div class="searchovl" role="dialog" aria-label="Search">
+    <div class="searchovl" role="dialog" aria-label="Search" tabindex="-1">
       <div class="searchovl__top">
         ${icon('search')}
         <span class="searchovl__q">clips<i></i></span>
@@ -469,23 +469,23 @@
       </div>
       <div class="searchovl__body">
         <div class="pal__sec">Messages &middot; 3</div>
-        <div class="res" data-sel="true">
+        <div class="res" data-sel="true" data-hash="#a/text">
           <div class="res__ico">#</div>
           <div style="min-width:0"><div class="res__t"><b>clips</b>-and-screenshots &middot; Kabir</div><div class="res__s">Here&rsquo;s the clip from last night &mdash; still sending</div></div>
           <span class="res__meta">Gaming &middot; 14m</span>
         </div>
-        <div class="res">
+        <div class="res" data-hash="#a/messages">
           <div class="res__ico">@</div>
           <div><div class="res__t">Riya &middot; &ldquo;send the <b>clips</b> tonight&rdquo;</div><div class="res__s">Direct message &middot; yesterday</div></div>
           <span class="res__meta">2m</span>
         </div>
-        <div class="res">
+        <div class="res" data-hash="#a/text">
           <div class="res__ico">#</div>
           <div><div class="res__t">clips-and-screenshots &middot; pinned</div><div class="res__s">Stream cap &mdash; 2 viewers per room</div></div>
           <span class="res__meta">Pinned</span>
         </div>
         <div class="pal__sec">People &middot; 1</div>
-        <div class="res">
+        <div class="res" data-hash="#a/streaming">
           <div class="res__ico">${icon('users')}</div>
           <div><div class="res__t">Kabir &middot; <span style="color:var(--t3)">@kabir</span></div><div class="res__s">Streaming now &middot; 1080p60</div></div>
           <button class="res__go btn btn--sm">Open</button>
@@ -504,7 +504,7 @@
 
   const paletteOverlay = () => `
   <div class="ovl ovl--center">
-    <div class="pal" role="dialog" aria-label="Command palette">
+    <div class="pal" role="dialog" aria-label="Command palette" tabindex="-1">
       <div class="pal__field">
         ${icon('search')}
         <span class="pal__q"><span>voi</span><i style="display:inline-block;width:1px;height:14px;background:var(--accent);vertical-align:-2px"></i></span>
@@ -536,7 +536,7 @@
      ------------------------------------------------------------ */
   const dialogCreate = () => `
   <div class="ovl ovl--dialog">
-    <div class="dlg" role="dialog" aria-label="Create room">
+    <div class="dlg" role="dialog" aria-label="Create room" tabindex="-1">
       <div class="dlg__head">${icon('pad')}<div><div class="dlg__t">Create room</div><div class="dlg__d">Rooms are invitation-based. Nobody joins until you share the code, and no voice is joined automatically.</div></div></div>
       <div class="dlg__body">
         <div class="dlg__label">Room name</div>
@@ -553,14 +553,14 @@
       <div class="dlg__foot">
         <span class="dlg__hint">Simulated &middot; no room is persisted</span>
         <button class="btn btn--sm" data-hash="#a/rooms">Cancel</button>
-        <button class="btn btn--sm btn--accent" data-toast="Room created (simulated)">Create room</button>
+        <button class="btn btn--sm btn--accent" data-toast="Room created (simulated)" data-back="#a/rooms">Create room</button>
       </div>
     </div>
   </div>`;
 
   const dialogLeave = () => `
   <div class="ovl ovl--dialog">
-    <div class="dlg dlg--sm" role="dialog" aria-label="Leave server">
+    <div class="dlg dlg--sm" role="dialog" aria-label="Leave server" tabindex="-1">
       <div class="dlg__head" style="color:var(--status-danger)">${icon('alert')}<div><div class="dlg__t" style="color:var(--t1)">Leave Gaming?</div><div class="dlg__d">You will stop receiving messages and voice invites from this server, and it disappears from your rail. Your messages stay where they are.</div></div></div>
       <div class="dlg__foot" style="margin-top:14px">
         <button class="btn btn--sm" data-hash="#a/overview">Cancel</button>
@@ -571,7 +571,7 @@
 
   const dialogAddFriend = () => `
   <div class="ovl ovl--dialog">
-    <div class="dlg dlg--sm" role="dialog" aria-label="Add friend">
+    <div class="dlg dlg--sm" role="dialog" aria-label="Add friend" tabindex="-1">
       <div class="dlg__head">${icon('users')}<div><div class="dlg__t">Add friend</div><div class="dlg__d">You can add someone by username. They must accept before you can message them.</div></div></div>
       <div class="dlg__body">
         <div class="dlg__label">Username</div>
@@ -589,7 +589,7 @@
 
   const dialogBlock = () => `
   <div class="ovl ovl--dialog">
-    <div class="dlg dlg--sm" role="dialog" aria-label="Block user">
+    <div class="dlg dlg--sm" role="dialog" aria-label="Block user" tabindex="-1">
       <div class="dlg__head" style="color:var(--status-danger)">${icon('lock')}<div><div class="dlg__t" style="color:var(--t1)">Block Riya?</div><div class="dlg__d">You will not see their messages, calls or stream invites, and they cannot add you as a friend. Blocking is local to your account and can be undone.</div></div></div>
       <div class="dlg__foot" style="margin-top:14px">
         <button class="btn btn--sm" data-hash="#a/friends">Cancel</button>
@@ -653,16 +653,36 @@
      CONNECTED NAVIGATION + SIMULATED CONTROLS
      ------------------------------------------------------------ */
   const NAV_HASH = {
-    home: '#a/home', friends: '#a/friends', messages: '#a/groups',
+    home: '#a/home', friends: '#a/friends', messages: '#a/messages',
     rooms: '#a/rooms', notifications: '#a/notifications'
   };
 
   document.addEventListener('click', (e) => {
     const hashEl = e.target.closest('[data-hash]');
     if (hashEl) {
+      if (hashEl.getAttribute('data-state') === 'disabled') { showToast('Not available in the prototype'); return; }
       const to = hashEl.getAttribute('data-hash');
       if (to) location.hash = to;
       return;
+    }
+    const clearSearch = e.target.closest('[data-clear-search]');
+    if (clearSearch) {
+      const input = document.getElementById('roomSearch');
+      if (input) { input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); }
+      return;
+    }
+    const roomBtn = e.target.closest('.rvc button');
+    if (roomBtn && !roomBtn.hasAttribute('data-state')) {
+      const label = roomBtn.textContent.replace(/\s+/g, ' ').trim();
+      if (/Join voice|Leave voice/.test(label)) {
+        const joined = roomBtn.getAttribute('data-joined') === 'true';
+        roomBtn.setAttribute('data-joined', joined ? 'false' : 'true');
+        roomBtn.innerHTML = joined ? `${icon('phone')}Join voice` : `${icon('phone')}Leave voice`;
+        roomBtn.className = joined ? 'btn btn--sm btn--accent' : 'btn btn--sm';
+        showToast(joined ? 'Left the room (simulated)' : 'Joined the room (simulated)');
+        return;
+      }
+      if (/Copy invite/.test(label)) { showToast('Invite copied (simulated)'); return; }
     }
     const action = e.target.closest('[data-toast]');
     if (action) {
@@ -678,7 +698,13 @@
       if (NAV_HASH[id]) { location.hash = NAV_HASH[id]; return; }
     }
     if (e.target.closest('.rail__foot .rail__item')) { location.hash = '#a/settings'; return; }
-    if (e.target.closest('.srv')) { location.hash = '#a/overview'; return; }
+    if (e.target.closest('.srv')) {
+      const tile = e.target.closest('.srv');
+      const name = (tile.getAttribute('aria-label') || tile.textContent).trim();
+      if (name && name !== 'Gaming') { showToast(name + ' workspace · simulated only'); return; }
+      location.hash = '#a/overview';
+      return;
+    }
     const chip = e.target.closest('.rvchip');
     if (chip && !chip.closest('.searchovl__scopes')) {
       chip.parentElement.querySelectorAll('.rvchip').forEach(x => x.removeAttribute('data-on'));
@@ -691,12 +717,41 @@
     if (radio) {
       radio.parentElement.querySelectorAll('[data-radio]').forEach(x => x.removeAttribute('data-on'));
       radio.setAttribute('data-on', 'true');
+      return;
     }
+    const simBtn = e.target.closest('#main button, #ctx button');
+    if (simBtn && !simBtn.hasAttribute('data-state') && !simBtn.hasAttribute('data-hash') && !simBtn.hasAttribute('data-toast')) {
+      const label = (simBtn.getAttribute('aria-label') || simBtn.textContent || '').replace(/\s+/g, ' ').trim();
+      if (label) showToast(label + ' · simulated');
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    if (e.target.id !== 'roomSearch') return;
+    const q = e.target.value.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll('.rv__grid .rvc').forEach((card) => {
+      const hit = !q || card.textContent.toLowerCase().includes(q);
+      card.hidden = !hit;
+      if (hit) shown += 1;
+    });
+    const empty = document.getElementById('roomEmpty');
+    if (empty) empty.hidden = !q || shown > 0;
+  });
+
+  let lastBaseHash = '#a/home';
+  addEventListener('hashchange', () => {
+    const stage6 = window.Stage6;
+    const raw = (location.hash || '#a/home').replace(/^#([abc])\//, '');
+    if (stage6 && !stage6.hasOverlay(raw)) lastBaseHash = location.hash;
   });
 
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.key.toLowerCase() === 'k') {
       e.preventDefault(); location.hash = '#a/palette'; return;
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault(); location.hash = '#a/search'; return;
     }
     if (e.ctrlKey && e.key === ',') {
       e.preventDefault(); location.hash = '#a/settings'; return;
@@ -704,7 +759,32 @@
     if (e.key === 'Escape') {
       const s6 = window.Stage6;
       const raw = (location.hash || '#a/home').replace(/^#([abc])\//, '');
-      if (s6.hasOverlay(raw)) location.hash = '#a/' + s6.baseScreen(raw);
+      if (s6.hasOverlay(raw)) location.hash = lastBaseHash || ('#a/' + s6.baseScreen(raw));
+      return;
+    }
+    const dialog = document.querySelector('#overlay [role=dialog]');
+    if (dialog) {
+      const items = [...document.querySelectorAll('#overlay .pal__item, #overlay .res')]
+        .filter(el => el.hasAttribute('data-hash') && el.getAttribute('data-state') !== 'disabled');
+      if (items.length) {
+        const current = items.findIndex(el => el.getAttribute('data-sel') === 'true');
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          const delta = e.key === 'ArrowDown' ? 1 : -1;
+          const next = current < 0 ? 0 : (current + delta + items.length) % items.length;
+          items.forEach(el => el.removeAttribute('data-sel'));
+          items[next].setAttribute('data-sel', 'true');
+          items[next].scrollIntoView({ block: 'nearest' });
+          e.preventDefault(); return;
+        }
+        if (e.key === 'Enter') {
+          const selected = items.find(el => el.getAttribute('data-sel') === 'true') || items[0];
+          selected.click(); e.preventDefault(); return;
+        }
+      }
+    }
+    const active = document.activeElement;
+    if ((e.key === 'Enter' || e.key === ' ') && active && active.hasAttribute('data-hash')) {
+      active.click(); e.preventDefault();
     }
   });
 

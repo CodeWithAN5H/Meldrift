@@ -30,7 +30,7 @@ Every screen in `03-INTERACTIONS.md` §2 exists, is reachable and has a
 | Messages — DM list / conversation | [x] | [x] stage5 | [x] stage5 | Simulated conversation |
 | Messages — Groups | [~] | — | — | Gated M5c; not implemented |
 | Messages — call detail (context) | [x] | — | — | — |
-| Rooms — browser + filters | [~] | — | — | Filter + no-results |
+| Rooms — browser + filters | [x] | [x] Stage 7 | [x] Stage 7 | Search, no-match, join/leave simulation |
 | Server workspace | [x] | [x] stage4 | [x] stage4 | — |
 | Server overview (no channel) | [x] | [x] stage5 | [x] stage5 | — |
 | Text channel | [x] | [x] stage5 | [x] stage5 | Mentions, replies, unread |
@@ -90,8 +90,8 @@ fixture label). It is not a pass until it matches the fixture in `03-…` §2.
 - [x] 1920×1080 references exist for Home, Workspace, Friends, Messages, Voice,
       Streaming, Settings, Notifications, States.
 - [x] 1280×720 references exist for all 13 Stage 6 screens and the Stage 4/5
-      screens. The remaining 1280 gaps are the Create/Leave/Add friend/Block
-      dialogs (captured but not visually inspected); none is production-verified.
+      screens. Stage 7 visually inspected the Create/Leave/Add friend/Block
+      dialogs and the pop-out at 1280; none is production-verified.
 - [ ] 1280 is a real layout: rail 56, context 206, rows 42, greeting 30, composer
       42, settings 214 — verified by measurement, not by eye.
 - [ ] Each panel collapses in the §4 order of `05-RESPONSIVE.md`.
@@ -246,8 +246,8 @@ milestones. No gated item may be marked `[p]` before M10.
 | Level | What it means | Status |
 | --- | --- | --- |
 | Captured | 26 PNGs in `stage6/` and `stage6/responsive/` | Done |
-| Visually inspected | Rooms, Overview, Remote, Search, Groups, Text, Camera, Palette, Create, Leave, Add friend, Block and the pop-out at 1920; Rooms, Groups, Overview, Remote, Text, Camera, Search, Palette at 1280 | Done (evidence: `stage6/AUDIT.md` §6) |
-| Interactively tested | Hash routes, rail/tiles, palette, settings keys, `Esc`, toggles, chips, radios, dialog actions/toasts, search overlay, DND | Done in the prototype only |
+| Visually inspected | Rooms, Overview, Remote, Search, Groups, Text, Camera, Palette, Create, Leave, Add friend, Block and the pop-out at 1920; Rooms, Groups, Overview, Remote, Text, Camera, Search, Palette at 1280; Stage 7 added the remaining four dialogs and the pop-out at 1280 and recaptured Rooms at 1920/1280 | Done (evidence: `stage6/AUDIT.md` §6 and `stage7/VALIDATION.md` §2) |
+| Interactively tested | Hash routes, rail/tiles, palette, settings keys, `Esc` origin, toggles, chips, radios, dialog actions/toasts, room search/no-match/join/copy simulation, palette/search keys | Done in the prototype only; `Ctrl Shift M`/`Ctrl D` and the focus trap remain unavailable or unverified |
 | Production-verified | Any behaviour in the real Tauri application | **None** — the prototype is static fixtures |
 
 Consequently no row in this checklist is `[p]`, and no functional claim may be

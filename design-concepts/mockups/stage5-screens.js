@@ -15,7 +15,7 @@ const friendRow = (initial, name, sub, opts = {}) => `
     <div class="frrow__acts">
       <button class="actbtn" aria-label="Message">${ico('msg')}</button>
       <button class="actbtn" aria-label="Voice call">${ico('phone')}</button>
-      <button class="actbtn" aria-label="More">${ico('more')}</button>
+      <button class="actbtn" aria-label="More"${opts.block ? ' data-hash="#a/dialog/block"' : ''}>${ico('more')}</button>
     </div>
   </div>`;
 
@@ -56,18 +56,18 @@ const friendsMain = () => `
     <span class="mainbar__title">Friends</span>
     <span class="mainbar__topic">6 friends &middot; 4 online</span>
     <div class="mainbar__right">
-      <div class="addfield">${ico('users')}<span class="addfield__ph">Add friend by username</span><span class="addfield__hint">ENTER</span></div>
+      <div class="addfield" data-hash="#a/dialog/addfriend" role="button" tabindex="0">${ico('users')}<span class="addfield__ph">Add friend by username</span><span class="addfield__hint">ENTER</span></div>
     </div>
   </div>
   <div class="frwrap">
     <div class="frsearchrow">
-      <div class="field" style="flex:1">${ico('search')}<span class="field__ph">Search friends</span><span class="field__hint">CTRL K</span></div>
+      <div class="field" style="flex:1">${ico('search')}<span class="field__ph">Search friends</span><span class="field__hint">CTRL F</span></div>
       <button class="btn btn--ghost">${ico('users')}New group</button>
     </div>
     <div class="frsec">
       <div class="frsec__head"><span class="label">Online &mdash; 4</span></div>
       ${friendRow('A', 'Ansh', 'Playing Cyberpunk 2077')}
-      ${friendRow('R', 'Riya', 'In voice &middot; Lounge', { sel: true })}
+      ${friendRow('R', 'Riya', 'In voice &middot; Lounge', { sel: true, block: true })}
       ${friendRow('K', 'Kabir', 'Streaming &middot; 1080p60')}
       ${friendRow('M', 'Meera', 'Online &middot; #general')}
     </div>
