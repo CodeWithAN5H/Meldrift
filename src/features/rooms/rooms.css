@@ -6,8 +6,8 @@
   gap: 4px;
   padding: 11px 14px;
   border-radius: var(--r-lg);
-  background: rgba(139, 92, 246, 0.06);
-  border: 1px solid rgba(139, 92, 246, 0.16);
+  background: rgba(132, 169, 184, 0.06);
+  border: 1px solid rgba(132, 169, 184, 0.16);
   font-size: var(--fs-sm);
   line-height: 1.55;
   color: var(--text-secondary);

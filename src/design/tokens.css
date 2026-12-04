@@ -1,59 +1,120 @@
 /* ==========================================================================
-   Meldrift design tokens
-   Permanent visual language: graphite ground, charcoal surfaces, restrained
-   electric purple. All spacing/typography/motion decisions live here so the
-   whole product stays consistent as screens are added.
+   Meldrift design tokens - Obsidian Quiet
+   Near-black ground, hairline separation, one muted ice-blue accent. Every
+   colour, dimension, radius, motion and type value lives here so screens and
+   primitives cannot invent a second visual language.
+   Source of truth: design-concepts/01-DESIGN-SYSTEM.md (v1.0).
    ========================================================================== */
 
 :root {
   /* Ground + surfaces ---------------------------------------------------- */
-  --bg-void: #07060b;
-  --bg-app: #0a0810;
-  --surface-panel: #100e18;
-  --surface-panel-2: #0d0b14;
-  --surface-raised: #16131f;
-  --surface-raised-hover: #1c1828;
-  --surface-sunken: #0b0911;
-  --surface-input: #14111d;
+  --bg-void: #050506;
+  --bg-app: #0a0b0d;
+  --surface-card: #0c0e11;
+  --surface-panel: #0d0f12;
+  --surface-sunken: #08090b;
+  --surface-raised: #13161a;
+  --surface-raised-hover: #181c22;
+  --surface-raised-2: #1b2026;
+  --surface-input: #0b0d10;
+  --surface-float: #0e1013;
+  --surface-float-strong: rgba(8, 9, 11, 0.94);
+  --surface-scrim: rgba(4, 5, 6, 0.72);
+  --scrim: var(--surface-scrim);
+  --overlay-bar: rgba(8, 9, 11, 0.94);
+  --overlay-chip: rgba(7, 9, 11, 0.88);
+  --scrim-video-soft: rgba(0, 0, 0, 0.35);
+
+  /* Legacy surface name still referenced by existing feature CSS. */
+  --surface-panel-2: var(--surface-card);
 
   /* Lines ---------------------------------------------------------------- */
-  --line: rgba(255, 255, 255, 0.055);
-  --line-strong: rgba(255, 255, 255, 0.1);
-  --line-accent: rgba(139, 92, 246, 0.4);
+  --line-hairline: #14171c;
+  --line: #1a1e24;
+  --line-strong: #232830;
+  --line-accent: #2a3f4a;
+  --accent-line: var(--line-accent);
 
-  /* Type ----------------------------------------------------------------- */
-  --text-primary: #f3f0fa;
-  --text-secondary: #a29bb8;
-  --text-tertiary: #6e677f;
-  --text-on-accent: #ffffff;
+  /* Text ----------------------------------------------------------------- */
+  --text-primary: #eef1f3;
+  --text-secondary: #9aa2aa;
+  --text-tertiary: #7b838c;
+  --text-disabled: #5b636b;
+  --text-on-accent: #061013;
+  --text-on-light: #0a0b0d;
+  --text-accent-button: #dde9ee;
 
   /* Accent --------------------------------------------------------------- */
-  --accent: #8b5cf6;
-  --accent-bright: #a78bfa;
-  --accent-deep: #6d28d9;
-  --accent-wash: rgba(139, 92, 246, 0.12);
-  --accent-wash-strong: rgba(139, 92, 246, 0.2);
-  --accent-glow: rgba(139, 92, 246, 0.35);
+  --accent: #84a9b8;
+  --accent-bright: #9dc0cd;
+  --accent-deep: #5d8595;
+  --accent-wash: rgba(132, 169, 184, 0.12);
+  --accent-wash-strong: rgba(132, 169, 184, 0.2);
+  --focus-halo: rgba(132, 169, 184, 0.18);
+  --accent-glow: var(--focus-halo);
 
   /* Status --------------------------------------------------------------- */
-  --green: #3ddc97;
-  --green-wash: rgba(61, 220, 151, 0.13);
-  --red: #f2555f;
-  --red-wash: rgba(242, 85, 95, 0.14);
-  --amber: #f5b24b;
-  --amber-wash: rgba(245, 178, 75, 0.14);
+  --green: #6fae90;
+  --green-wash: rgba(111, 174, 144, 0.13);
+  --red: #c98a84;
+  --red-wash: rgba(201, 138, 132, 0.14);
+  --amber: #cf9470;
+  --amber-wash: rgba(207, 148, 112, 0.14);
+  --warn: var(--amber);
+
+  --status-online: var(--green);
+  --status-online-wash: var(--green-wash);
+  --status-idle: var(--amber);
+  --status-idle-wash: var(--amber-wash);
+  --status-dnd: var(--red);
+  --status-dnd-wash: var(--red-wash);
+  --status-offline: var(--text-tertiary);
+  --status-live: var(--amber);
+  --status-live-wash: var(--amber-wash);
+  --status-success: var(--green);
+  --status-success-wash: var(--green-wash);
+  --status-warning: var(--amber);
+  --status-warning-wash: var(--amber-wash);
+  --status-danger: var(--red);
+  --status-danger-wash: var(--red-wash);
 
   /* Radii ---------------------------------------------------------------- */
-  --r-xs: 6px;
-  --r-sm: 8px;
-  --r-md: 10px;
-  --r-lg: 12px;
-  --r-xl: 14px;
-  --r-2xl: 18px;
-  --r-3xl: 22px;
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 12px;
+  --r-2xl: 14px;
+  --r-3xl: 16px;
   --r-pill: 999px;
 
-  /* Spacing scale -------------------------------------------------------- */
+  --radius-xs: var(--r-xs);
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --radius-xl: var(--r-xl);
+  --radius-2xl: var(--r-2xl);
+  --radius-pill: var(--r-pill);
+
+  /* Spacing scale: 2/4px rhythm ----------------------------------------- */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 14px;
+  --space-8: 16px;
+  --space-9: 20px;
+  --space-10: 24px;
+  --space-11: 28px;
+  --space-12: 32px;
+  --space-13: 40px;
+  --space-14: 48px;
+  --space-15: 56px;
+  --space-16: 64px;
+
+  /* Legacy spacing names used by existing feature CSS. */
   --s-1: 4px;
   --s-2: 6px;
   --s-3: 8px;
@@ -65,23 +126,28 @@
   --s-9: 24px;
   --s-10: 32px;
 
-  /* Shadows -------------------------------------------------------------- */
-  --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.03) inset,
-    0 18px 40px -28px rgba(0, 0, 0, 0.9);
-  --shadow-raised: 0 1px 0 rgba(255, 255, 255, 0.04) inset,
-    0 10px 24px -18px rgba(0, 0, 0, 0.85);
+  /* Shadows: floating layers only --------------------------------------- */
+  --shadow-card: none;
+  --shadow-panel: none;
+  --shadow-raised: 0 1px 0 rgba(255, 255, 255, 0.03) inset,
+    0 10px 24px -20px rgba(0, 0, 0, 0.85);
   --shadow-dock: 0 24px 48px -24px rgba(0, 0, 0, 0.95),
     0 1px 0 rgba(255, 255, 255, 0.05) inset;
-  --shadow-pop: 0 28px 70px -24px rgba(0, 0, 0, 0.92),
+  --shadow-float: 0 28px 70px -24px rgba(0, 0, 0, 0.92),
     0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  --shadow-pop: var(--shadow-float);
+  --shadow-modal: 0 40px 90px -30px rgba(0, 0, 0, 0.95);
 
   /* Layout metrics ------------------------------------------------------- */
-  --rail-w: 132px;
-  --sidebar-w: 304px;
-  --context-w: 276px;
-  --titlebar-h: 68px;
-  --dock-h: 64px;
-  --gutter: 12px;
+  --rail-w: 64px;
+  --sidebar-w: 232px;
+  --sidebar-min: 204px;
+  --sidebar-max: 320px;
+  --context-w: 232px;
+  --members-w: 232px;
+  --titlebar-h: 40px;
+  --dock-h: 46px;
+  --gutter: 0px;
 
   /* Motion --------------------------------------------------------------- */
   --dur-press: 110ms;
@@ -92,10 +158,14 @@
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 
   /* Typography ----------------------------------------------------------- */
-  --font-ui: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui,
-    -apple-system, sans-serif;
-  --font-display: "Segoe UI Variable Display", "Segoe UI", Inter, system-ui,
+  --font-ui: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui,
     sans-serif;
+  --font-display: "Manrope", "Segoe UI Variable Display", "Segoe UI", system-ui,
+    sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace,
+    monospace;
+
+  /* Compatibility scale used by existing screens. */
   --fs-micro: 10.5px;
   --fs-xs: 11.5px;
   --fs-sm: 12.5px;

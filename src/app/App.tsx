@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
@@ -62,11 +62,33 @@ export function App() {
   return <Shell />;
 }
 
+/* Below this width the expanded sidebar would push the workspace under the
+   764px contract, so it collapses to the icon strip automatically. The choice
+   is not persisted: widening the window restores the user's own setting. */
+const COMPACT_SIDEBAR_MAX = 1099;
+
+function useCompactSidebar(): boolean {
+  const [compact, setCompact] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth <= COMPACT_SIDEBAR_MAX,
+  );
+
+  useEffect(() => {
+    const onResize = () => setCompact(window.innerWidth <= COMPACT_SIDEBAR_MAX);
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  return compact;
+}
+
 function Shell() {
   const view = useUi((state) => state.view);
   const contextOpen = useUi((state) => state.contextOpen);
   const sidebarCollapsed = useWorkspace((state) => state.settings.sidebarCollapsed);
   const sidebarWidth = useWorkspace((state) => state.settings.sidebarWidth);
+  const compact = useCompactSidebar();
+  const collapsed = sidebarCollapsed || compact;
 
   return (
     <div className="md-shell">
@@ -75,14 +97,14 @@ function Shell() {
       <div
         className="md-body"
         data-context={view.kind === 'room' && contextOpen}
-        data-sidebar={sidebarCollapsed ? 'collapsed' : 'expanded'}
+        data-sidebar={collapsed ? 'collapsed' : 'expanded'}
         style={
           {
-            '--sidebar-w': `${sidebarCollapsed ? 44 : sidebarWidth}px`,
+            '--sidebar-w': `${collapsed ? 44 : sidebarWidth}px`,
           } as CSSProperties
         }
       >
-        <RoomSidebar />
+        <RoomSidebar compact={compact} />
         <main className="md-workspace" aria-label="Workspace">
           <WorkspaceView view={view} />
         </main>

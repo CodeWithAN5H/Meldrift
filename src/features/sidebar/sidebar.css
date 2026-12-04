@@ -69,8 +69,8 @@
 
 .md-side__empty:hover {
   color: var(--accent-bright);
-  border-color: rgba(139, 92, 246, 0.35);
-  background: rgba(139, 92, 246, 0.06);
+  border-color: rgba(132, 169, 184, 0.35);
+  background: rgba(132, 169, 184, 0.06);
 }
 
 .md-side__hint {
@@ -114,11 +114,11 @@
 .md-roomrow[data-active="true"] {
   background: linear-gradient(
     100deg,
-    rgba(139, 92, 246, 0.19) 0%,
-    rgba(139, 92, 246, 0.06) 60%,
-    rgba(139, 92, 246, 0.02) 100%
+    rgba(132, 169, 184, 0.19) 0%,
+    rgba(132, 169, 184, 0.06) 60%,
+    rgba(132, 169, 184, 0.02) 100%
   );
-  border-color: rgba(139, 92, 246, 0.24);
+  border-color: rgba(132, 169, 184, 0.24);
 }
 
 .md-roomrow__tile {
@@ -169,7 +169,7 @@
   height: 6px;
   border-radius: var(--r-pill);
   background: var(--accent-bright);
-  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.16);
+  box-shadow: 0 0 0 3px rgba(132, 169, 184, 0.16);
 }
 
 /* ---- Recent chat ------------------------------------------------------- */
@@ -283,7 +283,44 @@
 
 .md-side--collapsed {
   align-items: center;
-  padding: 14px 0;
+  gap: 8px;
+  padding: 10px 0;
+}
+
+.md-side__strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.md-side__stripitem {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  transition: background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.md-side__stripitem:hover {
+  color: var(--text-primary);
+  background: var(--surface-raised-hover);
+  border-color: var(--line-strong);
+}
+
+.md-side__stripitem[data-active="true"] {
+  color: var(--accent);
+  background: var(--accent-wash);
+  border-color: var(--line-accent);
 }
 
 .md-side__headactions {
@@ -319,7 +356,7 @@
 
 .md-side__resizer:hover,
 .md-side__resizer:focus-visible {
-  background: color-mix(in srgb, var(--accent, #7c4df2) 34%, transparent);
+  background: color-mix(in srgb, var(--accent, #84a9b8) 34%, transparent);
   outline: none;
 }
 

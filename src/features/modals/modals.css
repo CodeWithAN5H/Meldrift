@@ -29,9 +29,9 @@
 }
 
 .md-segment__item[data-active="true"] {
-  background: rgba(139, 92, 246, 0.18);
+  background: rgba(132, 169, 184, 0.18);
   color: var(--accent-bright);
-  box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.3) inset;
+  box-shadow: 0 0 0 1px rgba(132, 169, 184, 0.3) inset;
 }
 
 .md-confirm {

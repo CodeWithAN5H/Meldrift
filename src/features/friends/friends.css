@@ -47,7 +47,7 @@
 }
 
 .md-friends__search:focus-within {
-  border-color: rgba(139, 92, 246, 0.4);
+  border-color: rgba(132, 169, 184, 0.4);
 }
 
 .md-friends__search input {
@@ -99,8 +99,8 @@
 }
 
 .md-friendrow[data-active="true"] {
-  background: rgba(139, 92, 246, 0.12);
-  border-color: rgba(139, 92, 246, 0.24);
+  background: rgba(132, 169, 184, 0.12);
+  border-color: rgba(132, 169, 184, 0.24);
 }
 
 .md-friendrow__body {

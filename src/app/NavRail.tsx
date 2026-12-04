@@ -1,12 +1,7 @@
-import {
-  Crown,
-  Gamepad2,
-  House,
-  Layers,
-  Settings as SettingsIcon,
-  Users,
-} from 'lucide-react';
+import { Gamepad2, House, Layers, Settings as SettingsIcon, Users } from 'lucide-react';
+import { Avatar } from '@/components/ui';
 import { MeldriftMark } from '@/icons/MeldriftMark';
+import { useWorkspace } from '@/state/workspace';
 import { useUi, type View } from '@/state/ui';
 
 interface NavEntry {
@@ -17,6 +12,9 @@ interface NavEntry {
   match: Array<View['kind']>;
 }
 
+/* Destination order follows the approved rail. Messages and Notifications are
+   not implemented as destinations yet (M4/M5); Games stays until its placement
+   decision (Stage 8 C9) is approved. */
 const ENTRIES: NavEntry[] = [
   { id: 'home', label: 'Home', icon: House, view: { kind: 'home' }, match: ['home'] },
   {
@@ -28,24 +26,19 @@ const ENTRIES: NavEntry[] = [
   },
   { id: 'rooms', label: 'Rooms', icon: Layers, view: { kind: 'rooms' }, match: ['rooms', 'room'] },
   { id: 'games', label: 'Games', icon: Gamepad2, view: { kind: 'games' }, match: ['games'] },
-  {
-    id: 'settings',
-    label: 'Settings',
-    icon: SettingsIcon,
-    view: { kind: 'settings' },
-    match: ['settings'],
-  },
 ];
 
 export function NavRail() {
   const view = useUi((state) => state.view);
   const navigate = useUi((state) => state.navigate);
+  const profile = useWorkspace((state) => state.profile);
+
+  const settingsActive = view.kind === 'settings';
 
   return (
     <div className="md-rail-col">
       <div className="md-brand">
         <MeldriftMark size={27} />
-        <span className="md-brand__word">Meldrift</span>
       </div>
 
       <nav className="md-nav" aria-label="Primary navigation">
@@ -58,25 +51,41 @@ export function NavRail() {
               type="button"
               className="md-nav__item"
               data-active={active}
+              aria-label={entry.label}
               aria-current={active ? 'page' : undefined}
+              title={entry.label}
               onClick={() => navigate(entry.view)}
             >
               <span className="md-nav__glyph">
-                <Icon size={20} strokeWidth={1.85} />
+                <Icon size={18} strokeWidth={1.7} />
               </span>
-              <span className="md-nav__label">{entry.label}</span>
             </button>
           );
         })}
       </nav>
 
-      <div className="md-rail__footer">
-        <span className="md-rail__glow" aria-hidden="true" />
-        <Crown size={17} className="md-rail__crown" />
-        <p className="md-rail__title">Meldrift</p>
-        <p className="md-rail__sub">
-          Forever Free <span aria-hidden="true">♥</span>
-        </p>
+      <div className="md-rail__foot">
+        <button
+          type="button"
+          className="md-nav__item"
+          data-active={settingsActive}
+          aria-label="Settings"
+          aria-current={settingsActive ? 'page' : undefined}
+          title="Settings"
+          onClick={() => navigate({ kind: 'settings' })}
+        >
+          <span className="md-nav__glyph">
+            <SettingsIcon size={18} strokeWidth={1.7} />
+          </span>
+        </button>
+        {profile ? (
+          <Avatar
+            name={profile.displayName}
+            color={profile.avatarColor}
+            size={30}
+            presence="online"
+          />
+        ) : null}
       </div>
     </div>
   );

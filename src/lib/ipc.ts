@@ -168,7 +168,7 @@ function readSession(): StoredSession | null {
         displayName:
           typeof parsed.user.displayName === 'string' ? parsed.user.displayName : parsed.user.username,
         avatarColor:
-          typeof parsed.user.avatarColor === 'string' ? parsed.user.avatarColor : '#7c4df2',
+          typeof parsed.user.avatarColor === 'string' ? parsed.user.avatarColor : '#84a9b8',
       },
     };
   } catch {
@@ -318,7 +318,7 @@ export const webPort: DataPort = {
       id: crypto.randomUUID(),
       title,
       exePath: input.exePath.trim(),
-      accent: '#7c4df2',
+      accent: '#84a9b8',
       lastPlayedAt: null,
       createdAt: Date.now(),
     };

@@ -10,9 +10,9 @@
    never revoke a control grant by accident).
    -------------------------------------------------------------------------- */
 
-export const SIDEBAR_MIN_WIDTH = 208;
-export const SIDEBAR_MAX_WIDTH = 372;
-export const SIDEBAR_DEFAULT_WIDTH = 264;
+export const SIDEBAR_MIN_WIDTH = 204;
+export const SIDEBAR_MAX_WIDTH = 320;
+export const SIDEBAR_DEFAULT_WIDTH = 232;
 /** Below this the sidebar is not drawn at all; the rail carries navigation. */
 export const SIDEBAR_COLLAPSED_WIDTH = 0;
 

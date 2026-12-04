@@ -76,7 +76,7 @@
 }
 
 .md-palette__row[data-active="true"] {
-  background: rgba(139, 92, 246, 0.16);
+  background: rgba(132, 169, 184, 0.16);
 }
 
 .md-palette__rowicon {
@@ -91,7 +91,7 @@
 }
 
 .md-palette__row[data-active="true"] .md-palette__rowicon {
-  background: rgba(139, 92, 246, 0.22);
+  background: rgba(132, 169, 184, 0.22);
   color: var(--accent-bright);
 }
 

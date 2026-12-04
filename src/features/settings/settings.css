@@ -47,8 +47,8 @@
 }
 
 .md-settings__navitem[data-active="true"] {
-  background: rgba(139, 92, 246, 0.12);
-  border-color: rgba(139, 92, 246, 0.22);
+  background: rgba(132, 169, 184, 0.12);
+  border-color: rgba(132, 169, 184, 0.22);
   color: var(--accent-bright);
 }
 
@@ -252,8 +252,8 @@
 }
 
 .md-mode[data-active="true"] {
-  border-color: rgba(139, 92, 246, 0.4);
-  background: rgba(139, 92, 246, 0.1);
+  border-color: rgba(132, 169, 184, 0.4);
+  background: rgba(132, 169, 184, 0.1);
   color: var(--accent-bright);
 }
 

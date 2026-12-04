@@ -120,11 +120,11 @@ export interface AppInfo {
 export const MAX_MESSAGE_LENGTH = 2000;
 
 export const AVATAR_COLORS = [
-  '#7c4df2',
+  '#84a9b8',
   '#e0607e',
   '#2f9e7a',
   '#3a7bd5',
-  '#d98324',
+  '#cf9470',
   '#a34fd4',
   '#4c6ef5',
   '#c9486b',
@@ -179,7 +179,7 @@ export function defaultSettings(): Settings {
     compactDensity: false,
     desktopNotifications: true,
     sidebarCollapsed: false,
-    sidebarWidth: 264,
+    sidebarWidth: 232,
     shareSystemAudio: true,
     serverMode: 'local',
     remoteServerUrl: '',

@@ -16,7 +16,7 @@ import { VoiceCard } from '@/features/voice/VoiceCard';
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, clampSidebarWidth } from '@/lib/stream/presentation';
 import './sidebar.css';
 
-export function RoomSidebar() {
+export function RoomSidebar({ compact = false }: { compact?: boolean }) {
   const rooms = useWorkspace((state) => state.rooms);
   const messages = useWorkspace((state) => state.messages);
   const profile = useWorkspace((state) => state.profile);
@@ -26,7 +26,7 @@ export function RoomSidebar() {
   const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
-  const collapsed = settings.sidebarCollapsed;
+  const collapsed = settings.sidebarCollapsed || compact;
 
   const recent = useMemo<Message[]>(() => {
     const all: Message[] = [];
@@ -80,10 +80,33 @@ export function RoomSidebar() {
         <IconButton
           label="Expand the room panel"
           className="md-side__expand"
-          onClick={() => void updateSettings({ sidebarCollapsed: false })}
+          onClick={() => {
+            if (compact) {
+              useUi
+                .getState()
+                .pushToast('Widen the window to expand the room panel.', 'info');
+              return;
+            }
+            void updateSettings({ sidebarCollapsed: false });
+          }}
         >
           <ChevronRight size={16} />
         </IconButton>
+        <div className="md-side__strip">
+          {rooms.slice(0, 8).map((room) => (
+            <button
+              key={room.id}
+              type="button"
+              className="md-side__stripitem"
+              data-active={activeRoomId === room.id}
+              aria-label={room.name}
+              title={room.name}
+              onClick={() => navigate({ kind: 'room', roomId: room.id })}
+            >
+              {room.name.slice(0, 1).toUpperCase()}
+            </button>
+          ))}
+        </div>
       </aside>
     );
   }

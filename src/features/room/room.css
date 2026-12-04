@@ -97,7 +97,7 @@
   padding: 12px 14px;
   background:
     radial-gradient(70% 90% at 50% 120%, rgba(109, 40, 217, 0.2), transparent 70%),
-    radial-gradient(40% 60% at 12% 0%, rgba(139, 92, 246, 0.08), transparent 70%),
+    radial-gradient(40% 60% at 12% 0%, rgba(132, 169, 184, 0.08), transparent 70%),
     linear-gradient(180deg, #100d18 0%, #0b0911 100%);
   overflow: hidden;
 }
@@ -178,8 +178,8 @@
   width: 46px;
   height: 46px;
   border-radius: var(--r-xl);
-  background: rgba(139, 92, 246, 0.14);
-  border: 1px solid rgba(139, 92, 246, 0.24);
+  background: rgba(132, 169, 184, 0.14);
+  border: 1px solid rgba(132, 169, 184, 0.24);
   color: var(--accent-bright);
   margin-bottom: 2px;
 }
@@ -637,9 +637,9 @@
   text-align: center;
   overflow: hidden;
   background:
-    radial-gradient(80% 100% at 50% 0%, rgba(139, 92, 246, 0.28), transparent 70%),
+    radial-gradient(80% 100% at 50% 0%, rgba(132, 169, 184, 0.28), transparent 70%),
     linear-gradient(170deg, rgba(70, 40, 130, 0.7), rgba(30, 20, 52, 0.9));
-  border: 1px solid rgba(139, 92, 246, 0.26);
+  border: 1px solid rgba(132, 169, 184, 0.26);
 }
 
 .md-spectate__icon[data-live="true"] {
@@ -1085,7 +1085,7 @@
 
 .md-controlsurface[data-paused="true"] .md-controlsurface__capture {
   background: rgba(10, 8, 16, 0.82);
-  border-color: color-mix(in srgb, var(--warn, #d98324) 50%, transparent);
+  border-color: color-mix(in srgb, var(--warn, var(--amber)) 50%, transparent);
 }
 
 /* Autoplay fallback: the picture keeps playing muted and offers one click to

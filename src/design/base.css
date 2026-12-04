@@ -1,6 +1,31 @@
 /* ==========================================================================
-   Base layer: reset, typography defaults, scrollbars, focus, form elements
+   Base layer: local fonts, reset, typography, scrollbars, focus, inputs
    ========================================================================== */
+
+/* Local, offline-first font assets (SIL OFL 1.1; notices in ./fonts). */
+@font-face {
+  font-family: "Manrope";
+  src: url("./fonts/manrope-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
 
 *,
 *::before,
@@ -20,7 +45,7 @@ body {
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--fs-base);
-  line-height: 1.45;
+  line-height: 1.48;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow: hidden;
@@ -41,7 +66,7 @@ h2,
 h3,
 h4 {
   font-family: var(--font-display);
-  font-weight: 600;
+  font-weight: 650;
   letter-spacing: -0.01em;
 }
 
@@ -82,9 +107,15 @@ svg {
   display: block;
 }
 
+code,
+kbd,
+samp {
+  font-family: var(--font-mono);
+}
+
 ::selection {
-  background: rgba(139, 92, 246, 0.35);
-  color: #fff;
+  background: rgba(132, 169, 184, 0.35);
+  color: var(--text-primary);
 }
 
 /* Focus: visible for keyboards, never for mouse clicks. */
@@ -101,12 +132,12 @@ svg {
 /* Scrollbars ------------------------------------------------------------- */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  scrollbar-color: #2a2f37 transparent;
 }
 
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 *::-webkit-scrollbar-track {
@@ -114,15 +145,12 @@ svg {
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: #2a2f37;
   border-radius: var(--r-pill);
-  border: 2px solid transparent;
-  background-clip: content-box;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.18);
-  background-clip: content-box;
+  background: #343b45;
 }
 
 *::-webkit-scrollbar-corner {
@@ -133,7 +161,7 @@ svg {
 .md-eyebrow {
   font-size: var(--fs-micro);
   font-weight: 600;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--text-tertiary);
 }
