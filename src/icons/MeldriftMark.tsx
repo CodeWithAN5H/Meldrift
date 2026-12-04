@@ -25,11 +25,11 @@ export function MeldriftMark({ size = 26 }: { size?: number }) {
       />
       <path
         d="M16 11.6c.9-1.2 2.7-1.4 3.6-.2.6.8.6 1.9.1 3.2l-.4 1.4c-.3.9-1.4 1.1-2 .3l-1.3-1.6-1.3 1.6c-.6.8-1.7.6-2-.3l-.4-1.4c-.5-1.3-.5-2.4.1-3.2.9-1.2 2.7-1 3.6.2Z"
-        fill="#0b0911"
+        fill="#070809"
         fillOpacity="0.55"
       />
-      <circle cx="9.9" cy="11.6" r="1.05" fill="#0b0911" fillOpacity="0.5" />
-      <circle cx="22.1" cy="11.6" r="1.05" fill="#0b0911" fillOpacity="0.5" />
+      <circle cx="9.9" cy="11.6" r="1.05" fill="#070809" fillOpacity="0.5" />
+      <circle cx="22.1" cy="11.6" r="1.05" fill="#070809" fillOpacity="0.5" />
     </svg>
   );
 }

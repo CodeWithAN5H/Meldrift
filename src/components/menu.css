@@ -28,7 +28,7 @@
   min-width: 186px;
   padding: 5px;
   border-radius: var(--r-lg);
-  background: rgba(24, 21, 34, 0.98);
+  background: var(--surface-float-strong);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-pop);
   z-index: var(--z-sticky);
@@ -60,11 +60,11 @@
 }
 
 .md-menu__item[data-danger="true"] {
-  color: #ff9aa2;
+  color: var(--red);
 }
 
 .md-menu__item[data-danger="true"]:hover:not(:disabled) {
-  background: rgba(242, 85, 95, 0.12);
+  background: var(--red-wash);
 }
 
 .md-menu__item:disabled {

@@ -120,7 +120,7 @@
 .md-composer {
   flex: none;
   padding: 8px 14px 12px;
-  background: linear-gradient(180deg, rgba(13, 11, 20, 0), rgba(13, 11, 20, 0.5));
+  background: linear-gradient(180deg, rgba(8, 9, 11, 0), rgba(8, 9, 11, 0.55));
 }
 
 .md-composer__field {
@@ -226,7 +226,7 @@
   width: 268px;
   padding: 8px;
   border-radius: var(--r-xl);
-  background: rgba(24, 21, 34, 0.98);
+  background: var(--surface-float-strong);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-pop);
   z-index: var(--z-sticky);

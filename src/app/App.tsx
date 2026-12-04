@@ -25,6 +25,7 @@ import { RoomView } from '@/features/room/RoomView';
 import { Onboarding } from '@/features/onboarding/Onboarding';
 import { ModalHost } from '@/features/modals/ModalHost';
 import { CommandPalette } from '@/features/palette/CommandPalette';
+import { SearchOverlay } from '@/features/search/SearchOverlay';
 import './App.css';
 
 export function App() {
@@ -90,10 +91,10 @@ function Shell() {
   const sidebarWidth = useWorkspace((state) => state.settings.sidebarWidth);
   const compact = useCompactSidebar();
   const collapsed = sidebarCollapsed || compact;
-  // The room sidebar belongs to the Rooms workspace. Conversation and settings
-  // screens own their left panels, matching the approved references.
-  const sidebarVisible =
-    view.kind === 'room' || view.kind === 'rooms' || view.kind === 'games';
+  // Each screen owns its left panel: Rooms and the conversation screens use
+  // their reference browse rails, while only a live room and the library use
+  // the shared room sidebar.
+  const sidebarVisible = view.kind === 'room' || view.kind === 'games';
 
   return (
     <div className="md-shell">
@@ -118,6 +119,7 @@ function Shell() {
       <VoiceDock />
       <ModalHost />
       <CommandPalette />
+      <SearchOverlay />
       <ToastHost />
     </div>
   );
@@ -179,7 +181,14 @@ function useGlobalShortcuts() {
 
       if (mod && event.key.toLowerCase() === 'k') {
         event.preventDefault();
+        ui.setSearchOpen(false);
         ui.setPaletteOpen(!ui.paletteOpen);
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        ui.setPaletteOpen(false);
+        ui.setSearchOpen(true);
         return;
       }
       if (mod && event.shiftKey && event.key.toLowerCase() === 'm') {
@@ -219,6 +228,8 @@ function useGlobalShortcuts() {
           ui.closeModal();
         } else if (ui.paletteOpen) {
           ui.setPaletteOpen(false);
+        } else if (ui.searchOpen) {
+          ui.setSearchOpen(false);
         }
       }
     };

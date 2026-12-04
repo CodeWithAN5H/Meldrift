@@ -33,6 +33,7 @@ interface UiState {
   history: View[];
   contextOpen: boolean;
   paletteOpen: boolean;
+  searchOpen: boolean;
   modal: ModalKind | null;
   modalPayload: Record<string, string> | null;
   searchQuery: string;
@@ -42,6 +43,7 @@ interface UiState {
   setContextOpen: (open: boolean) => void;
   toggleContext: () => void;
   setPaletteOpen: (open: boolean) => void;
+  setSearchOpen: (open: boolean) => void;
   setSearchQuery: (query: string) => void;
   openModal: (modal: ModalKind, payload?: Record<string, string>) => void;
   closeModal: () => void;
@@ -56,6 +58,7 @@ export const useUi = create<UiState>((set, get) => ({
   history: [],
   contextOpen: true,
   paletteOpen: false,
+  searchOpen: false,
   modal: null,
   modalPayload: null,
   searchQuery: '',
@@ -78,6 +81,7 @@ export const useUi = create<UiState>((set, get) => ({
   setContextOpen: (open) => set({ contextOpen: open }),
   toggleContext: () => set((state) => ({ contextOpen: !state.contextOpen })),
   setPaletteOpen: (open) => set({ paletteOpen: open }),
+  setSearchOpen: (open) => set({ searchOpen: open }),
   setSearchQuery: (query) => set({ searchQuery: query, paletteOpen: query.length > 0 }),
   openModal: (modal, payload) => set({ modal, modalPayload: payload ?? null }),
   closeModal: () => set({ modal: null, modalPayload: null }),

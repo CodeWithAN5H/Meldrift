@@ -1,7 +1,7 @@
 import {
   Gamepad2,
   House,
-  Layers,
+  Library,
   MessageSquare,
   Settings as SettingsIcon,
   Users,
@@ -19,9 +19,8 @@ interface NavEntry {
   match: Array<View['kind']>;
 }
 
-/* Destination order follows the approved rail. Messages and Notifications are
-   not implemented as destinations yet (M4/M5); Games stays until its placement
-   decision (Stage 8 C9) is approved. */
+/* Destination order follows the approved rail. Notifications is still gated, so
+   Games stays until its placement decision (Stage 8 C9) is approved. */
 const ENTRIES: NavEntry[] = [
   { id: 'home', label: 'Home', icon: House, view: { kind: 'home' }, match: ['home'] },
   {
@@ -38,8 +37,14 @@ const ENTRIES: NavEntry[] = [
     view: { kind: 'messages' },
     match: ['messages'],
   },
-  { id: 'rooms', label: 'Rooms', icon: Layers, view: { kind: 'rooms' }, match: ['rooms', 'room'] },
-  { id: 'games', label: 'Games', icon: Gamepad2, view: { kind: 'games' }, match: ['games'] },
+  {
+    id: 'rooms',
+    label: 'Rooms',
+    icon: Gamepad2,
+    view: { kind: 'rooms' },
+    match: ['rooms', 'room'],
+  },
+  { id: 'games', label: 'Games', icon: Library, view: { kind: 'games' }, match: ['games'] },
 ];
 
 export function NavRail() {

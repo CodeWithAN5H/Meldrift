@@ -132,7 +132,7 @@
   background: linear-gradient(
     145deg,
     color-mix(in srgb, var(--tile-a) 82%, #ffffff 8%) 0%,
-    color-mix(in srgb, var(--tile-a) 42%, #0b0911) 100%
+    color-mix(in srgb, var(--tile-a) 42%, #070809) 100%
   );
   border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: 0 6px 14px -10px rgba(0, 0, 0, 0.9);

@@ -6,16 +6,16 @@
   justify-content: center;
   align-items: flex-start;
   padding: 12vh 20px 20px;
-  background: rgba(5, 4, 9, 0.62);
+  background: var(--surface-scrim);
   animation: md-fade-in var(--dur-fast) var(--ease-out) both;
 }
 
 .md-palette {
-  width: min(600px, 100%);
+  width: min(560px, 100%);
   display: flex;
   flex-direction: column;
-  border-radius: var(--r-2xl);
-  background: rgba(18, 15, 26, 0.985);
+  border-radius: var(--r-xl);
+  background: var(--surface-float);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-pop);
   overflow: hidden;

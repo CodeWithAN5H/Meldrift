@@ -11,7 +11,7 @@ import { Kbd } from '@/components/ui';
 
 export function TitleBar() {
   const [maximized, setMaximized] = useState(false);
-  const setPaletteOpen = useUi((state) => state.setPaletteOpen);
+  const setSearchOpen = useUi((state) => state.setSearchOpen);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -42,14 +42,14 @@ export function TitleBar() {
       <button
         type="button"
         className="md-search"
-        aria-label="Search rooms, friends and games"
-        onClick={() => setPaletteOpen(true)}
+        aria-label="Search messages, people and rooms"
+        onClick={() => setSearchOpen(true)}
       >
         <Search size={15} className="md-search__icon" />
         <span className="md-search__placeholder">Search anything...</span>
         <span className="md-search__kbd">
           <Kbd>Ctrl</Kbd>
-          <Kbd>K</Kbd>
+          <Kbd>F</Kbd>
         </span>
       </button>
 

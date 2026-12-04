@@ -36,7 +36,7 @@
     linear-gradient(
       145deg,
       color-mix(in srgb, var(--tile-a) 78%, #1a1026),
-      color-mix(in srgb, var(--tile-a) 30%, #0b0911)
+      color-mix(in srgb, var(--tile-a) 30%, #070809)
     );
   border: 1px solid rgba(255, 255, 255, 0.09);
 }
