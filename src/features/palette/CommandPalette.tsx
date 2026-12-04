@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Bell,
   Gamepad2,
   House,
   Layers,
@@ -56,6 +57,7 @@ export function CommandPalette() {
       { id: 'nav-home', group: 'Go to', label: 'Home', hint: 'Dashboard', icon: House, run: () => navigate({ kind: 'home' }) },
       { id: 'nav-friends', group: 'Go to', label: 'Friends', hint: 'Friends and DMs', icon: Users, run: () => navigate({ kind: 'friends' }) },
       { id: 'nav-rooms', group: 'Go to', label: 'Rooms', hint: 'Manage rooms', icon: Layers, run: () => navigate({ kind: 'rooms' }) },
+      { id: 'nav-notifications', group: 'Go to', label: 'Notifications', hint: 'Inbox', icon: Bell, run: () => navigate({ kind: 'notifications' }) },
       { id: 'nav-games', group: 'Go to', label: 'Games', hint: 'Your library', icon: Gamepad2, run: () => navigate({ kind: 'games' }) },
       { id: 'nav-settings', group: 'Go to', label: 'Settings', hint: 'Preferences', icon: Settings, run: () => navigate({ kind: 'settings' }) },
     ].filter((item) => matches(item.label));

@@ -228,23 +228,59 @@ interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** Confirmation dialogs use alertdialog and focus the safe action first. */
+  destructive?: boolean;
 }
 
-export function Modal({ title, subtitle, onClose, children, footer, wide }: ModalProps) {
+export function Modal({
+  title,
+  subtitle,
+  onClose,
+  children,
+  footer,
+  wide,
+  destructive,
+}: ModalProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    const firstField = panelRef.current?.querySelector<HTMLElement>(
-      'input:not([type="hidden"]), textarea, select, button',
-    );
-    firstField?.focus();
+    const panel = panelRef.current;
+    // A form field is the natural first stop; otherwise the footer's first
+    // action is Cancel, so a destructive confirmation never starts on Delete.
+    const firstField = destructive
+      ? null
+      : panel?.querySelector<HTMLElement>(
+          '.md-modal__body input:not([type="hidden"]), .md-modal__body textarea, .md-modal__body select',
+        );
+    const safeAction = panel?.querySelector<HTMLElement>('.md-modal__foot button');
+    (firstField ?? safeAction ?? panel?.querySelector<HTMLElement>('.md-modal__head button'))?.focus();
 
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
         onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !panel) return;
+      const focusable = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((node) => node.offsetParent !== null);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener('keydown', onKey);
@@ -252,7 +288,7 @@ export function Modal({ title, subtitle, onClose, children, footer, wide }: Moda
       document.removeEventListener('keydown', onKey);
       previouslyFocused?.focus?.();
     };
-  }, [onClose]);
+  }, [destructive, onClose]);
 
   return createPortal(
     <div
@@ -263,7 +299,7 @@ export function Modal({ title, subtitle, onClose, children, footer, wide }: Moda
     >
       <div
         className={cx('md-modal', wide && 'md-modal--wide')}
-        role="dialog"
+        role={destructive ? 'alertdialog' : 'dialog'}
         aria-modal="true"
         aria-labelledby={titleId}
         ref={panelRef}

@@ -1,4 +1,5 @@
 import {
+  Bell,
   Gamepad2,
   House,
   Library,
@@ -9,6 +10,7 @@ import {
 import { Avatar } from '@/components/ui';
 import { MeldriftMark } from '@/icons/MeldriftMark';
 import { useWorkspace } from '@/state/workspace';
+import { useNotifications } from '@/state/notifications';
 import { useUi, type View } from '@/state/ui';
 
 interface NavEntry {
@@ -19,8 +21,8 @@ interface NavEntry {
   match: Array<View['kind']>;
 }
 
-/* Destination order follows the approved rail. Notifications is still gated, so
-   Games stays until its placement decision (Stage 8 C9) is approved. */
+/* Destination order follows the approved rail. Games stays until its placement
+   decision (Stage 8 C9) is approved; Notifications now lands before it. */
 const ENTRIES: NavEntry[] = [
   { id: 'home', label: 'Home', icon: House, view: { kind: 'home' }, match: ['home'] },
   {
@@ -44,6 +46,13 @@ const ENTRIES: NavEntry[] = [
     view: { kind: 'rooms' },
     match: ['rooms', 'room'],
   },
+  {
+    id: 'notifications',
+    label: 'Notifications',
+    icon: Bell,
+    view: { kind: 'notifications' },
+    match: ['notifications'],
+  },
   { id: 'games', label: 'Games', icon: Library, view: { kind: 'games' }, match: ['games'] },
 ];
 
@@ -51,6 +60,9 @@ export function NavRail() {
   const view = useUi((state) => state.view);
   const navigate = useUi((state) => state.navigate);
   const profile = useWorkspace((state) => state.profile);
+  const unread = useNotifications(
+    (state) => state.items.filter((item) => !item.read).length,
+  );
 
   const settingsActive = view.kind === 'settings';
 
@@ -78,6 +90,11 @@ export function NavRail() {
               <span className="md-nav__glyph">
                 <Icon size={18} strokeWidth={1.7} />
               </span>
+              {entry.id === 'notifications' && unread > 0 ? (
+                <span className="md-nav__badge" aria-label={`${unread} unread`}>
+                  {unread > 9 ? '9+' : unread}
+                </span>
+              ) : null}
             </button>
           );
         })}

@@ -395,6 +395,7 @@ function DeleteRoomModal({ roomId, onClose }: { roomId: string; onClose: () => v
 
   return (
     <Modal
+      destructive
       title="Delete this room?"
       subtitle={
         room
@@ -451,6 +452,7 @@ function RemoveFriendModal({ friendId, onClose }: { friendId: string; onClose: (
 
   return (
     <Modal
+      destructive
       title="Remove this friend?"
       subtitle={friend ? `${friend.displayName} and your DM history will be removed.` : undefined}
       onClose={onClose}
@@ -485,6 +487,7 @@ function ClearDataModal({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal
+      destructive
       title="Clear all local data?"
       subtitle="This cannot be undone."
       onClose={onClose}

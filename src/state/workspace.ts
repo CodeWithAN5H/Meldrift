@@ -20,6 +20,7 @@ import {
   type Settings,
 } from '@/lib/model';
 import { useUi } from './ui';
+import { useNotifications } from './notifications';
 
 type ScopeKey = string;
 
@@ -471,6 +472,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
     try {
       await port.clearWorkspace();
+      useNotifications.getState().clear();
       set((state) => ({
         profile: null,
         settings: defaultSettings(),

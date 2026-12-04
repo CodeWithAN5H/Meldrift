@@ -5,6 +5,7 @@ export type View =
   | { kind: 'friends'; friendId?: string }
   | { kind: 'messages'; friendId?: string }
   | { kind: 'rooms' }
+  | { kind: 'notifications' }
   | { kind: 'games' }
   | { kind: 'settings'; section?: string }
   | { kind: 'room'; roomId: string };

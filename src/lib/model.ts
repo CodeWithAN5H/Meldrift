@@ -91,6 +91,8 @@ export interface Settings {
   reduceMotion: boolean;
   compactDensity: boolean;
   desktopNotifications: boolean;
+  /** Pauses in-app toasts; the inbox still records events. */
+  dnd: boolean;
   /** Room panel state, so the workspace opens the way the player left it. */
   sidebarCollapsed: boolean;
   sidebarWidth: number;
@@ -178,6 +180,7 @@ export function defaultSettings(): Settings {
     reduceMotion: false,
     compactDensity: false,
     desktopNotifications: true,
+    dnd: false,
     sidebarCollapsed: false,
     sidebarWidth: 232,
     shareSystemAudio: true,
@@ -228,6 +231,7 @@ export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Set
     reduceMotion: bool(raw.reduceMotion, base.reduceMotion),
     compactDensity: bool(raw.compactDensity, base.compactDensity),
     desktopNotifications: bool(raw.desktopNotifications, base.desktopNotifications),
+    dnd: bool(raw.dnd, base.dnd),
     sidebarCollapsed: bool(raw.sidebarCollapsed, base.sidebarCollapsed),
     sidebarWidth: clampSidebarWidth(
       typeof raw.sidebarWidth === 'number' ? raw.sidebarWidth : base.sidebarWidth,

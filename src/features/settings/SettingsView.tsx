@@ -1100,11 +1100,24 @@ function AppearanceSection() {
       </Group>
 
       <Group title="Notifications">
-        <Row title="Desktop notifications" hint="Used for mentions and invites once messaging syncs.">
+        <Row
+          title="Notification toasts"
+          hint="Toast when a new message or friend request arrives. The inbox always records it."
+        >
           <Switch
-            label="Desktop notifications"
+            label="Notification toasts"
             checked={settings.desktopNotifications}
             onChange={(next) => void updateSettings({ desktopNotifications: next })}
+          />
+        </Row>
+        <Row
+          title="Do not disturb"
+          hint="Pauses in-app toasts. The inbox still records new messages and requests."
+        >
+          <Switch
+            label="Do not disturb"
+            checked={settings.dnd}
+            onChange={(next) => void updateSettings({ dnd: next })}
           />
         </Row>
       </Group>

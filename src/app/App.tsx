@@ -19,6 +19,7 @@ import { HomeView } from '@/features/home/HomeView';
 import { FriendsView } from '@/features/friends/FriendsView';
 import { MessagesView } from '@/features/messages/MessagesView';
 import { RoomsView } from '@/features/rooms/RoomsView';
+import { NotificationsView } from '@/features/notifications/NotificationsView';
 import { GamesView } from '@/features/games/GamesView';
 import { SettingsView } from '@/features/settings/SettingsView';
 import { RoomView } from '@/features/room/RoomView';
@@ -135,6 +136,8 @@ function WorkspaceView({ view }: { view: View }) {
       return <MessagesView friendId={view.friendId ?? null} />;
     case 'rooms':
       return <RoomsView />;
+    case 'notifications':
+      return <NotificationsView />;
     case 'games':
       return <GamesView />;
     case 'settings':

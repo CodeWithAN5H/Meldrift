@@ -3,6 +3,7 @@ import type {
   BootstrapView,
   FriendRequestView,
   IceServerView,
+  MessageView,
   Presence,
   PublicUser,
   RoomMemberView,
@@ -30,6 +31,7 @@ import { setVoiceTransport } from '@/lib/voice/transport';
 import { useVoiceRoom } from '@/state/voiceRoom';
 import { useStreamRoom } from '@/state/streamRoom';
 import { useControlRoom } from '@/state/controlRoom';
+import { useNotifications } from './notifications';
 
 /* --------------------------------------------------------------------------
    Connected mode.
@@ -196,6 +198,7 @@ export const useNetwork = create<NetworkState>((set, get) => ({
     useControlRoom.getState().reset();
     stopSocket();
     clearInternal();
+    useNotifications.getState().clear();
     set({
       status: 'signed-out',
       user: null,
@@ -241,6 +244,7 @@ export const useNetwork = create<NetworkState>((set, get) => ({
       const result = await signalingApi.acceptFriend(activeServer, requireToken(), userId);
       if (result.friend) useWorkspace.getState().upsertFriend(toFriend(result.friend));
       set((state) => ({ requests: state.requests.filter((request) => request.userId !== userId) }));
+      useNotifications.getState().removeRequest(userId);
     } catch (error) {
       useUi.getState().pushToast(messageOf(error), 'error');
     }
@@ -250,6 +254,7 @@ export const useNetwork = create<NetworkState>((set, get) => ({
     try {
       await signalingApi.removeFriend(activeServer, requireToken(), userId);
       set((state) => ({ requests: state.requests.filter((request) => request.userId !== userId) }));
+      useNotifications.getState().removeRequest(userId);
     } catch (error) {
       useUi.getState().pushToast(messageOf(error), 'error');
     }
@@ -299,6 +304,7 @@ function stopSessionProbe(): void {
 async function expireSession(): Promise<void> {
   stopSocket();
   clearInternal();
+  useNotifications.getState().clear();
   useNetwork.setState({
     status: 'signed-out',
     user: null,
@@ -440,6 +446,7 @@ function handleEvent(event: ServerEvent): void {
       const scopeId = isDm ? peersByConversation.get(event.message.scopeId) : event.message.scopeId;
       if (!scopeId) return;
       useWorkspace.getState().appendRemoteMessage(toMessage(event.message, scopeId));
+      recordMessage(event.message, scopeId, isDm);
       return;
     }
     case 'presence.update': {
@@ -475,14 +482,28 @@ function handleEvent(event: ServerEvent): void {
         useUi.getState().navigate({ kind: 'rooms' });
       }
       if (event.actorId !== useNetwork.getState().user?.id) {
-        useUi
-          .getState()
-          .pushToast(`The host deleted the room \"${event.name}\".`, 'info');
+        useNotifications.getState().push({
+          id: `room-deleted:${event.roomId}`,
+          kind: 'room',
+          title: `Room “${event.name}” was deleted`,
+          body: 'The host closed this room. Its messages were removed from the server.',
+          createdAt: Date.now(),
+          actorName: 'Meldrift',
+          actorColor: '#84a9b8',
+          route: { kind: 'rooms' },
+        });
+        const settings = useWorkspace.getState().settings;
+        if (!settings.dnd && settings.desktopNotifications) {
+          useUi
+            .getState()
+            .pushToast(`The host deleted the room \"${event.name}\".`, 'info');
+        }
       }
       return;
     }
     case 'friend.update': {
       useWorkspace.getState().upsertFriend(toFriend(event.friend));
+      useNotifications.getState().removeRequest(event.friend.userId);
       useNetwork.setState((state) => ({
         requests: state.requests.filter((request) => request.userId !== event.friend.userId),
         presence: { ...state.presence, [event.friend.userId]: event.friend.presence },
@@ -495,6 +516,9 @@ function handleEvent(event: ServerEvent): void {
           ? state
           : { requests: [...state.requests, event.request] },
       );
+      useNotifications.getState().syncFriendRequests([event.request]);
+      const settings = useWorkspace.getState().settings;
+      if (settings.dnd || !settings.desktopNotifications) return;
       useUi
         .getState()
         .pushToast(`${event.request.displayName} sent you a friend request`, 'info');
@@ -510,6 +534,44 @@ function handleEvent(event: ServerEvent): void {
       else if (event.t.startsWith('control.')) useControlRoom.getState().handleEvent(event);
       return;
     }
+  }
+}
+
+function recordMessage(message: MessageView, scopeId: string, isDm: boolean): void {
+  const selfId = useNetwork.getState().user?.id;
+  if (message.authorId === selfId) return;
+
+  const view = useUi.getState().view;
+  if (isDm && view.kind === 'messages' && view.friendId === scopeId) return;
+  if (!isDm && view.kind === 'room' && view.roomId === scopeId) return;
+
+  const friend = isDm
+    ? useWorkspace.getState().friends.find((item) => item.id === scopeId)
+    : null;
+  const room = isDm
+    ? null
+    : useWorkspace.getState().rooms.find((item) => item.id === scopeId);
+
+  const title = isDm
+    ? `${message.authorName} sent you a message`
+    : `${message.authorName} in ${room?.name ?? 'a room'}`;
+
+  useNotifications.getState().push({
+    id: `message:${message.id}`,
+    kind: isDm ? 'message' : 'room',
+    title,
+    body: message.body,
+    createdAt: message.createdAt,
+    actorName: message.authorName,
+    actorColor: message.authorAvatarColor,
+    route: isDm
+      ? { kind: 'messages', friendId: friend?.id ?? scopeId }
+      : { kind: 'room', roomId: scopeId },
+  });
+
+  const settings = useWorkspace.getState().settings;
+  if (!settings.dnd && settings.desktopNotifications) {
+    useUi.getState().pushToast(title, 'info');
   }
 }
 
@@ -537,6 +599,7 @@ function applyBootstrap(data: BootstrapView): void {
     members,
     serverUrl: activeServer,
   });
+  useNotifications.getState().syncFriendRequests(data.requests);
 
   useWorkspace.getState().applyRemoteWorkspace({
     profile: toProfile(data.user),
