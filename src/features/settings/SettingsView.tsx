@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Server,
   UserRound,
+  X,
 } from 'lucide-react';
 import { useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
@@ -32,53 +33,114 @@ import { MicLevel } from '@/features/voice/MicLevel';
 import './settings.css';
 
 const SECTIONS = [
-  { id: 'profile', label: 'Profile', icon: UserRound },
-  { id: 'account', label: 'Account', icon: Server },
-  { id: 'audio', label: 'Audio', icon: AudioLines },
-  { id: 'streaming', label: 'Streaming', icon: MonitorPlay },
-  { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'latency', label: 'Diagnostics', icon: Activity },
-  { id: 'data', label: 'Local data', icon: Database },
-  { id: 'about', label: 'About', icon: Info },
+  {
+    id: 'account',
+    label: 'My account',
+    icon: Server,
+    group: 'User settings',
+    subtitle: 'Server connection, sign-in and the account this PC uses.',
+  },
+  {
+    id: 'profile',
+    label: 'Profile',
+    icon: UserRound,
+    group: 'User settings',
+    subtitle: 'How you appear to friends in rooms and direct messages.',
+  },
+  {
+    id: 'appearance',
+    label: 'Appearance',
+    icon: Palette,
+    group: 'App settings',
+    subtitle: 'Motion, density and notification behaviour.',
+  },
+  {
+    id: 'audio',
+    label: 'Voice & video',
+    icon: AudioLines,
+    group: 'App settings',
+    subtitle: 'Microphone, speaker and voice routing. Changes apply on the next call.',
+  },
+  {
+    id: 'streaming',
+    label: 'Streaming',
+    icon: MonitorPlay,
+    group: 'App settings',
+    subtitle: 'Capture quality, system audio and remote-control defaults.',
+  },
+  {
+    id: 'latency',
+    label: 'Diagnostics',
+    icon: Activity,
+    group: 'App settings',
+    subtitle: 'This session’s measured stages. Nothing here is uploaded.',
+  },
+  {
+    id: 'data',
+    label: 'Local data',
+    icon: Database,
+    group: 'App settings',
+    subtitle: 'What is stored on this PC and where it lives.',
+  },
+  {
+    id: 'about',
+    label: 'About',
+    icon: Info,
+    group: 'App settings',
+    subtitle: 'Build information and the promise behind Meldrift.',
+  },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]['id'];
 
 export function SettingsView({ section }: { section?: string }) {
+  const navigate = useUi((state) => state.navigate);
   const [active, setActive] = useState<SectionId>(
     (SECTIONS.find((item) => item.id === section)?.id ?? 'profile') as SectionId,
   );
+  const current = SECTIONS.find((item) => item.id === active) ?? SECTIONS[0];
+  const groups = [...new Set(SECTIONS.map((item) => item.group))];
+  const single = active === 'profile' || active === 'latency';
 
   return (
     <div className="md-settings">
-      <header className="md-page__head">
-        <div>
-          <p className="md-eyebrow">Settings</p>
-          <h1 className="md-page__title">Preferences</h1>
-          <p className="md-page__sub">Preferences are saved on this PC as you change them.</p>
-        </div>
-      </header>
+      <nav className="md-settings__nav" aria-label="Settings sections">
+        {groups.map((group) => (
+          <div key={group} className="md-settings__navgroup">
+            <p className="md-settings__navlabel">{group}</p>
+            {SECTIONS.filter((item) => item.group === group).map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="md-settings__navitem"
+                  data-active={active === item.id}
+                  onClick={() => setActive(item.id)}
+                >
+                  <Icon size={15} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+        <button
+          type="button"
+          className="md-settings__close"
+          onClick={() => navigate({ kind: 'home' })}
+        >
+          <X size={14} /> Close settings
+        </button>
+      </nav>
 
-      <div className="md-settings__body">
-        <nav className="md-settings__nav" aria-label="Settings sections">
-          {SECTIONS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className="md-settings__navitem"
-                data-active={active === item.id}
-                onClick={() => setActive(item.id)}
-              >
-                <Icon size={16} />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
+      <div className="md-settings__content md-scroll">
+        <header className="md-settings__head">
+          <h1 className="md-settings__heading">{current.label}</h1>
+          <p className="md-settings__sub">{current.subtitle}</p>
+        </header>
 
-        <div className="md-settings__panel md-card md-scroll">
+        <div className="md-settings__cards" data-single={single}>
           {active === 'profile' ? <ProfileSection /> : null}
           {active === 'account' ? <AccountSection /> : null}
           {active === 'audio' ? <AudioSection /> : null}
@@ -115,9 +177,9 @@ function Row({
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="md-setgroup">
-      <h2 className="md-section-title">{title}</h2>
-      <div className="md-setgroup__body">{children}</div>
+    <section className="md-setcard">
+      <h2 className="md-setcard__title">{title}</h2>
+      <div className="md-setcard__body">{children}</div>
     </section>
   );
 }

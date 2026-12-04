@@ -3,6 +3,7 @@ import { create } from 'zustand';
 export type View =
   | { kind: 'home' }
   | { kind: 'friends'; friendId?: string }
+  | { kind: 'messages'; friendId?: string }
   | { kind: 'rooms' }
   | { kind: 'games' }
   | { kind: 'settings'; section?: string }

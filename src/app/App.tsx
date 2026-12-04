@@ -17,6 +17,7 @@ import { ContextPanel } from '@/features/room/ContextPanel';
 import { VoiceDock } from '@/features/voice/VoiceDock';
 import { HomeView } from '@/features/home/HomeView';
 import { FriendsView } from '@/features/friends/FriendsView';
+import { MessagesView } from '@/features/messages/MessagesView';
 import { RoomsView } from '@/features/rooms/RoomsView';
 import { GamesView } from '@/features/games/GamesView';
 import { SettingsView } from '@/features/settings/SettingsView';
@@ -89,6 +90,10 @@ function Shell() {
   const sidebarWidth = useWorkspace((state) => state.settings.sidebarWidth);
   const compact = useCompactSidebar();
   const collapsed = sidebarCollapsed || compact;
+  // The room sidebar belongs to the Rooms workspace. Conversation and settings
+  // screens own their left panels, matching the approved references.
+  const sidebarVisible =
+    view.kind === 'room' || view.kind === 'rooms' || view.kind === 'games';
 
   return (
     <div className="md-shell">
@@ -97,14 +102,14 @@ function Shell() {
       <div
         className="md-body"
         data-context={view.kind === 'room' && contextOpen}
-        data-sidebar={collapsed ? 'collapsed' : 'expanded'}
+        data-sidebar={!sidebarVisible ? 'hidden' : collapsed ? 'collapsed' : 'expanded'}
         style={
           {
             '--sidebar-w': `${collapsed ? 44 : sidebarWidth}px`,
           } as CSSProperties
         }
       >
-        <RoomSidebar compact={compact} />
+        {sidebarVisible ? <RoomSidebar compact={compact} /> : null}
         <main className="md-workspace" aria-label="Workspace">
           <WorkspaceView view={view} />
         </main>
@@ -124,6 +129,8 @@ function WorkspaceView({ view }: { view: View }) {
       return <HomeView />;
     case 'friends':
       return <FriendsView friendId={view.friendId ?? null} />;
+    case 'messages':
+      return <MessagesView friendId={view.friendId ?? null} />;
     case 'rooms':
       return <RoomsView />;
     case 'games':

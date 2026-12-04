@@ -185,6 +185,11 @@ export function VoiceDock() {
       ? 'local'
       : 'idle';
 
+  // The references only show the dock inside a room or during an active
+  // session. Keep the idle pill off Home, Friends, Messages and Settings.
+  const idle = !inVoice && !capturing && !streamHosting && !streamWatching && !streamSession;
+  if (idle && view.kind !== 'room') return null;
+
   return (
     <>
       <div className="md-dock" role="toolbar" aria-label="Voice controls">

@@ -255,6 +255,14 @@
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--context-w);
 }
 
+.md-body[data-sidebar="hidden"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.md-body[data-sidebar="hidden"] .md-workspace {
+  padding: 0;
+}
+
 .md-side {
   border-right: 1px solid var(--line-hairline);
   background: var(--surface-panel);

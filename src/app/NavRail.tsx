@@ -1,4 +1,11 @@
-import { Gamepad2, House, Layers, Settings as SettingsIcon, Users } from 'lucide-react';
+import {
+  Gamepad2,
+  House,
+  Layers,
+  MessageSquare,
+  Settings as SettingsIcon,
+  Users,
+} from 'lucide-react';
 import { Avatar } from '@/components/ui';
 import { MeldriftMark } from '@/icons/MeldriftMark';
 import { useWorkspace } from '@/state/workspace';
@@ -23,6 +30,13 @@ const ENTRIES: NavEntry[] = [
     icon: Users,
     view: { kind: 'friends' },
     match: ['friends'],
+  },
+  {
+    id: 'messages',
+    label: 'Messages',
+    icon: MessageSquare,
+    view: { kind: 'messages' },
+    match: ['messages'],
   },
   { id: 'rooms', label: 'Rooms', icon: Layers, view: { kind: 'rooms' }, match: ['rooms', 'room'] },
   { id: 'games', label: 'Games', icon: Gamepad2, view: { kind: 'games' }, match: ['games'] },

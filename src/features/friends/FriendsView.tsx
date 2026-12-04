@@ -1,13 +1,22 @@
 import { useMemo, useState } from 'react';
-import { Check, MessageSquare, Search, Trash2, UserPlus, Users, X } from 'lucide-react';
+import {
+  Ban,
+  Check,
+  MessageSquare,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useUi } from '@/state/ui';
-import { Avatar, Button, EmptyState, IconButton } from '@/components/ui';
-import { VirtualList } from '@/components/VirtualList';
-import { ChatThread } from '@/features/chat/ChatThread';
+import { Avatar, Button, EmptyState, IconButton, Kbd } from '@/components/ui';
 import type { Friend } from '@/lib/model';
 import './friends.css';
+
+type FriendsTab = 'all' | 'online' | 'pending' | 'blocked';
 
 export function FriendsView({ friendId }: { friendId: string | null }) {
   const friends = useWorkspace((state) => state.friends);
@@ -17,8 +26,10 @@ export function FriendsView({ friendId }: { friendId: string | null }) {
   const declineRequest = useNetwork((state) => state.declineRequest);
   const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
-  const [tab, setTab] = useState<'all' | 'online'>('all');
+  const [tab, setTab] = useState<FriendsTab>('all');
   const [query, setQuery] = useState('');
+
+  const onlineCount = friends.filter((friend) => friend.presence === 'online').length;
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -32,78 +43,119 @@ export function FriendsView({ friendId }: { friendId: string | null }) {
     });
   }, [friends, query, tab]);
 
-  const selected = friends.find((friend) => friend.id === friendId) ?? null;
-  const onlineCount = friends.filter((friend) => friend.presence === 'online').length;
+  const onlineFriends = filtered.filter((friend) => friend.presence === 'online');
+  const offlineFriends = filtered.filter((friend) => friend.presence !== 'online');
+  const selected =
+    friends.find((friend) => friend.id === friendId) ??
+    onlineFriends[0] ??
+    filtered[0] ??
+    friends[0] ??
+    null;
 
   return (
     <div className="md-friends">
-      <section className="md-card md-friends__list" aria-label="Friends">
-        <div className="md-friends__head">
-          <h1 className="md-page__title md-friends__title">Friends</h1>
+      <aside className="md-friends__nav" aria-label="Friend categories">
+        <header className="md-friends__navhead">
+          <div>
+            <h1 className="md-friends__title">Friends</h1>
+            <p className="md-friends__sub">
+              {friends.length} total · {onlineCount} online
+            </p>
+          </div>
           <IconButton label="Add friend" onClick={() => openModal('add-friend')}>
             <UserPlus size={16} />
           </IconButton>
-        </div>
+        </header>
 
-        <div className="md-tabs md-friends__tabs">
-          <button
-            type="button"
-            className="md-tab"
-            data-active={tab === 'all'}
+        <div className="md-friends__navlist">
+          <NavRow
+            icon={<Users size={15} />}
+            label="All friends"
+            count={friends.length}
+            active={tab === 'all'}
             onClick={() => setTab('all')}
-          >
-            All<span className="md-tab__count">{friends.length}</span>
-          </button>
-          <button
-            type="button"
-            className="md-tab"
-            data-active={tab === 'online'}
-            onClick={() => setTab('online')}
-          >
-            Online<span className="md-tab__count">{onlineCount}</span>
-          </button>
-        </div>
-
-        <div className="md-friends__search">
-          <Search size={14} />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search friends"
-            aria-label="Search friends"
+          />
+          <NavRow
+            icon={<MessageSquare size={15} />}
+            label="Messages"
+            onClick={() => navigate({ kind: 'messages' })}
+          />
+          <NavRow
+            icon={<UserPlus size={15} />}
+            label="Pending"
+            count={requests.length}
+            active={tab === 'pending'}
+            onClick={() => setTab('pending')}
+          />
+          <NavRow
+            icon={<Ban size={15} />}
+            label="Blocked"
+            disabled
+            active={tab === 'blocked'}
+            onClick={() => setTab('blocked')}
           />
         </div>
 
-        {requests.length > 0 ? (
-          <div className="md-requests" aria-label="Friend requests">
-            <p className="md-eyebrow">Requests ({requests.length})</p>
-            {requests.map((request) => (
-              <div key={request.userId} className="md-request">
-                <Avatar name={request.displayName} color={request.avatarColor} size={30} />
-                <span className="md-request__body">
-                  <span className="md-request__name">{request.displayName}</span>
-                  <span className="md-request__handle">@{request.username}</span>
-                </span>
-                <IconButton
-                  label={`Accept ${request.displayName}`}
-                  onClick={() => void acceptRequest(request.userId)}
-                >
-                  <Check size={15} />
-                </IconButton>
-                <IconButton
-                  label={`Decline ${request.displayName}`}
-                  tone="danger"
-                  onClick={() => void declineRequest(request.userId)}
-                >
-                  <X size={15} />
-                </IconButton>
-              </div>
-            ))}
+        <div className="md-friends__navfoot">
+          <span className="md-friends__navdot" aria-hidden="true" />
+          <div>
+            <p className="md-friends__navcount">{onlineCount} friends online</p>
+            <p className="md-friends__navhint">
+              {online ? 'Presence is live from your server.' : 'Local contacts only.'}
+            </p>
           </div>
-        ) : null}
+        </div>
+      </aside>
+
+      <section className="md-friends__main" aria-label="Friends">
+        <header className="md-friends__top">
+          <h2 className="md-friends__heading">Friends</h2>
+          <span className="md-friends__topmeta">
+            {friends.length} friends · {onlineCount} online
+          </span>
+          <Button className="md-friends__add" onClick={() => openModal('add-friend')}>
+            <UserPlus size={13} />
+            <span>Add friend by username</span>
+            <Kbd>Enter</Kbd>
+          </Button>
+        </header>
+
+        <div className="md-friends__searchrow">
+          <label className="md-friends__search">
+            <Search size={14} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search friends"
+              aria-label="Search friends"
+            />
+            <span className="md-friends__hint">Ctrl K</span>
+          </label>
+          <button
+            type="button"
+            className="md-friends__newgroup"
+            disabled
+            title="Group conversations are not available yet."
+          >
+            <Users size={14} /> New group
+          </button>
+        </div>
 
         <div className="md-friends__scroll">
-          {filtered.length === 0 ? (
+          {tab === 'blocked' ? (
+            <EmptyState
+              icon={<Ban size={19} />}
+              title="Blocking is not available yet"
+              text="Blocked accounts will appear here when account moderation ships."
+              compact
+            />
+          ) : tab === 'pending' ? (
+            <Requests
+              requests={requests}
+              onAccept={acceptRequest}
+              onDecline={declineRequest}
+            />
+          ) : filtered.length === 0 ? (
             <EmptyState
               icon={<Users size={19} />}
               title={friends.length === 0 ? 'No friends yet' : 'Nothing matches'}
@@ -122,45 +174,142 @@ export function FriendsView({ friendId }: { friendId: string | null }) {
               }
             />
           ) : (
-            <VirtualList
-              items={filtered}
-              itemHeight={56}
-              gap={2}
-              keyOf={(friend) => friend.id}
-              renderItem={(friend) => (
-                <FriendRow
-                  friend={friend}
-                  active={friend.id === friendId}
-                  onOpen={() => navigate({ kind: 'friends', friendId: friend.id })}
+            <>
+              {onlineFriends.length > 0 ? (
+                <section className="md-friendgroup">
+                  <p className="md-friendgroup__label">Online — {onlineFriends.length}</p>
+                  {onlineFriends.map((friend) => (
+                    <FriendRow
+                      key={friend.id}
+                      friend={friend}
+                      active={selected?.id === friend.id}
+                      onOpen={() => navigate({ kind: 'friends', friendId: friend.id })}
+                      onMessage={() => navigate({ kind: 'messages', friendId: friend.id })}
+                      onRemove={() => openModal('remove-friend', { friendId: friend.id })}
+                    />
+                  ))}
+                </section>
+              ) : null}
+
+              {requests.length > 0 ? (
+                <Requests
+                  requests={requests}
+                  onAccept={acceptRequest}
+                  onDecline={declineRequest}
                 />
-              )}
-            />
+              ) : null}
+
+              {offlineFriends.length > 0 ? (
+                <section className="md-friendgroup">
+                  <p className="md-friendgroup__label">Offline — {offlineFriends.length}</p>
+                  {offlineFriends.map((friend) => (
+                    <FriendRow
+                      key={friend.id}
+                      friend={friend}
+                      active={selected?.id === friend.id}
+                      onOpen={() => navigate({ kind: 'friends', friendId: friend.id })}
+                      onMessage={() => navigate({ kind: 'messages', friendId: friend.id })}
+                      onRemove={() => openModal('remove-friend', { friendId: friend.id })}
+                    />
+                  ))}
+                </section>
+              ) : null}
+            </>
           )}
         </div>
-
-        <p className="md-friends__note">
-          {online
-            ? 'Presence is live from your server. Only friends can see it.'
-            : 'Signed out: friends are local contacts and presence is not reported.'}
-        </p>
       </section>
 
-      <section className="md-card md-friends__pane" aria-label="Direct messages">
+      <aside className="md-friends__profile" aria-label="Friend profile">
         {selected ? (
-          <DirectMessage friend={selected} />
+          <FriendProfile friend={selected} />
         ) : (
           <EmptyState
-            icon={<MessageSquare size={20} />}
-            title="Pick a conversation"
-            text={
-              online
-                ? 'Messages go through your server, so both of you see them.'
-                : 'Direct messages stay on this PC until you sign in.'
-            }
+            icon={<Users size={19} />}
+            title="Select a friend"
+            text="Their profile and message action appear here."
+            compact
           />
         )}
-      </section>
+      </aside>
     </div>
+  );
+}
+
+function NavRow({
+  icon,
+  label,
+  count,
+  active,
+  disabled,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  count?: number;
+  active?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="md-friends__navrow"
+      data-active={active}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {icon}
+      <span>{label}</span>
+      {typeof count === 'number' ? (
+        <span className="md-friends__navnum">{count}</span>
+      ) : null}
+    </button>
+  );
+}
+
+function Requests({
+  requests,
+  onAccept,
+  onDecline,
+}: {
+  requests: Array<{ userId: string; displayName: string; username: string; avatarColor?: string }>;
+  onAccept: (userId: string) => Promise<void>;
+  onDecline: (userId: string) => Promise<void>;
+}) {
+  if (requests.length === 0) {
+    return (
+      <EmptyState
+        icon={<UserPlus size={19} />}
+        title="No pending requests"
+        text="Incoming friend requests appear here."
+        compact
+      />
+    );
+  }
+
+  return (
+    <section className="md-friendgroup">
+      <p className="md-friendgroup__label">Pending — {requests.length}</p>
+      {requests.map((request) => (
+        <div key={request.userId} className="md-requestfriend">
+          <Avatar
+            name={request.displayName}
+            color={request.avatarColor}
+            size={30}
+          />
+          <span className="md-requestfriend__body">
+            <span className="md-requestfriend__name">{request.displayName}</span>
+            <span className="md-requestfriend__meta">Incoming request · @{request.username}</span>
+          </span>
+          <Button size="sm" variant="primary" onClick={() => void onAccept(request.userId)}>
+            <Check size={13} /> Accept
+          </Button>
+          <Button size="sm" onClick={() => void onDecline(request.userId)}>
+            <X size={13} /> Ignore
+          </Button>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -168,64 +317,92 @@ function FriendRow({
   friend,
   active,
   onOpen,
+  onMessage,
+  onRemove,
 }: {
   friend: Friend;
   active: boolean;
   onOpen: () => void;
+  onMessage: () => void;
+  onRemove: () => void;
 }) {
   return (
-    <button
-      type="button"
-      className="md-friendrow"
-      data-active={active}
-      onClick={onOpen}
-    >
-      <Avatar name={friend.displayName} size={36} presence={friend.presence} />
-      <span className="md-friendrow__body">
-        <span className="md-friendrow__name">{friend.displayName}</span>
-        <span className="md-friendrow__handle">@{friend.handle}</span>
-      </span>
-      <span className="md-friendrow__presence" data-state={friend.presence}>
-        {friend.presence === 'online' ? 'Online' : 'Offline'}
-      </span>
-    </button>
+    <div className="md-friendrow" data-active={active}>
+      <button type="button" className="md-friendrow__main" onClick={onOpen}>
+        <Avatar name={friend.displayName} size={30} presence={friend.presence} />
+        <span className="md-friendrow__body">
+          <span className="md-friendrow__name">{friend.displayName}</span>
+          <span className="md-friendrow__handle">
+            {friend.note || (friend.presence === 'online' ? 'Online' : 'Offline')}
+          </span>
+        </span>
+      </button>
+      <div className="md-friendrow__actions">
+        <IconButton label={`Message ${friend.displayName}`} onClick={onMessage}>
+          <MessageSquare size={14} />
+        </IconButton>
+        <IconButton
+          label={`Remove ${friend.displayName}`}
+          tone="danger"
+          onClick={onRemove}
+        >
+          <Trash2 size={14} />
+        </IconButton>
+      </div>
+    </div>
   );
 }
 
-function DirectMessage({ friend }: { friend: Friend }) {
+function FriendProfile({ friend }: { friend: Friend }) {
+  const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
-  const online = useNetwork((state) => state.status === 'online');
+
   return (
-    <>
-      <header className="md-dm__head">
-        <Avatar name={friend.displayName} size={38} presence={friend.presence} />
-        <div className="md-dm__who">
-          <p className="md-dm__name">{friend.displayName}</p>
-          <p className="md-dm__meta">
-            @{friend.handle}
-            <span className="md-dm__dot" aria-hidden="true" />
-            {friend.presence === 'online' ? 'Online' : 'Offline'}
+    <div className="md-profilecard">
+      <div className="md-profilecard__top">
+        <Avatar name={friend.displayName} size={64} />
+        <h2 className="md-profilecard__name">{friend.displayName}</h2>
+        <p className="md-profilecard__handle">@{friend.handle}</p>
+        <p className="md-profilecard__presence" data-state={friend.presence}>
+          <span aria-hidden="true" />
+          {friend.presence === 'online' ? 'Online' : 'Offline'}
+        </p>
+      </div>
+
+      <div className="md-profilecard__body">
+        <div className="md-profilecard__field">
+          <p className="md-profilecard__label">About</p>
+          <p className="md-profilecard__value">
+            {friend.note || 'No note yet. Add one when profile notes ship.'}
           </p>
         </div>
-        <IconButton
-          label="Remove friend"
-          tone="danger"
+        <div className="md-profilecard__field">
+          <p className="md-profilecard__label">Friend since</p>
+          <p className="md-profilecard__value">
+            {new Date(friend.createdAt).toLocaleDateString(undefined, {
+              month: 'long',
+              year: 'numeric',
+            })}
+          </p>
+        </div>
+      </div>
+
+      <div className="md-profilecard__actions">
+        <Button
+          variant="primary"
+          block
+          onClick={() => navigate({ kind: 'messages', friendId: friend.id })}
+        >
+          <MessageSquare size={14} /> Message
+        </Button>
+        <Button
+          block
+          variant="danger"
           onClick={() => openModal('remove-friend', { friendId: friend.id })}
         >
-          <Trash2 size={15} />
-        </IconButton>
-      </header>
-      <ChatThread
-        scopeType="dm"
-        scopeId={friend.id}
-        placeholder={`Message ${friend.displayName}`}
-        emptyTitle={`This is the start of your DM with ${friend.displayName}`}
-        emptyText={
-          online
-            ? 'Send the first message — it is delivered through your server.'
-            : 'Messages are saved on this PC. Sign in from Account settings to deliver them.'
-        }
-      />
-    </>
+          <Trash2 size={14} /> Remove
+        </Button>
+      </div>
+    </div>
   );
 }
