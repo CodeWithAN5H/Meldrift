@@ -34,12 +34,16 @@ specification or a prototype: **no production code has been changed.**
 | `stage6/AUDIT.md` | Correction-pass audit: token counts, contrast measurements, font licences, code facts and verification levels | Evidence; not production verification |
 | `stage6/GIT-BASELINE.md` | Recorded Git baseline before the correction pass | Evidence |
 | `stage7/VALIDATION.md` | Stage 7 final prototype validation: inspected screens, interaction tests, fixes, remaining gaps and pending approvals | Evidence; prototype only |
+| `stage8/FINAL-REVIEW.md` | Stage 8 consolidated final design review: approved/provisional/unresolved decisions, implementation dependencies, gated roadmap, risks and project-sharing record | Evidence; no implementation approved |
 
 **Status vocabulary.** Nothing in this package is production-verified. Captures
 were made and visually inspected; prototype interactions were exercised; none of
 that proves a feature works in the real application. Stage 7 completed the final
-prototype pass and recorded it in `stage7/VALIDATION.md`; production code and M8
-work were not touched. The gated milestones (M5a–M5c, M7, M9 in
+prototype pass and recorded it in `stage7/VALIDATION.md`. Stage 8 consolidated
+the final design review, implementation dependencies and project-sharing
+preparation in `stage8/FINAL-REVIEW.md` and `CONTRIBUTING.md`; production
+code and the pre-existing M8 work were still not touched. The gated
+milestones (M5a–M5c, M7, M9 in
 `09-ROADMAP.md`) are not implemented, and M10 is the only step that can mark
 production verification.
 

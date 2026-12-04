@@ -182,6 +182,9 @@ bun run server:build && bun run server:test:packaged  # real sidecar lifecycle
 - `docs/REMOTE_CONTROL.md` — input transport, Win32 injection, consent, safety, limits
 - `docs/STATUS.md` — completed work, known bugs, measured results, next steps
 - `docs/RELEASING.md` — versioning, installer, signing and GitHub Releases
+- `CONTRIBUTING.md` — setup, branch, commit and design-work rules for collaborators
+- `design-concepts/00-README.md` — the approved design package (specification, not production code)
+- `design-concepts/stage8/FINAL-REVIEW.md` — final design review, decisions and implementation readiness
 
 ## Licence
 
