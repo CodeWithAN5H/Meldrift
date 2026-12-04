@@ -29,6 +29,8 @@ export interface MeshDeps {
   onPeerState: (userId: string, state: VoiceConnectionState) => void;
   onRemoteLevel: (userId: string, level: number) => void;
   onAudioError: (message: string) => void;
+  /** Optional: how long the media path took to connect, for diagnostics. */
+  onPeerConnected?: (userId: string, ms: number) => void;
   createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
   createAudioElement?: () => HTMLAudioElement;
   attachAudio?: (audio: HTMLAudioElement) => void;
@@ -49,10 +51,22 @@ interface Peer {
   state: VoiceConnectionState;
   restarting: boolean;
   restartTimer: ReturnType<typeof setTimeout> | null;
+  /** Bounds how long "Connecting" may last before the peer is rebuilt. */
+  connectTimer: ReturnType<typeof setTimeout> | null;
+  /** Negotiations attempted for this peer; a rebuild is allowed exactly once. */
+  attempts: number;
+  createdAt: number;
 }
 
 const MONITOR_INTERVAL_MS = 120;
 const MAX_OPUS_BITRATE = 48_000;
+/**
+ * A join that never reaches `connected` must not sit on "Connecting" forever.
+ * After this long the peer is rebuilt (fresh ICE) once, then reported as failed
+ * with a retry path, which is what a leave/rejoin cycle needs.
+ */
+export const VOICE_CONNECT_TIMEOUT_MS = 12_000;
+const MAX_NEGOTIATION_ATTEMPTS = 2;
 
 let sharedContext: AudioContext | null = null;
 
@@ -132,6 +146,15 @@ export class VoiceMesh {
   }
 
   async handleOffer(from: string, sdp: string): Promise<void> {
+    const existing = this.peers.get(from);
+    // A new offer for a peer that is not healthy is a NEW session, not a
+    // renegotiation: reusing the old RTCPeerConnection is what left a rejoin
+    // stuck on "Connecting", because its remote description already belonged
+    // to the previous join. Only a connected peer may receive a valid
+    // ICE-restart offer in place.
+    if (existing && (existing.state === 'failed' || (existing.remoteSet && existing.state !== 'connected'))) {
+      this.closePeer(from);
+    }
     const peer = this.ensurePeer(from, false);
     try {
       await peer.pc.setRemoteDescription({ type: 'offer', sdp });
@@ -160,7 +183,12 @@ export class VoiceMesh {
   }
 
   async handleIce(from: string, candidate: VoiceIceCandidate): Promise<void> {
-    const peer = this.ensurePeer(from, false);
+    // A candidate can arrive after a leave/rejoin closed the peer. Creating a
+    // peer for it would build a connection that nothing will ever negotiate:
+    // it would sit on "Connecting" until the timeout and then report a failure
+    // for a session the user already left. Ignore it instead.
+    const peer = this.peers.get(from);
+    if (!peer) return;
     const init = candidateInit(candidate);
     if (!peer.remoteSet) {
       peer.pending.push(init);
@@ -206,6 +234,7 @@ export class VoiceMesh {
     if (!peer) return;
     this.peers.delete(userId);
     if (peer.restartTimer) clearTimeout(peer.restartTimer);
+    if (peer.connectTimer) clearTimeout(peer.connectTimer);
     peer.pc.onicecandidate = null;
     peer.pc.ontrack = null;
     peer.pc.onconnectionstatechange = null;
@@ -238,6 +267,22 @@ export class VoiceMesh {
     }
   }
 
+  /**
+   * Forces a fresh negotiation for one participant. Used when the roster says
+   * someone rejoined: their media session is new, so the old peer is unusable.
+   */
+  resetPeer(userId: string): void {
+    this.closePeer(userId);
+  }
+
+  /** Re-offers to a peer whose negotiation timed out, if it is still listed. */
+  async retry(userId: string): Promise<void> {
+    const peer = this.peers.get(userId);
+    if (peer && peer.state === 'connected') return;
+    this.closePeer(userId);
+    await this.offerTo(userId);
+  }
+
   /* ---- internals ------------------------------------------------------- */
 
   private ensurePeer(userId: string, offerer: boolean): Peer {
@@ -267,8 +312,12 @@ export class VoiceMesh {
       state: 'new',
       restarting: false,
       restartTimer: null,
+      connectTimer: null,
+      attempts: 1,
+      createdAt: typeof performance !== 'undefined' ? performance.now() : Date.now(),
     };
     this.peers.set(userId, peer);
+    this.startConnectTimer(peer);
 
     pc.onicecandidate = (event) => {
       if (!event.candidate) return;
@@ -290,6 +339,12 @@ export class VoiceMesh {
       const state = this.mapConnectionState(pc.connectionState);
       peer.state = state;
       this.deps.onPeerState(userId, state);
+      if (state === 'connected') {
+        if (peer.connectTimer) clearTimeout(peer.connectTimer);
+        peer.connectTimer = null;
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this.deps.onPeerConnected?.(userId, Math.max(0, Math.round(now - peer.createdAt)));
+      }
       if (state === 'failed') this.scheduleIceRestart(peer);
     };
 
@@ -381,8 +436,38 @@ export class VoiceMesh {
 
   private fail(peer: Peer, message: string): void {
     peer.state = 'failed';
+    if (peer.connectTimer) clearTimeout(peer.connectTimer);
+    peer.connectTimer = null;
     this.deps.onPeerState(peer.userId, 'failed');
     this.deps.onAudioError(message);
+  }
+
+  /**
+   * One bounded negotiation window per peer. On expiry the peer is rebuilt once
+   * with a fresh connection; a second expiry is surfaced as a failure instead of
+   * an endless "Connecting".
+   */
+  private startConnectTimer(peer: Peer): void {
+    if (peer.connectTimer) clearTimeout(peer.connectTimer);
+    peer.connectTimer = setTimeout(() => {
+      peer.connectTimer = null;
+      if (!this.peers.has(peer.userId)) return;
+      if (peer.state === 'connected') return;
+      if (peer.attempts >= MAX_NEGOTIATION_ATTEMPTS) {
+        this.fail(peer, 'Voice connection timed out. Leave and rejoin the voice channel.');
+        return;
+      }
+      const attempts = peer.attempts + 1;
+      this.closePeer(peer.userId);
+      if (!this.deps.localStream()) {
+        this.deps.onAudioError('The microphone stopped, so voice could not reconnect.');
+        return;
+      }
+      void this.offerTo(peer.userId).then(() => {
+        const fresh = this.peers.get(peer.userId);
+        if (fresh) fresh.attempts = attempts;
+      });
+    }, VOICE_CONNECT_TIMEOUT_MS);
   }
 
   private mapConnectionState(state: RTCPeerConnectionState): VoiceConnectionState {

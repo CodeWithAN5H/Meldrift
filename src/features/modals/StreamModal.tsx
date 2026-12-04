@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { Monitor, MonitorUp, Square, TriangleAlert } from 'lucide-react';
 import type { StreamMode, StreamPreset } from '@shared/protocol';
-import { Button, Field, Modal } from '@/components/ui';
+import { Button, Field, Modal, Switch } from '@/components/ui';
 import {
   STREAM_PRESET_ORDER,
   STREAM_PRESET_SPECS,
   modeLabel,
+  systemAudioSupport,
 } from '@/lib/stream/model';
 import { useStreamRoom } from '@/state/streamRoom';
 import { useControlRoom } from '@/state/controlRoom';
+import { useWorkspace } from '@/state/workspace';
 
 /**
  * Host setup. The Start button is the user gesture that opens WebView2's
@@ -29,6 +31,9 @@ export function StreamModal({
   const startHosting = useStreamRoom((state) => state.startHosting);
   const switchSource = useStreamRoom((state) => state.switchSource);
   const error = useStreamRoom((state) => state.error);
+
+  const shareSystemAudio = useWorkspace((state) => state.settings.shareSystemAudio);
+  const updateSettings = useWorkspace((state) => state.updateSettings);
 
   const [mode, setMode] = useState<StreamMode>(
     hosting ? activeMode : (initialMode ?? 'window'),
@@ -104,6 +109,24 @@ export function StreamModal({
           rest of the desktop private.
         </p>
       )}
+
+      <Field
+        label="System audio"
+        hint={
+          systemAudioSupport(mode) === 'display-only'
+            ? shareSystemAudio
+              ? 'The default output device is captured as loopback audio. Microphone stays on the voice connection, so nothing is doubled.'
+              : 'Viewers will see the screen without game sound.'
+            : 'Chromium only exposes system audio for display capture. Share the entire display to send game sound.'
+        }
+      >
+        <Switch
+          checked={shareSystemAudio}
+          onChange={(checked) => void updateSettings({ shareSystemAudio: checked })}
+          label="Share system audio"
+          disabled={systemAudioSupport(mode) !== 'display-only'}
+        />
+      </Field>
 
       <Field label="Quality preset" hint={STREAM_PRESET_SPECS[preset].summary}>
         <select

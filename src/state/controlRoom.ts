@@ -11,10 +11,12 @@ import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import {
   HeldInput,
+  INPUT_FLUSH_MS,
   InputBatcher,
   InjectionPump,
   type InputFrame,
 } from '@/lib/control/input';
+import { diagnostics } from '@/lib/diagnostics';
 import { useStreamRoom } from '@/state/streamRoom';
 import { ControlControllerSession, ControlHostSession } from '@/lib/control/session';
 import { controlDesktop, type ArmedTarget, type ControlTarget } from '@/lib/control/desktop';
@@ -57,6 +59,14 @@ export interface ControlRoomState {
   notice: string | null;
   latencyMs: number | null;
   heldCount: number;
+  /**
+   * True while the controller's window has no focus. Input stops and every
+   * held key/button is released, but the grant and the data channel survive so
+   * a click resumes control instead of forcing a new request.
+   */
+  inputPaused: boolean;
+  pauseInput: (reason?: string) => void;
+  resumeInput: () => void;
   busy: boolean;
   enterRoom: (roomId: string) => void;
   leaveRoom: () => void;
@@ -187,7 +197,7 @@ function scheduleFlush(): void {
   flushTimer = setTimeout(() => {
     flushTimer = null;
     flush();
-  }, 8);
+  }, INPUT_FLUSH_MS);
 }
 
 function releaseAllInputs(): void {
@@ -231,7 +241,24 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   notice: null,
   latencyMs: null,
   heldCount: 0,
+  inputPaused: false,
   busy: false,
+
+  pauseInput: (reason) => {
+    if (get().local !== 'active' || get().inputPaused) return;
+    // Safety first: nothing may stay held down while the controller's window is
+    // in the background. The session itself is kept, so resuming needs no grant.
+    releaseAllInputs();
+    set({
+      inputPaused: true,
+      notice: reason ?? 'Input paused while this window is in the background. Click the game to resume.',
+    });
+  },
+
+  resumeInput: () => {
+    if (!get().inputPaused) return;
+    set({ inputPaused: false, notice: 'Input resumed.' });
+  },
 
   enterRoom: (roomId) => {
     installDesktopListeners();
@@ -252,6 +279,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       notice: null,
       latencyMs: null,
       heldCount: 0,
+      inputPaused: false,
       busy: false,
     });
     get().sync();
@@ -280,6 +308,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       notice: null,
       latencyMs: null,
       heldCount: 0,
+      inputPaused: false,
       busy: false,
     });
   },
@@ -445,7 +474,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         if (roomId) send({ ...signal, roomId } as ClientEvent);
       },
       onOpen: () => {
-        set({ local: 'active', notice: 'You have control. Esc releases it.' });
+        set({ local: 'active', inputPaused: false, notice: 'You have control. Esc releases it.' });
         useUi.getState().pushToast('You have control of the game', 'success');
       },
       onClosed: (reason) => {
@@ -453,7 +482,10 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         set({ local: 'revoked', notice: reason, latencyMs: null, grant: null });
         useUi.getState().pushToast(reason, 'error');
       },
-      onLatency: (ms) => set({ latencyMs: ms }),
+      onLatency: (ms) => {
+        diagnostics.record('input.rtt', ms);
+        set({ latencyMs: ms });
+      },
       onError: (message) => {
         stopControllerSession();
         set({ error: message, local: 'error', grant: null, latencyMs: null });
@@ -476,6 +508,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       local: 'idle',
       latencyMs: null,
       heldCount: 0,
+      inputPaused: false,
       grant: notify ? null : get().grant,
     });
   },
@@ -513,7 +546,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   },
 
   pressKey: (input) => {
-    if (get().local !== 'active') return false;
+    if (get().local !== 'active' || get().inputPaused) return false;
     if (isBlockedCombination(input)) return false;
     const stroke = keyStrokeFor(input.code);
     if (!stroke) return false;
@@ -533,7 +566,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   },
 
   moveMouse: (dx, dy) => {
-    if (get().local !== 'active') return;
+    if (get().local !== 'active' || get().inputPaused) return;
     batcher.addMove(dx, dy);
     scheduleFlush();
   },
@@ -541,7 +574,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   pressMouse: (button, down) => {
     const mapped = button === 0 ? 1 : button === 1 ? 3 : 2;
     if (down) {
-      if (get().local !== 'active') return;
+      if (get().local !== 'active' || get().inputPaused) return;
       if (!held.pressButton(mapped)) return;
     } else if (!held.releaseButton(mapped)) {
       return;
@@ -552,7 +585,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   },
 
   scroll: (delta) => {
-    if (get().local !== 'active') return;
+    if (get().local !== 'active' || get().inputPaused) return;
     batcher.addWheel(delta);
     flush();
   },
@@ -615,13 +648,22 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
             return;
           }
           closeHostSession();
-          pump = new InjectionPump(
-            (frame: InputFrame) => controlDesktop.inject(frame),
+          let pumpRef: InjectionPump | null = null;
+          pumpRef = new InjectionPump(
+            async (frame: InputFrame) => {
+              // Host-side stages are measured separately from the round trip so
+              // a high number can be attributed to the queue or to SendInput.
+              diagnostics.record('input.queue', pumpRef?.depth ?? 0);
+              const started = performance.now();
+              await controlDesktop.inject(frame);
+              diagnostics.record('input.inject', performance.now() - started);
+            },
             (message) => {
               set({ error: message });
               useUi.getState().pushToast(message, 'error');
             },
           );
+          pump = pumpRef;
           hostSession = new ControlHostSession({
             iceServers: iceServers(),
             grant,

@@ -1,6 +1,8 @@
 import type { StreamPreset, VoiceIceCandidate } from '@shared/protocol';
 import { candidateInit } from '@/lib/voice/model';
 import {
+  PLAYOUT_MAX_MS,
+  PLAYOUT_MIN_MS,
   readReceiverReport,
   readSenderReport,
   type EncodeState,
@@ -33,6 +35,12 @@ export type VideoConnectionState = 'new' | 'connecting' | 'connected' | 'reconne
 export interface HostDeps {
   iceServers: RTCIceServer[];
   stream: () => MediaStream | null;
+  /**
+   * The host's system-audio track, when Windows loopback capture produced one.
+   * It is added as a second track on the same video peer connection, never to
+   * the microphone track: voice and game sound stay independent.
+   */
+  audio?: () => MediaStreamTrack | null;
   send: (event: OutgoingStreamSignal) => void;
   onViewerState: (userId: string, state: VideoConnectionState) => void;
   onError: (message: string) => void;
@@ -154,6 +162,8 @@ export class StreamHostSession {
     this.totals.set(userId, { ...EMPTY_TOTALS });
 
     pc.addTrack(track, stream);
+    const audio = this.deps.audio?.() ?? null;
+    if (audio) pc.addTrack(audio, stream);
     pc.onicecandidate = (event) => {
       if (!event.candidate) return;
       this.deps.send({
@@ -226,6 +236,38 @@ export class StreamHostSession {
         } catch {
           this.deps.onError('The new capture could not replace the shared track.');
         }
+      }
+    }
+  }
+
+  /**
+   * Replaces or adds the host's system-audio track on every live viewer.
+   *
+   * A viewer that connected while the host shared a window has no audio sender,
+   * so switching to display capture needs a fresh offer. Viewers never offer,
+   * so this renegotiation cannot collide with theirs.
+   */
+  async replaceAudioTrack(track: MediaStreamTrack | null): Promise<void> {
+    const stream = this.deps.stream();
+    for (const [userId, peer] of this.peers) {
+      const sender = peer.pc.getSenders().find((item) => item.track?.kind === 'audio');
+      if (sender) {
+        try {
+          await sender.replaceTrack(track);
+        } catch {
+          this.deps.onError('The shared system audio could not be switched.');
+        }
+        continue;
+      }
+      if (!track || !stream) continue;
+      try {
+        peer.pc.addTrack(track, stream);
+        const offer = await peer.pc.createOffer();
+        await peer.pc.setLocalDescription(offer);
+        const sdp = peer.pc.localDescription?.sdp ?? offer.sdp ?? '';
+        if (sdp) this.deps.send({ t: 'stream.offer', to: userId, sdp });
+      } catch {
+        this.deps.onError('The new audio track could not be negotiated with a viewer.');
       }
     }
   }
@@ -384,6 +426,12 @@ export interface ViewerRuntime {
 
 export class StreamViewerSession {
   private peer: ViewerPeer | null = null;
+  /**
+   * Requested playout buffer in milliseconds. `jitterBufferTarget` is defined in
+   * milliseconds while `playoutDelayHint` is in seconds, which is easy to get
+   * wrong; both are set from this one value.
+   */
+  private playoutMs = PLAYOUT_MIN_MS;
 
   constructor(private readonly deps: ViewerDeps) {}
 
@@ -414,8 +462,11 @@ export class StreamViewerSession {
         };
         pc.ontrack = (event) => {
           const stream = event.streams[0] ?? new MediaStream([event.track]);
+          if (event.track.kind === 'video') this.applyPlayoutDelay(event.receiver ?? null);
           this.deps.onTrack(stream);
         };
+        // The receivers only exist after the remote description is applied, so
+        // the playout hint is set from `ontrack` and by `setPlayoutDelay`.
         pc.onconnectionstatechange = () => {
           const state = mapState(pc.connectionState);
           this.deps.onState(state);
@@ -435,6 +486,37 @@ export class StreamViewerSession {
       if (localSdp) this.deps.send({ t: 'stream.answer', to: from, sdp: localSdp });
     } catch {
       this.deps.onError('The stream description could not be answered.');
+    }
+  }
+
+  /**
+   * Applies an adaptive low-latency playout buffer. Zero is deliberately not
+   * used: it stutters as soon as a packet is late. Unknown engines ignore both
+   * hints, so this can only improve Chromium and never breaks other WebRTC
+   * implementations.
+   */
+  setPlayoutDelay(ms: number): void {
+    const bounded = Math.min(PLAYOUT_MAX_MS, Math.max(PLAYOUT_MIN_MS, Math.round(ms)));
+    if (bounded === this.playoutMs) return;
+    this.playoutMs = bounded;
+    const pc = this.peer?.pc;
+    if (!pc) return;
+    for (const receiver of pc.getReceivers?.() ?? []) {
+      if (receiver.track?.kind === 'video') this.applyPlayoutDelay(receiver);
+    }
+  }
+
+  private applyPlayoutDelay(receiver: RTCRtpReceiver | null): void {
+    if (!receiver) return;
+    try {
+      const tuned = receiver as RTCRtpReceiver & {
+        playoutDelayHint?: number;
+        jitterBufferTarget?: number;
+      };
+      tuned.playoutDelayHint = this.playoutMs / 1000;
+      if ('jitterBufferTarget' in tuned) tuned.jitterBufferTarget = this.playoutMs;
+    } catch {
+      // Not supported by this WebView2 build.
     }
   }
 

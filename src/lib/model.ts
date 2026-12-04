@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { StreamPreset } from '@shared/protocol';
+import { clampSidebarWidth } from './stream/presentation';
 
 /* --------------------------------------------------------------------------
    Shared model types. These cross the Rust <-> React boundary; every field is
@@ -90,6 +91,11 @@ export interface Settings {
   reduceMotion: boolean;
   compactDensity: boolean;
   desktopNotifications: boolean;
+  /** Room panel state, so the workspace opens the way the player left it. */
+  sidebarCollapsed: boolean;
+  sidebarWidth: number;
+  /** Capture the host's system audio alongside the video, when Windows allows. */
+  shareSystemAudio: boolean;
   /** Local mode starts the bundled signaling sidecar; remote uses a URL. */
   serverMode: ServerMode;
   /** Persisted address for remote mode. Never used as a localhost fallback. */
@@ -172,6 +178,9 @@ export function defaultSettings(): Settings {
     reduceMotion: false,
     compactDensity: false,
     desktopNotifications: true,
+    sidebarCollapsed: false,
+    sidebarWidth: 264,
+    shareSystemAudio: true,
     serverMode: 'local',
     remoteServerUrl: '',
   };
@@ -219,6 +228,11 @@ export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Set
     reduceMotion: bool(raw.reduceMotion, base.reduceMotion),
     compactDensity: bool(raw.compactDensity, base.compactDensity),
     desktopNotifications: bool(raw.desktopNotifications, base.desktopNotifications),
+    sidebarCollapsed: bool(raw.sidebarCollapsed, base.sidebarCollapsed),
+    sidebarWidth: clampSidebarWidth(
+      typeof raw.sidebarWidth === 'number' ? raw.sidebarWidth : base.sidebarWidth,
+    ),
+    shareSystemAudio: bool(raw.shareSystemAudio, base.shareSystemAudio),
     serverMode: raw.serverMode === 'remote' ? 'remote' : 'local',
     remoteServerUrl: text(raw.remoteServerUrl, 512, base.remoteServerUrl),
   };

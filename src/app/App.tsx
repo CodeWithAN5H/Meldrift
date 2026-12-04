@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
@@ -65,12 +65,23 @@ export function App() {
 function Shell() {
   const view = useUi((state) => state.view);
   const contextOpen = useUi((state) => state.contextOpen);
+  const sidebarCollapsed = useWorkspace((state) => state.settings.sidebarCollapsed);
+  const sidebarWidth = useWorkspace((state) => state.settings.sidebarWidth);
 
   return (
     <div className="md-shell">
       <NavRail />
       <TitleBar />
-      <div className="md-body" data-context={view.kind === 'room' && contextOpen}>
+      <div
+        className="md-body"
+        data-context={view.kind === 'room' && contextOpen}
+        data-sidebar={sidebarCollapsed ? 'collapsed' : 'expanded'}
+        style={
+          {
+            '--sidebar-w': `${sidebarCollapsed ? 44 : sidebarWidth}px`,
+          } as CSSProperties
+        }
+      >
         <RoomSidebar />
         <main className="md-workspace" aria-label="Workspace">
           <WorkspaceView view={view} />

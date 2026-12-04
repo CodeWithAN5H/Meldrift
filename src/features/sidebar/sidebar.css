@@ -274,3 +274,57 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- Collapse and resize (M8) ------------------------------------------ */
+
+.md-side {
+  position: relative;
+}
+
+.md-side--collapsed {
+  align-items: center;
+  padding: 14px 0;
+}
+
+.md-side__headactions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.md-side__expand {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+}
+
+.md-side__expand:hover {
+  color: var(--text-primary);
+  border-color: var(--line-strong);
+}
+
+.md-side__resizer {
+  position: absolute;
+  top: 8px;
+  right: 0;
+  width: 8px;
+  height: calc(100% - 16px);
+  cursor: col-resize;
+  border-radius: 4px;
+  z-index: 4;
+}
+
+.md-side__resizer:hover,
+.md-side__resizer:focus-visible {
+  background: color-mix(in srgb, var(--accent, #7c4df2) 34%, transparent);
+  outline: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .md-body[data-sidebar] {
+    transition: grid-template-columns 140ms ease;
+  }
+}

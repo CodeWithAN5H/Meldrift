@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Activity,
   AudioLines,
   Database,
   Gamepad2,
@@ -25,6 +26,8 @@ import { normalizeServerUrl, signalingApi } from '@/lib/net/api';
 import { isProtocolCompatible, protocolMismatchMessage } from '@shared/contract';
 import { STREAM_PRESET_ORDER, STREAM_PRESET_SPECS } from '@/lib/stream/model';
 import { APP_VERSION, versionLabel } from '@/lib/version';
+import { METRIC_LABELS, diagnostics, type MetricName } from '@/lib/diagnostics';
+import { copyText } from '@/lib/clipboard';
 import { MicLevel } from '@/features/voice/MicLevel';
 import './settings.css';
 
@@ -34,6 +37,7 @@ const SECTIONS = [
   { id: 'audio', label: 'Audio', icon: AudioLines },
   { id: 'streaming', label: 'Streaming', icon: MonitorPlay },
   { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'latency', label: 'Diagnostics', icon: Activity },
   { id: 'data', label: 'Local data', icon: Database },
   { id: 'about', label: 'About', icon: Info },
 ] as const;
@@ -80,6 +84,7 @@ export function SettingsView({ section }: { section?: string }) {
           {active === 'audio' ? <AudioSection /> : null}
           {active === 'streaming' ? <StreamingSection /> : null}
           {active === 'appearance' ? <AppearanceSection /> : null}
+          {active === 'latency' ? <DiagnosticsSection /> : null}
           {active === 'data' ? <DataSection /> : null}
           {active === 'about' ? <AboutSection /> : null}
         </div>
@@ -811,6 +816,91 @@ function AudioSection() {
 
 /* ---- Streaming --------------------------------------------------------- */
 
+/*
+ * Diagnostics.
+ *
+ * The ping shown during remote control is the input data-channel round trip. It
+ * deliberately excludes capture, encode, jitter buffering, decode and paint, so
+ * it can look fine while the picture is far behind. This screen reports each
+ * stage Meldrift can measure, with p50/p95, so two machines can be compared
+ * without guessing.
+ */
+function DiagnosticsSection() {
+  const [, setTick] = useState(0);
+  const refresh = () => setTick((value) => value + 1);
+  const pushToast = useUi((state) => state.pushToast);
+  const summary = diagnostics.summary();
+  const metrics = Object.keys(METRIC_LABELS) as MetricName[];
+
+  return (
+    <>
+      <div className="md-note">
+        <strong>Latency is measured in stages.</strong> The control overlay's
+        round trip covers one input frame sent to the host and its acknowledgement —
+        it does not include capture, encoding, network jitter, decoding or paint.
+        Compare this machine with your friend's using these numbers, not the ping
+        alone. Nothing here is uploaded.
+      </div>
+
+      <Group title="This session">
+        <table className="md-diagnostics">
+          <thead>
+            <tr>
+              <th scope="col">Stage</th>
+              <th scope="col">p50</th>
+              <th scope="col">p95</th>
+              <th scope="col">max</th>
+              <th scope="col">n</th>
+            </tr>
+          </thead>
+          <tbody>
+            {metrics.map((metric) => {
+              const entry = summary[metric];
+              return (
+                <tr key={metric}>
+                  <th scope="row">{METRIC_LABELS[metric]}</th>
+                  <td>{entry ? entry.p50 : '—'}</td>
+                  <td>{entry ? entry.p95 : '—'}</td>
+                  <td>{entry ? entry.max : '—'}</td>
+                  <td>{entry ? entry.count : 0}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <div className="md-inline">
+          <Button size="sm" icon={<RefreshCw size={12} />} onClick={refresh}>
+            Refresh
+          </Button>
+          <Button
+            size="sm"
+            onClick={async () => {
+              const ok = await copyText(diagnostics.report());
+              pushToast(ok ? 'Diagnostics copied' : 'Could not copy diagnostics', ok ? 'success' : 'error');
+            }}
+          >
+            Copy report
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              diagnostics.reset();
+              refresh();
+            }}
+          >
+            Reset
+          </Button>
+        </div>
+        <p className="md-hint">
+          Rows with n = 0 have not been observed in this session. A healthy direct
+          connection is usually a low, stable input round trip with a video fps
+          close to the preset.
+        </p>
+      </Group>
+    </>
+  );
+}
+
 function StreamingSection() {
   const settings = useWorkspace((state) => state.settings);
   const updateSettings = useWorkspace((state) => state.updateSettings);
@@ -854,6 +944,16 @@ function StreamingSection() {
               </option>
             ))}
           </select>
+        </Row>
+        <Row
+          title="Share system audio"
+          hint="Captures the host's playback audio (game sound) in display capture. Chromium does not expose window-only audio. Microphone stays on the voice connection."
+        >
+          <Switch
+            checked={settings.shareSystemAudio}
+            onChange={(checked) => void updateSettings({ shareSystemAudio: checked })}
+            label="Share system audio"
+          />
         </Row>
         <Row title="Maximum frame rate">
           <select

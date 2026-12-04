@@ -30,6 +30,13 @@ export class VoiceEngine {
   private muted = false;
   /** Intentional stop() also ends tracks; that must not look like a device loss. */
   private stopping = false;
+  /**
+   * Invalidates an in-flight `start()`. Without it, a leave/rejoin during
+   * `getUserMedia` let the abandoned capture resolve after `stop()` had already
+   * run: its microphone stream was then overwritten and never stopped, leaving
+   * the mic live while the UI showed voice as disconnected.
+   */
+  private startToken = 0;
   /** Set by the voice store to recover when Windows removes the device. */
   onTrackEnded: (() => void) | null = null;
 
@@ -59,7 +66,12 @@ export class VoiceEngine {
   }
 
   async start(options: CaptureOptions): Promise<void> {
-    await this.stop();
+    // Claim this start before awaiting anything: a later start or stop bumps the
+    // token synchronously, so this attempt can tell it was superseded instead
+    // of installing a capture nobody owns.
+    const token = (this.startToken += 1);
+    await this.stopCapture();
+    if (token !== this.startToken) return;
     const constraints: MediaStreamConstraints = {
       audio: {
         deviceId: options.deviceId === 'default' ? undefined : { exact: options.deviceId },
@@ -71,6 +83,13 @@ export class VoiceEngine {
       video: false,
     };
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    if (token !== this.startToken) {
+      // This capture belongs to a session that was stopped or replaced while
+      // the device was opening. Stop its tracks and leave the newer session
+      // alone.
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     this.stopping = false;
     this.stream = stream;
 
@@ -117,6 +136,14 @@ export class VoiceEngine {
   }
 
   async stop(): Promise<void> {
+    // Bumping the token first makes any `start()` awaiting getUserMedia abandon
+    // its stream instead of installing it over this stop.
+    this.startToken += 1;
+    await this.stopCapture();
+  }
+
+  /** Releases capture resources without claiming a new start generation. */
+  private async stopCapture(): Promise<void> {
     this.stopping = true;
     if (this.frame) {
       cancelAnimationFrame(this.frame);

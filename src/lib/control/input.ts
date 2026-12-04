@@ -327,45 +327,106 @@ export class InputReceiver {
 }
 
 /**
- * Serialises host injection through the Tauri bridge. IPC is asynchronous; a
- * short queue smooths bursts, and mouse-only frames are discarded when it is
- * full while key frames are always kept.
+ * Serialises host injection through the Tauri bridge.
+ *
+ * Every injected frame costs one asynchronous IPC round trip, which is the
+ * dominant host-side cost at 60–125 Hz mouse input. Two rules keep the backlog
+ * from becoming latency:
+ *
+ *   - a mouse-only frame is folded into the frame already waiting at the tail
+ *     of the queue (deltas summed, newest sequence kept), so a burst of mouse
+ *     movement becomes one `SendInput` call instead of ten;
+ *   - key/button frames are never merged, reordered or dropped, because a lost
+ *     key-up would leave a key held down on the host.
+ *
+ * The queue is bounded: if injection falls far behind, mouse-only frames are
+ * dropped (their movement is already stale) while transitions are always kept.
  */
 interface PendingFrame {
   frame: InputFrame;
   resolve: () => void;
   reject: (error: unknown) => void;
+  promise: Promise<void>;
+}
+
+export const INJECTION_MAX_QUEUE = 12;
+
+function isMouseOnly(frame: InputFrame): boolean {
+  return frame.keys.length === 0 && frame.buttons.length === 0;
+}
+
+function mergeMouseFrames(earlier: InputFrame, later: InputFrame): InputFrame {
+  const dx = earlier.moves.reduce((sum, move) => sum + move.dx, 0) +
+    later.moves.reduce((sum, move) => sum + move.dx, 0);
+  const dy = earlier.moves.reduce((sum, move) => sum + move.dy, 0) +
+    later.moves.reduce((sum, move) => sum + move.dy, 0);
+  const wheel = clamp(earlier.wheel + later.wheel, INPUT_MAX_WHEEL);
+  return {
+    ...later,
+    // The newest sequence number wins: an ack for the folded frame covers the
+    // movement it absorbed, and the host's monotonic check still advances.
+    moves: dx === 0 && dy === 0 ? [] : [{ dx: clamp(dx, INPUT_MAX_DELTA), dy: clamp(dy, INPUT_MAX_DELTA) }],
+    wheel,
+  };
 }
 
 export class InjectionPump {
   private queue: PendingFrame[] = [];
   private running = false;
+  private dropped = 0;
+  private merged = 0;
 
   constructor(
     private readonly inject: (frame: InputFrame) => Promise<void>,
     private readonly onError: (message: string) => void,
+    private readonly maxQueue = INJECTION_MAX_QUEUE,
   ) {}
+
+  get depth(): number {
+    return this.queue.length;
+  }
+
+  /** Frames folded into another frame, and frames dropped as stale. */
+  get counters(): { merged: number; dropped: number } {
+    return { merged: this.merged, dropped: this.dropped };
+  }
 
   /** Resolves after the host has actually injected this frame. */
   push(frame: InputFrame): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      if (this.queue.length > 24) {
-        const hasTransition = frame.keys.length > 0 || frame.buttons.length > 0;
-        if (!hasTransition) {
-          resolve();
-          return;
-        }
-        const mouseOnly = this.queue.findIndex(
-          (item) => item.frame.keys.length === 0 && item.frame.buttons.length === 0,
-        );
-        if (mouseOnly !== -1) {
-          this.queue[mouseOnly].resolve();
-          this.queue.splice(mouseOnly, 1);
-        }
+    const transitional = !isMouseOnly(frame);
+
+    if (!transitional) {
+      const tail = this.queue[this.queue.length - 1];
+      if (tail && isMouseOnly(tail.frame)) {
+        tail.frame = mergeMouseFrames(tail.frame, frame);
+        this.merged += 1;
+        return tail.promise;
       }
-      this.queue.push({ frame, resolve, reject });
-      void this.drain();
+    }
+
+    if (this.queue.length >= this.maxQueue) {
+      if (!transitional) {
+        this.dropped += 1;
+        return Promise.resolve();
+      }
+      // Make room for the transition by discarding the oldest mouse-only frame.
+      const mouseOnly = this.queue.findIndex((item) => isMouseOnly(item.frame));
+      if (mouseOnly !== -1) {
+        this.queue[mouseOnly].resolve();
+        this.queue.splice(mouseOnly, 1);
+        this.dropped += 1;
+      }
+    }
+
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
     });
+    this.queue.push({ frame, resolve, reject, promise });
+    void this.drain();
+    return promise;
   }
 
   clear(): void {
@@ -380,6 +441,7 @@ export class InjectionPump {
       while (this.queue.length > 0) {
         const item = this.queue.shift()!;
         try {
+          // A frame folded into this one while it waited is already included.
           await this.inject(item.frame);
           item.resolve();
         } catch (error) {

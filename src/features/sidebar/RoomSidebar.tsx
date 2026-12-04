@@ -1,5 +1,11 @@
-import { useMemo } from 'react';
-import { Gamepad2, Headphones, Layers, Plus } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
+import { ChevronLeft, ChevronRight, Gamepad2, Headphones, Layers, Plus } from 'lucide-react';
 import { useWorkspace, scopeKey } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useUi } from '@/state/ui';
@@ -7,15 +13,20 @@ import { Avatar, IconButton } from '@/components/ui';
 import { colorFor, vars, type Message, type Room } from '@/lib/model';
 import { clockTime, relativeTime } from '@/lib/format';
 import { VoiceCard } from '@/features/voice/VoiceCard';
+import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, clampSidebarWidth } from '@/lib/stream/presentation';
 import './sidebar.css';
 
 export function RoomSidebar() {
   const rooms = useWorkspace((state) => state.rooms);
   const messages = useWorkspace((state) => state.messages);
   const profile = useWorkspace((state) => state.profile);
+  const settings = useWorkspace((state) => state.settings);
+  const updateSettings = useWorkspace((state) => state.updateSettings);
   const view = useUi((state) => state.view);
   const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const collapsed = settings.sidebarCollapsed;
 
   const recent = useMemo<Message[]>(() => {
     const all: Message[] = [];
@@ -28,18 +39,76 @@ export function RoomSidebar() {
 
   const activeRoomId = view.kind === 'room' ? view.roomId : null;
 
+  const onResizeStart = useCallback(
+    (event: ReactMouseEvent) => {
+      if (collapsed) return;
+      event.preventDefault();
+      dragRef.current = { startX: event.clientX, startWidth: settings.sidebarWidth };
+    },
+    [collapsed, settings.sidebarWidth],
+  );
+
+  useEffect(() => {
+    const onMove = (event: MouseEvent) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      useWorkspace.setState((state) => ({
+        settings: {
+          ...state.settings,
+          sidebarWidth: clampSidebarWidth(drag.startWidth + (event.clientX - drag.startX)),
+        },
+      }));
+    };
+    const onUp = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      void updateSettings({ sidebarWidth: useWorkspace.getState().settings.sidebarWidth });
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+    };
+  }, [updateSettings]);
+
+  if (collapsed) {
+    return (
+      <aside className="md-side md-side--collapsed" aria-label="Rooms">
+        <IconButton
+          label="Expand the room panel"
+          className="md-side__expand"
+          onClick={() => void updateSettings({ sidebarCollapsed: false })}
+        >
+          <ChevronRight size={16} />
+        </IconButton>
+      </aside>
+    );
+  }
+
   return (
     <aside className="md-side" aria-label="Rooms">
       <div className="md-side__scroll">
         <div className="md-side__head">
           <h2 className="md-eyebrow">Your rooms</h2>
-          <IconButton
-            label="Create room"
-            className="md-side__add"
-            onClick={() => openModal('create-room')}
-          >
-            <Plus size={16} />
-          </IconButton>
+          <div className="md-side__headactions">
+            <IconButton
+              label="Collapse the room panel"
+              className="md-side__add"
+              onClick={() => void updateSettings({ sidebarCollapsed: true })}
+            >
+              <ChevronLeft size={15} />
+            </IconButton>
+            <IconButton
+              label="Create room"
+              className="md-side__add"
+              onClick={() => openModal('create-room')}
+            >
+              <Plus size={16} />
+            </IconButton>
+          </div>
         </div>
 
         <div className="md-side__section">
@@ -111,6 +180,27 @@ export function RoomSidebar() {
       <VoiceCard
         profile={profile}
         lastActivity={rooms[0] ? relativeTime(rooms[0].lastActiveAt) : null}
+      />
+
+      <span
+        className="md-side__resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the room panel"
+        aria-valuenow={settings.sidebarWidth}
+        aria-valuemin={SIDEBAR_MIN_WIDTH}
+        aria-valuemax={SIDEBAR_MAX_WIDTH}
+        tabIndex={0}
+        onMouseDown={onResizeStart}
+        onDoubleClick={() => void updateSettings({ sidebarWidth: 264 })}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          const delta = event.key === 'ArrowLeft' ? -16 : 16;
+          void updateSettings({
+            sidebarWidth: clampSidebarWidth(useWorkspace.getState().settings.sidebarWidth + delta),
+          });
+        }}
       />
     </aside>
   );

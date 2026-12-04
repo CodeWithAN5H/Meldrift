@@ -52,9 +52,9 @@ function ControllerRow({
         </p>
         <p className="md-control__meta">
           {paused
-            ? 'Game lost focus — input is released'
+            ? 'Game lost focus — input paused, cursor released'
             : active
-              ? 'Keyboard and mouse are live'
+              ? 'Keyboard and mouse are live inside the armed window'
               : 'Waiting for their input channel'}
         </p>
       </div>
@@ -236,8 +236,9 @@ function HostControl() {
 
       {armed?.paused ? (
         <p className="md-note md-note--warn">
-          The game lost focus, so Meldrift released every held key and stopped injecting. Resume
-          brings the game back and continues the same grant.
+          The game lost focus, so Meldrift released every held key, freed the cursor and stopped
+          injecting. Resume brings the game back and continues the same grant. While paused no
+          remote movement or click can reach another application.
         </p>
       ) : null}
       {armed ? (
@@ -283,11 +284,13 @@ function SpectatorControl() {
       <div className="md-control">
         <p className="md-control__live">
           <Gamepad2 size={14} /> You have control
-          {latency !== null ? ` · ${latency} ms round trip` : ''}
+          {latency !== null ? ` · ${latency} ms input round trip` : ''}
         </p>
         <p className="md-control__note">
-          Esc releases control. If the host switches windows, input pauses and your held keys are
-          released.
+          Esc frees the mouse and Esc again releases control; fullscreen Escape only leaves
+          fullscreen. This number is the input round trip, not the whole picture latency — see
+          Settings → Diagnostics. If the host switches windows, input pauses and your held keys
+          are released.
         </p>
         <Button size="sm" variant="danger" onClick={() => release()}>
           Release control
@@ -304,8 +307,8 @@ function SpectatorControl() {
           <Hand size={14} /> The host granted you control
         </p>
         <p className="md-control__note">
-          Start controlling when you are ready. Meldrift will capture your mouse; press Esc to let
-          go. Nothing is sent until you press Start.
+          Start controlling when you are ready. Meldrift captures your mouse on click; Esc frees
+          the mouse and Esc again releases control. Nothing is sent until you press Start.
         </p>
         <div className="md-control__actions">
           <Button

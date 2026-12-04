@@ -13,6 +13,7 @@ import { getVoiceTransport } from '@/lib/voice/transport';
 import { useWorkspace } from '@/state/workspace';
 import { useVoice } from '@/state/voice';
 import { useUi } from '@/state/ui';
+import { diagnostics } from '@/lib/diagnostics';
 
 /* --------------------------------------------------------------------------
    Room voice.
@@ -61,6 +62,13 @@ let levelUnsubscribe: (() => void) | null = null;
 let localSpeaking = false;
 let lastStateSent = 0;
 let rejoinPending = false;
+/**
+ * Increments on every join and teardown. Async work (microphone capture, ICE
+ * offers) captures the value it started with, so a leave/rejoin that happens
+ * mid-await cannot install state belonging to the abandoned session. That race
+ * is what let a fast rejoin end up joined on the server but not in the UI.
+ */
+let voiceGeneration = 0;
 
 const SPEAKING_SEND_INTERVAL_MS = 250;
 
@@ -172,6 +180,9 @@ function buildMesh(): VoiceMesh {
     onAudioError: (message) => {
       useUi.getState().pushToast(message, 'error');
     },
+    onPeerConnected: (_userId, ms) => {
+      diagnostics.record('voice.peerConnect', ms);
+    },
   });
 }
 
@@ -194,6 +205,7 @@ function startLocalMeter(): void {
 }
 
 function teardown(reason: string | null): void {
+  voiceGeneration += 1;
   clearJoinTimer();
   const state = useVoiceRoom.getState();
   if (state.roomId) send({ t: 'voice.leave', roomId: state.roomId });
@@ -245,6 +257,7 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       return;
     }
 
+    const generation = (voiceGeneration += 1);
     set({
       roomId,
       roomName: room.name,
@@ -260,11 +273,15 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
     try {
       await startCapture();
     } catch (error) {
+      if (generation !== voiceGeneration) return;
       const message = describeMediaError(error);
       useUi.getState().pushToast(message, 'error');
       teardown(message);
       return;
     }
+    // A leave (or a second join) that happened while the microphone was opening
+    // wins: this attempt must not create a mesh or join the server.
+    if (generation !== voiceGeneration) return;
 
     mesh = buildMesh();
     const settings = useWorkspace.getState().settings;
@@ -326,7 +343,6 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
         joined = true;
         set({ joining: false, status: 'joining', error: null });
 
-        const previous = get().participants;
         const participants: Record<string, VoicePeer> = {};
         for (const participant of event.participants) {
           const previous = get().participants[participant.userId];
@@ -344,10 +360,13 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
         sendState(true);
 
         // Every roster member is someone this client joined after, so this
-        // client offers. Existing peers from a previous socket are discarded:
-        // the other side saw the disconnect and closed them.
+        // client offers. Peers are reset only for a genuine reconnect
+        // (`rejoinPending`): a duplicate `voice.joined` acknowledgement must be
+        // idempotent, and tearing down a healthy connection there would drop
+        // audio that was already working. `offerTo` returns immediately for a
+        // peer that already sent its offer.
         for (const participant of event.participants) {
-          if (rejoinPending || previous[participant.userId]) mesh?.closePeer(participant.userId);
+          if (rejoinPending) mesh?.resetPeer(participant.userId);
           void mesh?.offerTo(participant.userId);
         }
         rejoinPending = false;
@@ -356,7 +375,25 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       case 'voice.participant.joined': {
         if (event.roomId !== get().roomId) return;
         const state = get();
-        if (state.participants[event.participant.userId]) return;
+        const known = state.participants[event.participant.userId];
+        if (known) {
+          // The server only announces a join for a member it did not have, so a
+          // name we already hold means the previous media session is gone. Drop
+          // the old peer and let the new offer create a fresh connection.
+          mesh?.resetPeer(event.participant.userId);
+          set({
+            participants: {
+              ...state.participants,
+              [event.participant.userId]: {
+                ...event.participant,
+                connection: 'new',
+                audible: false,
+              },
+            },
+          });
+          refreshStatus();
+          return;
+        }
         set({
           participants: {
             ...state.participants,

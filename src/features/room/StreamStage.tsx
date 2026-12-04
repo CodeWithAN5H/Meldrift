@@ -1,5 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
-import { Eye, Gamepad2, Loader2, Monitor, MonitorUp, Radio, Square, Users } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Eye,
+  Gamepad2,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  MonitorUp,
+  Radio,
+  Square,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import type { StreamMode, StreamPreset } from '@shared/protocol';
 import { Avatar, Button, Spinner } from '@/components/ui';
 import { useUi } from '@/state/ui';
@@ -16,7 +29,10 @@ import {
   formatBitrate,
   modeLabel,
   presetLabel,
+  systemAudioSupport,
+  viewerAudioEnabled,
 } from '@/lib/stream/model';
+import { shouldShowChrome } from '@/lib/stream/presentation';
 
 function VideoSurface({
   stream,
@@ -29,16 +45,44 @@ function VideoSurface({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [stalled, setStalled] = useState(false);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+
+  const startPlayback = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = muted;
+    const attempt = video.play();
+    if (!attempt) return;
+    void attempt.catch(() => {
+      // WebView2 may refuse to start a stream that carries audio unless the
+      // page had a user gesture. Falling back to muted keeps the picture live
+      // instead of leaving a frozen first frame, and offers one click to hear it.
+      if (video.muted) return;
+      video.muted = true;
+      setSoundBlocked(true);
+      void video.play().catch(() => undefined);
+    });
+  }, [muted]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    video.srcObject = stream;
-    void video.play().catch(() => undefined);
+    // Re-assigning the same stream restarts playback for no reason; only do it
+    // when the track set actually changed.
+    if (video.srcObject !== stream) video.srcObject = stream;
+    startPlayback();
     return () => {
       video.srcObject = null;
     };
-  }, [stream]);
+  }, [stream, startPlayback]);
+
+  // The element's `muted` property is what actually gates playback; the React
+  // attribute alone does not change it after mount.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video) video.muted = muted;
+    if (!muted) setSoundBlocked(false);
+  }, [muted]);
 
   useEffect(() => {
     const video = videoRef.current as
@@ -77,6 +121,23 @@ function VideoSurface({
           Waiting for frames — the shared window may be minimised.
         </span>
       ) : null}
+      {soundBlocked ? (
+        <button
+          type="button"
+          className="md-stream__soundgate"
+          onClick={() => {
+            setSoundBlocked(false);
+            const video = videoRef.current;
+            if (video) {
+              video.muted = false;
+              const attempt = video.play();
+              if (attempt) void attempt.catch(() => undefined);
+            }
+          }}
+        >
+          <Volume2 size={12} /> Enable game audio
+        </button>
+      ) : null}
       <span className="md-stream__srlabel">{label}</span>
     </>
   );
@@ -105,8 +166,13 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
   const hostRuntime = useStreamRoom((state) => state.hostRuntime);
   const viewerRuntime = useStreamRoom((state) => state.viewerRuntime);
   const preset = useStreamRoom((state) => state.preset);
+  const mode = useStreamRoom((state) => state.mode);
   const error = useStreamRoom((state) => state.error);
   const notice = useStreamRoom((state) => state.notice);
+  const hasSystemAudio = useStreamRoom((state) => state.hasSystemAudio);
+  const hasRemoteAudio = useStreamRoom((state) => state.hasRemoteAudio);
+  const systemAudioMuted = useStreamRoom((state) => state.systemAudioMuted);
+  const setSystemAudioMuted = useStreamRoom((state) => state.setSystemAudioMuted);
   const stopHosting = useStreamRoom((state) => state.stopHosting);
   const setPreset = useStreamRoom((state) => state.setPreset);
   const watch = useStreamRoom((state) => state.watch);
@@ -121,6 +187,58 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
     controlSession?.controller && selfId && controlSession.controller.userId === selfId,
   );
 
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [chromeIdleMs, setChromeIdleMs] = useState(0);
+  const [pointerInside, setPointerInside] = useState(true);
+  const lastActivity = useRef(performance.now());
+
+  useEffect(() => {
+    const onChange = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  // Chrome may cover the game only briefly in fullscreen. It returns on pointer
+  // movement and stays while something is starting or has failed.
+  useEffect(() => {
+    if (!fullscreen) {
+      setChromeIdleMs(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setChromeIdleMs(performance.now() - lastActivity.current);
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [fullscreen]);
+
+  const noteActivity = useCallback(() => {
+    lastActivity.current = performance.now();
+    // Only clear the idle counter when it is non-zero: a mousemove must not
+    // re-render the whole stage at pointer rate.
+    setChromeIdleMs((current) => (current === 0 ? current : 0));
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const element = stageRef.current;
+    if (!element) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => undefined);
+      return;
+    }
+    const request = element.requestFullscreen?.();
+    if (request && typeof request.catch === 'function') {
+      request.catch(() => pushToast('Fullscreen is not available here.', 'info'));
+    }
+  }, [pushToast]);
+
+  const chromeVisible = shouldShowChrome({
+    fullscreen,
+    pointerInside,
+    idleMs: chromeIdleMs,
+    pinned: hostPhase === 'starting' || viewerPhase === 'connecting' || viewerPhase === 'error',
+  });
+
   const copyInvite = async () => {
     const ok = await copyText(room.inviteCode);
     pushToast(ok ? `Invite code ${room.inviteCode} copied` : 'Could not copy invite code', ok ? 'success' : 'error');
@@ -129,6 +247,29 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
   const mine = Boolean(session && profile && session.host.userId === profile.id);
   const openSetup = (mode: StreamMode) => openModal('stream', { roomId: room.id, mode });
   const streamLive = Boolean(session) && !hosting;
+
+  const stageProps = {
+    ref: stageRef,
+    'data-fullscreen': fullscreen,
+    'data-chrome': chromeVisible ? 'shown' : 'hidden',
+    onMouseMove: noteActivity,
+    onMouseEnter: () => {
+      setPointerInside(true);
+      noteActivity();
+    },
+    onMouseLeave: () => setPointerInside(false),
+  } as const;
+
+  const fullscreenButton = (
+    <Button
+      size="sm"
+      icon={fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+      onClick={toggleFullscreen}
+      title={fullscreen ? 'Leave fullscreen (Esc)' : 'Fill the screen without stretching the picture'}
+    >
+      {fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+    </Button>
+  );
 
   const chrome = (
     <div className="md-stage__chrome">
@@ -156,8 +297,9 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
 
   if (hosting && previewStream) {
     const watchers = viewers.length;
+    const audioAvailable = systemAudioSupport(mode) === 'display-only';
     return (
-      <div className="md-stage" data-streaming="true">
+      <div className="md-stage" data-streaming="true" {...stageProps}>
         {chrome}
         <div className="md-stream__frame">
           <VideoSurface stream={previewStream} muted label="Your shared screen preview" />
@@ -194,6 +336,20 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
             {hostRuntime?.quality === 'bandwidth' ? ' · network limited' : ''}
             {hostRuntime?.quality === 'cpu' ? ' · encoder limited' : ''}
           </span>
+          {hasSystemAudio ? (
+            <Button
+              size="sm"
+              icon={systemAudioMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+              onClick={() => setSystemAudioMuted(!systemAudioMuted)}
+              title="Mute or unmute the system audio in this stream (microphone is unaffected)"
+            >
+              {systemAudioMuted ? 'Audio off' : 'Audio on'}
+            </Button>
+          ) : (
+            <span className="md-stream__stats" title="Chromium only exposes system audio for display capture">
+              {audioAvailable ? 'No system audio track' : 'Window capture has no system audio'}
+            </span>
+          )}
           <select
             className="md-select md-select--sm"
             value={preset}
@@ -206,6 +362,7 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
               </option>
             ))}
           </select>
+          {fullscreenButton}
           <Button
             size="sm"
             onClick={() => {
@@ -234,20 +391,28 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
   }
 
   if (session && watching) {
+    const audioOn = viewerAudioEnabled({
+      hasAudio: hasRemoteAudio,
+      mutedByUser: systemAudioMuted,
+    });
+    const controlling = mineControl && controlLocal === 'active';
     return (
-      <div className="md-stage" data-streaming="true">
+      <div className="md-stage" data-streaming="true" {...stageProps}>
         {chrome}
         <div className="md-stream__frame">
           {remoteStream ? (
-            mineControl && controlLocal === 'active' ? (
+            controlling ? (
               <ControlSurface
                 stream={remoteStream}
+                muted={!audioOn}
                 label={`${session.host.displayName}'s game — remote control`}
               />
             ) : (
               <VideoSurface
                 stream={remoteStream}
-                muted
+                // Muted only when there is no system audio (or the viewer muted
+                // it). The host's own preview is always muted to avoid echo.
+                muted={!audioOn}
                 label={`${session.host.displayName}'s stream`}
               />
             )
@@ -296,7 +461,19 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
             {' · '}
             {formatBitrate(viewerRuntime?.bitrateKbps)}
             {viewerRuntime?.dropped ? ` · ${viewerRuntime.dropped} dropped` : ''}
+            {hasRemoteAudio ? '' : ' · no game audio'}
           </span>
+          {hasRemoteAudio ? (
+            <Button
+              size="sm"
+              icon={systemAudioMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+              onClick={() => setSystemAudioMuted(!systemAudioMuted)}
+              title="Mute or unmute the host's shared game audio"
+            >
+              {systemAudioMuted ? 'Audio off' : 'Audio on'}
+            </Button>
+          ) : null}
+          {fullscreenButton}
           <Button size="sm" icon={<Square size={12} />} onClick={() => unwatch()}>
             Leave stream
           </Button>
@@ -373,6 +550,7 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
               size="sm"
               icon={<Monitor size={14} />}
               disabled={!online}
+              title="Shares the whole display and can include the host's system audio"
               onClick={() => openSetup('desktop')}
             >
               Share entire display

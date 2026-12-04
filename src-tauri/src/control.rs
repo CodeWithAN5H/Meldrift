@@ -94,6 +94,51 @@ pub const MAX_BUTTONS_PER_BATCH: usize = 12;
 pub const MAX_MOVE_DELTA: i32 = 4_000;
 pub const MAX_WHEEL_DELTA: i32 = 6_000;
 
+/// How often the host checks that the armed window is still focused. Short
+/// enough that input cannot keep flowing into another application for long:
+/// `SendInput` is foreground-oriented, so the gap between a focus change and
+/// the pause is the window in which a click could land somewhere else.
+pub const WATCHDOG_INTERVAL_MS: u64 = 120;
+
+/// How long the host's cursor may stay confined without any injected input.
+/// Bounds the damage of a granted controller that stops sending (crash, hung
+/// client): the host gets their cursor back automatically, and the next batch
+/// re-confines it while input flows again.
+pub const UNCLIP_AFTER_IDLE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// What the watchdog should do about the armed window right now. Pure so the
+/// focus rules are unit-tested on every platform, not just Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetVerdict {
+    /// Keep injecting: the armed window is foreground and visible.
+    Ok,
+    /// Nothing is armed, or injection is already paused: do nothing.
+    Idle,
+    /// The window exists and is visible but lost focus: release and pause.
+    ShouldPause,
+    /// The window closed or was minimised: disarm and invalidate the grant.
+    ShouldInvalidate,
+}
+
+pub fn target_verdict(
+    armed: bool,
+    paused: bool,
+    window_exists: bool,
+    minimised: bool,
+    foreground: bool,
+) -> TargetVerdict {
+    if !armed || paused {
+        return TargetVerdict::Idle;
+    }
+    if !window_exists || minimised {
+        return TargetVerdict::ShouldInvalidate;
+    }
+    if !foreground {
+        return TargetVerdict::ShouldPause;
+    }
+    TargetVerdict::Ok
+}
+
 /// Pure validation shared by Windows and the non-Windows stub, so the protocol
 /// rules are testable everywhere.
 pub fn validate_batch(batch: &InputBatch) -> Result<(), String> {
@@ -178,7 +223,7 @@ mod platform {
     use std::collections::{HashMap, HashSet};
     use std::ffi::c_void;
     use std::sync::{Mutex, OnceLock};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tauri::Emitter;
 
     type Hwnd = isize;
@@ -201,6 +246,22 @@ mod platform {
     const SW_RESTORE: i32 = 9;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     const DWMWA_CLOAKED: u32 = 14;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
 
     const MOD_ALT: u32 = 0x0001;
     const MOD_CONTROL: u32 = 0x0002;
@@ -278,6 +339,10 @@ mod platform {
         fn SetForegroundWindow(hwnd: Hwnd) -> i32;
         fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;
         fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+        fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+        fn ClientToScreen(hwnd: Hwnd, point: *mut Point) -> i32;
+        fn ClipCursor(rect: *const Rect) -> i32;
+        fn GetClipCursor(rect: *mut Rect) -> i32;
         fn RegisterHotKey(hwnd: Hwnd, id: i32, modifiers: u32, key: u32) -> i32;
         #[allow(dead_code)] // only the ignored native input test moves the cursor.
         fn SetCursorPos(x: i32, y: i32) -> i32;
@@ -329,6 +394,10 @@ mod platform {
         armed: Option<Armed>,
         held: Held,
         generation: u64,
+        /// When input was last successfully injected. The watchdog uses it to
+        /// free the cursor if a controller goes silent while still granted, so
+        /// a disconnected or hung client cannot leave the cursor confined.
+        last_inject: Option<Instant>,
     }
 
     /// `Mutex::new(State::default())` is not const-friendly, so the state is
@@ -377,6 +446,7 @@ mod platform {
     }
 
     fn emergency(app: &tauri::AppHandle) {
+        unclip_cursor();
         let released = {
             let mut guard = match state().lock() {
                 Ok(guard) => guard,
@@ -393,6 +463,7 @@ mod platform {
     }
 
     pub fn shutdown() {
+        unclip_cursor();
         let mut guard = match state().lock() {
             Ok(guard) => guard,
             Err(poison) => poison.into_inner(),
@@ -488,6 +559,61 @@ mod platform {
         unsafe { GetForegroundWindow() == hwnd }
     }
 
+    ///
+    /// Confine the real cursor to the armed window's client area.
+    ///
+    /// Relative mouse movement moves the *system* cursor, so without this a
+    /// controller could drag it onto another monitor and the next click would
+    /// land in whatever window is there (the reported "input appeared in
+    /// Discord" failure). Clipping is the Windows-supported way to guarantee
+    /// that a remote pointer cannot leave the window the host approved.
+    /// Returns false when the rectangle could not be resolved, in which case the
+    /// call is harmless and the per-frame foreground check still applies.
+    fn clip_cursor_to(hwnd: Hwnd) -> bool {
+        unsafe {
+            let mut client = Rect::default();
+            if GetClientRect(hwnd, &mut client) == 0 {
+                return false;
+            }
+            if client.right <= client.left || client.bottom <= client.top {
+                return false;
+            }
+            let mut top_left = Point {
+                x: client.left,
+                y: client.top,
+            };
+            let mut bottom_right = Point {
+                x: client.right,
+                y: client.bottom,
+            };
+            if ClientToScreen(hwnd, &mut top_left) == 0 || ClientToScreen(hwnd, &mut bottom_right) == 0 {
+                return false;
+            }
+            let rect = Rect {
+                left: top_left.x,
+                top: top_left.y,
+                right: bottom_right.x,
+                bottom: bottom_right.y,
+            };
+            ClipCursor(&rect) != 0
+        }
+    }
+
+    /// Releases the clip. The host's cursor is never confined unless a grant is
+    /// actively injecting input into an armed window.
+    fn unclip_cursor() {
+        unsafe {
+            ClipCursor(std::ptr::null());
+        }
+    }
+
+    fn cursor_is_clipped() -> bool {
+        unsafe {
+            let mut rect = Rect::default();
+            GetClipCursor(&mut rect) == 0 && rect.right > rect.left
+        }
+    }
+
     fn check_target(hwnd: Hwnd) -> Result<(), String> {
         unsafe {
             if IsWindow(hwnd) == 0 {
@@ -563,7 +689,12 @@ mod platform {
                     generation: guard.generation,
                     paused: false,
                 });
+                // Arming itself is activity: the idle unclip timer starts here,
+                // not before, so the cursor is not freed between arm and the
+                // first batch.
+                guard.last_inject = Some(Instant::now());
             }
+            clip_cursor_to(hwnd);
 
             Ok(ArmedTarget {
                 id: hwnd.to_string(),
@@ -591,7 +722,7 @@ mod platform {
     /// minimising the window disarms it and invalidates the grant.
     fn watch(app: tauri::AppHandle, hwnd: Hwnd, generation: u64) {
         std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(super::WATCHDOG_INTERVAL_MS));
             let paused = {
                 let guard = match state().lock() {
                     Ok(guard) => guard,
@@ -602,10 +733,37 @@ mod platform {
                     _ => return,
                 }
             };
-            if paused {
+            // The verdict below is computed from the same facts for symmetry
+            // with the unit tests; the branches act on it explicitly.
+            let exists = unsafe { IsWindow(hwnd) != 0 };
+            let iconic = exists && unsafe { IsIconic(hwnd) != 0 };
+            let foreground = !paused && exists && !iconic && foreground_is(hwnd);
+            let verdict = super::target_verdict(true, paused, exists, iconic, foreground);
+            if verdict == super::TargetVerdict::Ok {
+                // A controller can vanish without revoking (crash, network cut
+                // with the socket still open). Confining the host's cursor is
+                // only justified while input is actually flowing, so free it
+                // after a short silence; the next batch re-confines it.
+                let idle = {
+                    let guard = match state().lock() {
+                        Ok(guard) => guard,
+                        Err(poison) => poison.into_inner(),
+                    };
+                    match guard.last_inject {
+                        Some(at) => at.elapsed() >= super::UNCLIP_AFTER_IDLE,
+                        // Reserved but never injected: nothing to confine yet.
+                        None => true,
+                    }
+                };
+                if idle && cursor_is_clipped() {
+                    unclip_cursor();
+                }
                 continue;
             }
-            if unsafe { IsWindow(hwnd) == 0 || IsIconic(hwnd) != 0 } {
+            if verdict == super::TargetVerdict::Idle {
+                continue;
+            }
+            if verdict == super::TargetVerdict::ShouldInvalidate {
                 let closed = unsafe { IsWindow(hwnd) == 0 };
                 let current = {
                     let mut guard = match state().lock() {
@@ -625,6 +783,8 @@ mod platform {
                     current
                 };
                 if current {
+                    // Nothing is armed any more, so the cursor must be free.
+                    unclip_cursor();
                     emit(
                         &app,
                         "control://invalidated",
@@ -656,6 +816,9 @@ mod platform {
                     current
                 };
                 if paused_now {
+                    // Freeing the cursor is what stops remote movement from
+                    // wandering into another application while paused.
+                    unclip_cursor();
                     emit(
                         &app,
                         "control://paused",
@@ -692,19 +855,34 @@ mod platform {
                     .into(),
             );
         }
-        let mut guard = match state().lock() {
-            Ok(guard) => guard,
-            Err(poison) => poison.into_inner(),
+        let resumed = {
+            let mut guard = match state().lock() {
+                Ok(guard) => guard,
+                Err(poison) => poison.into_inner(),
+            };
+            // Resume is activity too: the idle unclip window restarts here.
+            guard.last_inject = Some(Instant::now());
+            match guard.armed.as_mut() {
+                Some(armed) => {
+                    armed.paused = false;
+                    Some((
+                        armed.hwnd,
+                        ArmedTarget {
+                            id: armed.hwnd.to_string(),
+                            title: armed.title.clone(),
+                            process: armed.process.clone(),
+                            paused: false,
+                        },
+                    ))
+                }
+                None => None,
+            }
         };
-        match guard.armed.as_mut() {
-            Some(armed) => {
-                armed.paused = false;
-                Ok(ArmedTarget {
-                    id: armed.hwnd.to_string(),
-                    title: armed.title.clone(),
-                    process: armed.process.clone(),
-                    paused: false,
-                })
+        match resumed {
+            Some((hwnd, target)) => {
+                // Resuming re-confines the cursor to the game.
+                clip_cursor_to(hwnd);
+                Ok(target)
             }
             None => Err("No control target is armed.".into()),
         }
@@ -768,9 +946,10 @@ mod platform {
         Ok(())
     }
 
-    /// Releases every key/button Meldrift pressed. Runs on revoke, target loss,
-    /// emergency stop, stream stop, sign-out and application shutdown.
-    fn release_all(state: &mut State) {
+    /// Drains the held-key/button bookkeeping into the release events that must
+    /// be injected. Split out so the "nothing stays held" guarantee is testable
+    /// without calling `SendInput` on the developer's desktop.
+    fn take_release_inputs(state: &mut State) -> Vec<Input> {
         let mut inputs: Vec<Input> = Vec::new();
         for (scan, (vk, extended)) in state.held.keys.drain() {
             inputs.push(key_input(scan, vk, extended, false));
@@ -784,12 +963,20 @@ mod platform {
             };
             inputs.push(mouse_input(0, 0, 0, flags));
         }
+        inputs
+    }
+
+    /// Releases every key/button Meldrift pressed. Runs on revoke, target loss,
+    /// emergency stop, stream stop, sign-out and application shutdown.
+    fn release_all(state: &mut State) {
+        let inputs = take_release_inputs(state);
         unsafe {
             let _ = dispatch(&inputs);
         }
     }
 
     pub fn end() {
+        unclip_cursor();
         let mut guard = match state().lock() {
             Ok(guard) => guard,
             Err(poison) => poison.into_inner(),
@@ -816,8 +1003,22 @@ mod platform {
             None => return Err("No control target is armed.".into()),
         };
         check_target(hwnd)?;
+        // Another application can clear the clip at any time; re-asserting it is
+        // cheap and keeps remote movement inside the approved window.
+        if !cursor_is_clipped() {
+            clip_cursor_to(hwnd);
+        }
 
         let mut inputs: Vec<Input> = Vec::new();
+        // Held bookkeeping is applied only after Windows accepted the batch. If
+        // dispatch fails, nothing was pressed, so nothing may be recorded as
+        // held: otherwise a later release_all would send key-ups for keys that
+        // were never down (and the UI would claim a phantom held key).
+        let mut pressed_keys: Vec<(u16, u16, bool)> = Vec::new();
+        let mut released_keys: Vec<u16> = Vec::new();
+        let mut pressed_buttons: Vec<u8> = Vec::new();
+        let mut released_buttons: Vec<u8> = Vec::new();
+
         for movement in &batch.moves {
             if movement.dx != 0 || movement.dy != 0 {
                 inputs.push(mouse_input(
@@ -840,9 +1041,9 @@ mod platform {
             };
             inputs.push(mouse_input(0, 0, 0, flags));
             if button.down {
-                guard.held.buttons.insert(button.button);
+                pressed_buttons.push(button.button);
             } else {
-                guard.held.buttons.remove(&button.button);
+                released_buttons.push(button.button);
             }
         }
         if batch.wheel != 0 {
@@ -861,16 +1062,27 @@ mod platform {
                 key.down,
             ));
             if key.down {
-                guard
-                    .held
-                    .keys
-                    .insert(key.scan as u16, (key.vk as u16, key.extended));
+                pressed_keys.push((key.scan as u16, key.vk as u16, key.extended));
             } else {
-                guard.held.keys.remove(&(key.scan as u16));
+                released_keys.push(key.scan as u16);
             }
         }
 
-        unsafe { dispatch(&inputs) }
+        unsafe { dispatch(&inputs)? };
+        for (scan, vk, extended) in pressed_keys {
+            guard.held.keys.insert(scan, (vk, extended));
+        }
+        for scan in released_keys {
+            guard.held.keys.remove(&scan);
+        }
+        for button in pressed_buttons {
+            guard.held.buttons.insert(button);
+        }
+        for button in released_buttons {
+            guard.held.buttons.remove(&button);
+        }
+        guard.last_inject = Some(Instant::now());
+        Ok(())
     }
 
     fn foreground_is_armed() -> bool {
@@ -887,6 +1099,91 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn focus_watchdog_verdicts_are_explicit() {
+            use super::super::{target_verdict, TargetVerdict};
+            assert_eq!(
+                target_verdict(true, false, true, false, true),
+                TargetVerdict::Ok
+            );
+            // Another window took focus: pause and release instead of injecting.
+            assert_eq!(
+                target_verdict(true, false, true, false, false),
+                TargetVerdict::ShouldPause
+            );
+            assert_eq!(
+                target_verdict(true, false, false, false, false),
+                TargetVerdict::ShouldInvalidate
+            );
+            assert_eq!(
+                target_verdict(true, false, true, true, false),
+                TargetVerdict::ShouldInvalidate
+            );
+            assert_eq!(
+                target_verdict(true, true, true, false, false),
+                TargetVerdict::Idle
+            );
+            assert_eq!(
+                target_verdict(false, false, true, false, true),
+                TargetVerdict::Idle
+            );
+        }
+
+        /// The reported failure was input reaching another application during a
+        /// burst. Injection is gated per frame by the foreground check, and a
+        /// focus loss latches `paused`; these assertions pin that sequence down.
+        #[test]
+        fn a_focus_change_latches_the_burst_until_the_host_resumes() {
+            use super::super::{target_verdict, TargetVerdict};
+
+            // Frames inside the window keep flowing.
+            let mut paused = false;
+            for _ in 0..5 {
+                assert_eq!(
+                    target_verdict(true, paused, true, false, true),
+                    TargetVerdict::Ok
+                );
+            }
+            // The game loses focus mid-burst: the first check pauses and releases.
+            assert_eq!(
+                target_verdict(true, paused, true, false, false),
+                TargetVerdict::ShouldPause
+            );
+            paused = true;
+            // Even if focus flickers back to the game, queued frames stay refused
+            // until an explicit resume clears the latch.
+            for foreground in [false, true, false, true] {
+                assert_eq!(
+                    target_verdict(true, paused, true, false, foreground),
+                    TargetVerdict::Idle
+                );
+            }
+            paused = false;
+            assert_eq!(
+                target_verdict(true, paused, true, false, true),
+                TargetVerdict::Ok
+            );
+        }
+
+        /// Revoke, pause, emergency stop and shutdown all funnel through
+        /// `release_all`; nothing may stay held afterwards.
+        #[test]
+        fn releasing_drains_every_held_key_and_button() {
+            let mut state = State::default();
+            state.held.keys.insert(0x11, (0x57, false));
+            state.held.keys.insert(0x1E, (0x41, false));
+            state.held.buttons.insert(1);
+            state.held.buttons.insert(3);
+
+            let inputs = take_release_inputs(&mut state);
+            assert_eq!(inputs.len(), 4);
+            assert!(state.held.keys.is_empty());
+            assert!(state.held.buttons.is_empty());
+
+            // A second call has nothing left to release.
+            assert!(take_release_inputs(&mut state).is_empty());
+        }
 
         #[test]
         fn rejects_unknown_or_oversized_input() {
@@ -1084,6 +1381,24 @@ Add-Content -Path $LogPath -Value "ready layout=$([System.Windows.Forms.InputLan
             assert!(events.contains("mousemove:"), "mouse movement missing: {events}");
             assert!(events.contains("wheel:120"), "wheel missing: {events}");
         }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod platform_tests {
+    use super::{target_verdict, TargetVerdict};
+
+    #[test]
+    fn focus_rules_hold_on_every_platform() {
+        assert_eq!(target_verdict(true, false, true, false, true), TargetVerdict::Ok);
+        assert_eq!(
+            target_verdict(true, false, true, false, false),
+            TargetVerdict::ShouldPause
+        );
+        assert_eq!(
+            target_verdict(true, false, true, true, true),
+            TargetVerdict::ShouldInvalidate
+        );
     }
 }
 

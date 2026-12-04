@@ -97,12 +97,54 @@ export function captureBounds(
  * The constraints are advisory to the picker, which still lists real window
  * titles and thumbnails and remains the user's explicit choice.
  */
+/*
+ * Windows system audio.
+ *
+ * Chromium (and therefore WebView2) exposes loopback capture of the playback
+ * device through getDisplayMedia with `systemAudio: 'include'`, but only for a
+ * *display* surface: the browser deliberately does not offer audio when a
+ * single window is captured, because the audio belongs to the output device,
+ * not to the window. Meldrift therefore captures system audio when the host
+ * shares an entire display and reports honestly that window capture has no
+ * audio track. Microphone audio is never routed into this stream: voice keeps
+ * its own peer connections.
+ */
+/*
+ * Low-latency video playout.
+ *
+ * A zero jitter buffer is the lowest latency but stutters under loss: frames
+ * arrive late and are dropped. Instead the receiver starts at a small buffer and
+ * adapts — doubling (up to a cap) when jitter or drops appear, easing back down
+ * when the link is clean. This keeps a direct LAN/WAN session responsive without
+ * making a congested link unwatchable.
+ */
+export const PLAYOUT_MIN_MS = 20;
+export const PLAYOUT_MAX_MS = 150;
+
+export function nextPlayoutDelay(
+  currentMs: number,
+  sample: { jitterMs: number; droppedFrames: number },
+): number {
+  const current = Number.isFinite(currentMs) ? currentMs : PLAYOUT_MIN_MS;
+  if (sample.droppedFrames > 0 || sample.jitterMs > 90) {
+    return Math.min(PLAYOUT_MAX_MS, Math.max(PLAYOUT_MIN_MS * 2, Math.round(current * 2)));
+  }
+  if (sample.jitterMs < 25) return Math.max(PLAYOUT_MIN_MS, Math.round(current * 0.75));
+  return current;
+}
+
+export function systemAudioSupport(mode: StreamMode): 'display-only' | 'window-unavailable' {
+  return mode === 'desktop' ? 'display-only' : 'window-unavailable';
+}
+
 export function displayCaptureConstraints(
   mode: StreamMode,
   preset: StreamPreset,
   ceiling: CaptureCeiling,
+  options: { includeSystemAudio?: boolean } = {},
 ): DisplayMediaStreamOptions {
   const bounds = captureBounds(preset, ceiling);
+  const withAudio = Boolean(options.includeSystemAudio) && mode === 'desktop';
   const video: MediaTrackConstraints & {
     displaySurface?: 'window' | 'monitor';
   } = {
@@ -113,11 +155,22 @@ export function displayCaptureConstraints(
   };
   return {
     video,
-    audio: false,
+    // Echo cancellation and gain control are microphone features: applying
+    // them to loopback audio would mangle music and game sound.
+    // Only the processing flags are requested. Chromium force-disables them for
+    // loopback audio anyway, and asking for channel layouts it cannot satisfy
+    // makes getDisplayMedia reject the whole capture with OverconstrainedError.
+    audio: withAudio
+      ? {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        }
+      : false,
     monitorTypeSurfaces: mode === 'desktop' ? 'include' : 'exclude',
     surfaceSwitching: 'exclude',
     selfBrowserSurface: 'exclude',
-    systemAudio: 'exclude',
+    systemAudio: withAudio ? 'include' : 'exclude',
   } as DisplayMediaStreamOptions;
 }
 
@@ -400,6 +453,23 @@ export function readReceiverReport(
     }
   }
   return summary;
+}
+
+/** The system-audio track of a capture, if the browser produced one. */
+export function systemAudioTrack(stream: MediaStream | null): MediaStreamTrack | null {
+  if (!stream) return null;
+  return stream.getAudioTracks()[0] ?? null;
+}
+
+/**
+ * Whether a viewer's video element should be unmuted. The host's own preview
+ * stays muted so the room does not echo back into the host's speakers.
+ */
+export function viewerAudioEnabled(input: {
+  hasAudio: boolean;
+  mutedByUser: boolean;
+}): boolean {
+  return input.hasAudio && !input.mutedByUser;
 }
 
 export function describeCaptureError(error: unknown): string {

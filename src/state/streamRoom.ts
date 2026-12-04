@@ -18,11 +18,14 @@ import {
   displayCaptureConstraints,
   initialEncodeState,
   modeLabel,
+  nextPlayoutDelay,
+  systemAudioTrack,
   type CaptureCeiling,
   type EncodeState,
   type ReceiverStatsSummary,
   type StreamQualityReason,
 } from '@/lib/stream/model';
+import { diagnostics } from '@/lib/diagnostics';
 import {
   StreamHostSession,
   StreamViewerSession,
@@ -79,6 +82,13 @@ export interface StreamRoomState {
   previewStream: MediaStream | null;
   remoteStream: MediaStream | null;
   captureLabel: string | null;
+  /** True when this host's capture actually carried a Windows system-audio track. */
+  hasSystemAudio: boolean;
+  /** True when this viewer's stream includes the host's system audio. */
+  hasRemoteAudio: boolean;
+  /** Local-only mute for the shared audio; never mutes the microphone. */
+  systemAudioMuted: boolean;
+  setSystemAudioMuted: (muted: boolean) => void;
   viewers: StreamParticipantView[];
   hostRuntime: HostRuntime | null;
   viewerRuntime: ViewerRuntime | null;
@@ -100,6 +110,10 @@ let hostSession: StreamHostSession | null = null;
 let viewerSession: StreamViewerSession | null = null;
 let captureStream: MediaStream | null = null;
 let captureTrack: MediaStreamTrack | null = null;
+let captureAudio: MediaStreamTrack | null = null;
+let audioEndedHandler: (() => void) | null = null;
+/** Adaptive low-latency playout buffer for this viewer connection. */
+let viewerPlayoutMs = 20;
 let stoppingCapture = false;
 let encodeState: EncodeState = initialEncodeState('auto', { maxHeight: 720, maxFps: 30 });
 let hostStartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -109,6 +123,8 @@ let viewerStatsTimer: ReturnType<typeof setInterval> | null = null;
 let pendingRewatch = false;
 let lastViewerBytes = 0;
 let lastViewerSampleAt = 0;
+let lastViewerDropped = 0;
+let remoteAudioEndedHandler: (() => void) | null = null;
 let trackEndedHandler: (() => void) | null = null;
 
 function ceiling(): CaptureCeiling {
@@ -147,6 +163,10 @@ function detachTrack(): void {
 
 function stopCaptureStream(): void {
   detachTrack();
+  if (captureAudio && audioEndedHandler) {
+    captureAudio.removeEventListener('ended', audioEndedHandler);
+  }
+  audioEndedHandler = null;
   if (captureStream) {
     captureStream.getTracks().forEach((track) => {
       try {
@@ -158,11 +178,15 @@ function stopCaptureStream(): void {
   }
   captureStream = null;
   captureTrack = null;
+  captureAudio = null;
 }
 
 function closeViewerSession(): void {
+  remoteAudioEndedHandler?.();
+  remoteAudioEndedHandler = null;
   viewerSession?.close();
   viewerSession = null;
+  lastViewerDropped = 0;
   if (viewerStatsTimer) clearInterval(viewerStatsTimer);
   viewerStatsTimer = null;
   if (viewerStartTimer) clearTimeout(viewerStartTimer);
@@ -184,6 +208,8 @@ function hostFailure(message: string): void {
     error: message,
     previewStream: null,
     captureLabel: null,
+    hasSystemAudio: false,
+    systemAudioMuted: false,
     hostRuntime: null,
     session: null,
     viewers: [],
@@ -213,6 +239,9 @@ function teardownHost(options: { notifyServer: boolean; reason?: string }): void
     viewers: [],
     watching: false,
     viewerPhase: 'idle',
+    hasSystemAudio: false,
+    hasRemoteAudio: false,
+    systemAudioMuted: false,
   });
 }
 
@@ -231,7 +260,8 @@ function failViewer(message: string): void {
 }
 
 async function captureDisplay(mode: StreamMode, preset: StreamPreset): Promise<MediaStream> {
-  const constraints = displayCaptureConstraints(mode, preset, ceiling());
+  const includeSystemAudio = useWorkspace.getState().settings.shareSystemAudio;
+  const constraints = displayCaptureConstraints(mode, preset, ceiling(), { includeSystemAudio });
   const stream = await navigator.mediaDevices.getDisplayMedia(constraints);
   if (stream.getVideoTracks().length === 0) {
     stream.getTracks().forEach((track) => track.stop());
@@ -242,8 +272,30 @@ async function captureDisplay(mode: StreamMode, preset: StreamPreset): Promise<M
 
 function applyHostTrack(stream: MediaStream, mode: StreamMode, preset: StreamPreset): void {
   const track = stream.getVideoTracks()[0];
+  // `motion` tells the encoder this is gameplay, not a slide: it prefers frame
+  // rate and low latency over still-image sharpness.
+  try {
+    track.contentHint = 'motion';
+  } catch {
+    // contentHint is advisory.
+  }
   captureStream = stream;
   captureTrack = track;
+  captureAudio = systemAudioTrack(stream);
+  if (captureAudio) {
+    // The loopback follows the default output device; if Windows moves or
+    // removes it the track ends, which is reported instead of pretending to
+    // still send audio.
+    audioEndedHandler = () => {
+      if (stoppingCapture) return;
+      captureAudio = null;
+      useStreamRoom.setState({ hasSystemAudio: false });
+      useUi
+        .getState()
+        .pushToast('System audio stopped — the output device changed or was disconnected.', 'info');
+    };
+    captureAudio.addEventListener('ended', audioEndedHandler);
+  }
   stoppingCapture = false;
   trackEndedHandler = () => {
     if (stoppingCapture) return;
@@ -258,6 +310,8 @@ function applyHostTrack(stream: MediaStream, mode: StreamMode, preset: StreamPre
     preset,
     previewStream: stream,
     captureLabel: track.label || modeLabel(mode),
+    hasSystemAudio: Boolean(captureAudio),
+    systemAudioMuted: false,
     hostRuntime: {
       bitrateKbps: 0,
       fps: settings.frameRate ?? 0,
@@ -285,6 +339,8 @@ function startHostStats(): void {
       );
       encodeState = analysis.state;
       await hostSession.applyEncoding(encodeState, useStreamRoom.getState().preset);
+      diagnostics.record('video.fps', stats.framesPerSecond ?? 0);
+      diagnostics.record('video.bitrate', stats.bitrateKbps);
       useStreamRoom.setState({
         hostRuntime: {
           bitrateKbps: stats.bitrateKbps,
@@ -311,6 +367,22 @@ function startViewerStats(): void {
       const deltaBytes = Math.max(0, stats.bytesReceived - lastViewerBytes);
       lastViewerBytes = stats.bytesReceived;
       lastViewerSampleAt = now;
+      diagnostics.record('video.fps', stats.framesPerSecond ?? 0);
+      diagnostics.record('video.bitrate', elapsed > 0 ? Math.round((deltaBytes * 8) / elapsed / 1000) : 0);
+      diagnostics.record('video.jitter', stats.jitterMs);
+      diagnostics.record('video.dropped', stats.framesDropped);
+      // Adapt the playout buffer instead of pinning it to zero: zero is the
+      // lowest latency but stutters as soon as a packet is late.
+      const droppedDelta = Math.max(0, stats.framesDropped - lastViewerDropped);
+      lastViewerDropped = stats.framesDropped;
+      const nextPlayout = nextPlayoutDelay(viewerPlayoutMs, {
+        jitterMs: stats.jitterMs,
+        droppedFrames: droppedDelta,
+      });
+      if (nextPlayout !== viewerPlayoutMs) {
+        viewerPlayoutMs = nextPlayout;
+        viewerSession?.setPlayoutDelay(nextPlayout);
+      }
       useStreamRoom.setState({
         viewerRuntime: {
           bitrateKbps: elapsed > 0 ? Math.round((deltaBytes * 8) / elapsed / 1000) : 0,
@@ -340,9 +412,21 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
   previewStream: null,
   remoteStream: null,
   captureLabel: null,
+  hasSystemAudio: false,
+  hasRemoteAudio: false,
+  systemAudioMuted: false,
   viewers: [],
   hostRuntime: null,
   viewerRuntime: null,
+
+  /**
+   * Mutes the shared system audio for everyone, for this stream only. The
+   * microphone is untouched: voice is a separate connection and stays live.
+   */
+  setSystemAudioMuted: (muted) => {
+    if (captureAudio) captureAudio.enabled = !muted;
+    set({ systemAudioMuted: muted });
+  },
 
   startHosting: async ({ roomId, mode, preset }) => {
     const current = get();
@@ -374,6 +458,9 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       hostRuntime: null,
       previewStream: null,
       remoteStream: null,
+      hasSystemAudio: false,
+      hasRemoteAudio: false,
+      systemAudioMuted: false,
     });
     encodeState = initialEncodeState(preset, ceiling());
 
@@ -396,6 +483,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
         turnCredential: useWorkspace.getState().settings.voiceTurnCredential,
       }),
       stream: () => captureStream,
+      audio: () => captureAudio,
       send: (event) => {
         const activeRoom = get().roomId;
         if (!activeRoom) return;
@@ -444,6 +532,8 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
     applyHostTrack(stream, mode, preset);
     const track = stream.getVideoTracks()[0];
     await hostSession.replaceTrack(track);
+    // A source change can add or remove loopback audio (window ↔ display).
+    await hostSession.replaceAudioTrack(captureAudio);
     encodeState = initialEncodeState(preset, ceiling());
     await hostSession.applyEncoding(encodeState, preset);
     send({ t: 'stream.start', roomId, mode, preset });
@@ -512,6 +602,8 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       viewerPhase: 'idle',
       viewerRuntime: null,
       remoteStream: null,
+      hasRemoteAudio: false,
+      systemAudioMuted: false,
       notice: null,
       error: null,
     });
@@ -551,6 +643,9 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       previewStream: null,
       remoteStream: null,
       captureLabel: null,
+      hasSystemAudio: false,
+      hasRemoteAudio: false,
+      systemAudioMuted: false,
       viewers: [],
       hostRuntime: null,
       viewerRuntime: null,
@@ -577,6 +672,9 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       previewStream: null,
       remoteStream: null,
       captureLabel: null,
+      hasSystemAudio: false,
+      hasRemoteAudio: false,
+      systemAudioMuted: false,
       viewers: [],
       hostRuntime: null,
       viewerRuntime: null,
@@ -687,15 +785,43 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
               if (roomId) send({ ...signal, roomId } as ClientEvent);
             },
             onTrack: (remote) => {
-              lastViewerBytes = 0;
-              lastViewerSampleAt = 0;
-              set({ remoteStream: remote, viewerPhase: 'connecting' });
-              startViewerStats();
+              // If the host stops sharing audio (or the track ends), the viewer
+              // must not keep claiming audio is available.
+              remoteAudioEndedHandler?.();
+              const audioTrack = remote.getAudioTracks()[0] ?? null;
+              if (audioTrack) {
+                const onEnded = () => {
+                  if (useStreamRoom.getState().remoteStream?.getAudioTracks().includes(audioTrack)) {
+                    useStreamRoom.setState({ hasRemoteAudio: false });
+                  }
+                };
+                audioTrack.addEventListener('ended', onEnded);
+                remoteAudioEndedHandler = () => {
+                  audioTrack.removeEventListener('ended', onEnded);
+                  remoteAudioEndedHandler = null;
+                };
+              }
+              const live = useStreamRoom.getState().viewerPhase === 'live';
+              if (!live) {
+                lastViewerBytes = 0;
+                lastViewerSampleAt = 0;
+              }
+              set({
+                remoteStream: remote,
+                // A renegotiation (for example the host adding system audio)
+                // replaces the stream object but must not flash "connecting".
+                viewerPhase: live ? 'live' : 'connecting',
+                hasRemoteAudio: remote.getAudioTracks().length > 0,
+              });
+              if (!live) startViewerStats();
             },
             onState: (connection: VideoConnectionState) => {
               if (connection === 'connected') {
                 if (viewerStartTimer) clearTimeout(viewerStartTimer);
                 viewerStartTimer = null;
+                // A fresh connection starts from the low-latency buffer again.
+                viewerPlayoutMs = 20;
+                lastViewerDropped = 0;
                 set({ viewerPhase: 'live', error: null });
               } else if (connection === 'reconnecting') {
                 set({ viewerPhase: 'reconnecting' });
@@ -780,6 +906,9 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       previewStream: null,
       remoteStream: null,
       captureLabel: null,
+      hasSystemAudio: false,
+      hasRemoteAudio: false,
+      systemAudioMuted: false,
       viewers: [],
       hostRuntime: null,
       viewerRuntime: null,

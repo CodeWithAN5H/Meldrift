@@ -9,6 +9,10 @@ import {
   initialEncodeState,
   readReceiverReport,
   readSenderReport,
+  nextPlayoutDelay,
+  systemAudioSupport,
+  systemAudioTrack,
+  viewerAudioEnabled,
   type EncodeState,
 } from '@/lib/stream/model';
 import {
@@ -59,6 +63,45 @@ describe('capture constraints', () => {
     expect(desktop.monitorTypeSurfaces).toBe('include');
   });
 
+  it('requests loopback audio only for display capture', () => {
+    const desktop = displayCaptureConstraints('desktop', 'auto', ceiling, {
+      includeSystemAudio: true,
+    }) as unknown as {
+      audio: { echoCancellation: boolean; autoGainControl: boolean } | false;
+      systemAudio: string;
+    };
+    expect(desktop.systemAudio).toBe('include');
+    expect(desktop.audio).not.toBe(false);
+    if (desktop.audio) {
+      // These are microphone features; applying them would mangle game sound.
+      expect(desktop.audio.echoCancellation).toBe(false);
+      expect(desktop.audio.autoGainControl).toBe(false);
+    }
+    expect(systemAudioSupport('desktop')).toBe('display-only');
+
+    const window = displayCaptureConstraints('window', 'auto', ceiling, {
+      includeSystemAudio: true,
+    }) as unknown as { audio: false; systemAudio: string };
+    expect(window.audio).toBe(false);
+    expect(window.systemAudio).toBe('exclude');
+    expect(systemAudioSupport('window')).toBe('window-unavailable');
+  });
+
+  it('separates the loopback track from video and gates viewer playback', () => {
+    const audio = { kind: 'audio' } as unknown as MediaStreamTrack;
+    const videoOnly = { getAudioTracks: () => [] } as unknown as MediaStream;
+    const withAudio = { getAudioTracks: () => [audio] } as unknown as MediaStream;
+
+    expect(systemAudioTrack(null)).toBeNull();
+    expect(systemAudioTrack(videoOnly)).toBeNull();
+    expect(systemAudioTrack(withAudio)).toBe(audio);
+
+    // The host's own preview is always muted; a viewer hears audio unless muted.
+    expect(viewerAudioEnabled({ hasAudio: true, mutedByUser: false })).toBe(true);
+    expect(viewerAudioEnabled({ hasAudio: true, mutedByUser: true })).toBe(false);
+    expect(viewerAudioEnabled({ hasAudio: false, mutedByUser: false })).toBe(false);
+  });
+
   it('describes capture failures without pretending capture worked', () => {
     expect(describeCaptureError(new DOMException('Permission denied', 'NotAllowedError'))).toContain(
       'did not allow',
@@ -72,6 +115,20 @@ describe('capture constraints', () => {
     expect(describeCaptureError(new DOMException('Gone', 'NotReadableError'))).toContain(
       'exclusive-fullscreen',
     );
+  });
+});
+
+describe('adaptive playout', () => {
+  it('raises the video buffer under loss or jitter and eases back when clean', () => {
+    // Never below the floor, even on a perfectly clean link.
+    expect(nextPlayoutDelay(20, { jitterMs: 5, droppedFrames: 0 })).toBe(20);
+    // Jitter doubles the buffer, bounded by the ceiling.
+    expect(nextPlayoutDelay(40, { jitterMs: 120, droppedFrames: 0 })).toBe(80);
+    // Dropped frames are treated as evidence of underruns.
+    expect(nextPlayoutDelay(40, { jitterMs: 10, droppedFrames: 1 })).toBe(80);
+    // A stable link shrinks the buffer instead of pinning it at the maximum.
+    expect(nextPlayoutDelay(120, { jitterMs: 5, droppedFrames: 0 })).toBe(90);
+    expect(nextPlayoutDelay(150, { jitterMs: 300, droppedFrames: 9 })).toBe(150);
   });
 });
 
@@ -260,6 +317,12 @@ class FakePeerConnection {
 
   addTrack = vi.fn();
   getSenders = () => this.senders;
+  receivers: Array<{
+    track: { kind: string };
+    playoutDelayHint?: number;
+    jitterBufferTarget?: number;
+  }> = [];
+  getReceivers = () => this.receivers;
   createOffer = vi.fn(async () => ({ type: 'offer', sdp: 'video-offer' }));
   createAnswer = vi.fn(async () => ({ type: 'answer', sdp: 'video-answer' }));
   setLocalDescription = vi.fn(async (description: { type: string; sdp: string }) => {
@@ -435,6 +498,26 @@ describe('viewer video sessions', () => {
     viewer.close();
   });
 
+  it('applies the low-latency playout buffer in the units the API expects', async () => {
+    const { viewer } = makeViewer();
+    await viewer.handleOffer('host', 'offer-sdp');
+    const receiver = {
+      track: { kind: 'video' },
+      playoutDelayHint: 0,
+      jitterBufferTarget: 0,
+    };
+    FakePeerConnection.instances[0].receivers.push(receiver);
+
+    viewer.setPlayoutDelay(60);
+    // jitterBufferTarget is milliseconds; playoutDelayHint is seconds.
+    expect(receiver.jitterBufferTarget).toBe(60);
+    expect(receiver.playoutDelayHint).toBeCloseTo(0.06);
+
+    viewer.setPlayoutDelay(1);
+    expect(receiver.jitterBufferTarget).toBe(20);
+    viewer.close();
+  });
+
   it('reads receiver statistics for the viewer overlay', async () => {
     const { viewer } = makeViewer();
     await viewer.handleOffer('host', 'offer-sdp');
@@ -464,4 +547,88 @@ it('supports every documented preset', () => {
   for (const preset of presets) {
     expect(initialEncodeState(preset, ceiling).bitrateKbps).toBeGreaterThan(0);
   }
+});
+
+/* The vitest environment is Node, so streams are minimal stubs. */
+function audioTestStream(): MediaStream {
+  const track = { kind: 'video', label: 'test display' } as unknown as MediaStreamTrack;
+  return { getVideoTracks: () => [track], getAudioTracks: () => [] } as unknown as MediaStream;
+}
+
+describe('host system audio', () => {
+  it('adds the loopback track alongside video when a viewer joins', async () => {
+    FakePeerConnection.instances = [];
+    const video = audioTestStream();
+    const audio = { kind: 'audio', enabled: true, label: 'System audio' } as unknown as MediaStreamTrack;
+    const host = new StreamHostSession({
+      iceServers: [],
+      stream: () => video,
+      audio: () => audio,
+      send: vi.fn(),
+      onViewerState: vi.fn(),
+      onError: vi.fn(),
+      createPeerConnection: (config) =>
+        new FakePeerConnection(config) as unknown as RTCPeerConnection,
+    });
+
+    await host.addViewer('viewer-a');
+    const pc = FakePeerConnection.instances[0];
+    expect(pc.addTrack).toHaveBeenCalledWith(audio, video);
+    host.closeAll();
+  });
+
+  it('renegotiates when audio appears after the viewer connected', async () => {
+    FakePeerConnection.instances = [];
+    const video = audioTestStream();
+    const sent: OutgoingStreamSignal[] = [];
+    const audio = { kind: 'audio', enabled: true } as unknown as MediaStreamTrack;
+    const host = new StreamHostSession({
+      iceServers: [],
+      stream: () => video,
+      audio: () => null,
+      send: (event) => sent.push(event),
+      onViewerState: vi.fn(),
+      onError: vi.fn(),
+      createPeerConnection: (config) =>
+        new FakePeerConnection(config) as unknown as RTCPeerConnection,
+    });
+
+    await host.addViewer('viewer-a');
+    expect(sent.filter((event) => event.t === 'stream.offer')).toHaveLength(1);
+
+    // Window capture → display capture: the connection has no audio sender yet.
+    await host.replaceAudioTrack(audio);
+    const pc = FakePeerConnection.instances[0];
+    expect(pc.addTrack).toHaveBeenCalledWith(audio, video);
+    expect(sent.filter((event) => event.t === 'stream.offer')).toHaveLength(2);
+    host.closeAll();
+  });
+
+  it('swaps the track on an existing audio sender without renegotiating', async () => {
+    FakePeerConnection.instances = [];
+    const video = audioTestStream();
+    const sent: OutgoingStreamSignal[] = [];
+    const audio = { kind: 'audio', enabled: true } as unknown as MediaStreamTrack;
+    const host = new StreamHostSession({
+      iceServers: [],
+      stream: () => video,
+      audio: () => audio,
+      send: (event) => sent.push(event),
+      onViewerState: vi.fn(),
+      onError: vi.fn(),
+      createPeerConnection: (config) =>
+        new FakePeerConnection(config) as unknown as RTCPeerConnection,
+    });
+
+    await host.addViewer('viewer-a');
+    const pc = FakePeerConnection.instances[0];
+    const audioSender = new FakeSender('audio');
+    pc.senders.push(audioSender);
+    const replacement = { kind: 'audio', enabled: true } as unknown as MediaStreamTrack;
+
+    await host.replaceAudioTrack(replacement);
+    expect(audioSender.replacements).toEqual([replacement]);
+    expect(sent.filter((event) => event.t === 'stream.offer')).toHaveLength(1);
+    host.closeAll();
+  });
 });

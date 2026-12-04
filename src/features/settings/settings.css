@@ -401,3 +401,37 @@
 .md-note__action {
   margin-top: var(--s-3);
 }
+
+/* ---- Diagnostics table -------------------------------------------------- */
+
+.md-diagnostics {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  margin-bottom: 10px;
+}
+
+.md-diagnostics th,
+.md-diagnostics td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.md-diagnostics thead th {
+  font-weight: 550;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.md-diagnostics tbody th {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.md-diagnostics td {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}

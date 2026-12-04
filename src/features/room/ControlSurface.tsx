@@ -1,43 +1,56 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Gamepad2, MousePointer2, ShieldAlert } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { useControlRoom } from '@/state/controlRoom';
+import { CONTROL_ESCAPE_HINT, resolveEscapeAction } from '@/lib/stream/presentation';
 
 /* --------------------------------------------------------------------------
    The controller's capture surface.
 
-   Keyboard events are taken only while remote control is active and the game
-   picture has focus. Relative mouse movement needs pointer lock; entering it is
-   an explicit click, and Escape both exits pointer lock and releases control.
-   On blur, tab hide or unmount every held key/button is released before the
-   data channel closes.
+   Control is only released by an explicit action: the Release button, the room
+   control, or Escape pressed while the mouse is NOT captured (the documented
+   second Escape). Losing pointer lock is the browser's own Escape behaviour and
+   must not revoke the grant — that bug made fullscreen and ordinary Escape
+   presses end remote control by accident.
+
+   Losing window focus does stop input, because a background window must not
+   keep a key held down on the host: every held key/button is released and the
+   surface waits for a click. The session and the host's grant stay alive, so
+   resuming is instant.
    -------------------------------------------------------------------------- */
 
 export function ControlSurface({
   stream,
   label,
+  muted = true,
 }: {
   stream: MediaStream;
   label: string;
+  /** Game/system audio follows the viewer's own mute choice. */
+  muted?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const local = useControlRoom((state) => state.local);
   const heldCount = useControlRoom((state) => state.heldCount);
   const latency = useControlRoom((state) => state.latencyMs);
+  const inputPaused = useControlRoom((state) => state.inputPaused);
   const pressKey = useControlRoom((state) => state.pressKey);
   const releaseKey = useControlRoom((state) => state.releaseKey);
   const moveMouse = useControlRoom((state) => state.moveMouse);
   const pressMouse = useControlRoom((state) => state.pressMouse);
   const scroll = useControlRoom((state) => state.scroll);
   const release = useControlRoom((state) => state.release);
-  const stopControlling = useControlRoom((state) => state.stopControlling);
+  const pauseInput = useControlRoom((state) => state.pauseInput);
+  const resumeInput = useControlRoom((state) => state.resumeInput);
   const [locked, setLocked] = useState(false);
   const [focused, setFocused] = useState(false);
 
   const active = local === 'active';
   const activeRef = useRef(active);
   activeRef.current = active;
+  const pausedRef = useRef(inputPaused);
+  pausedRef.current = inputPaused;
 
   useEffect(() => {
     const video = videoRef.current;
@@ -50,6 +63,11 @@ export function ControlSurface({
   }, [stream]);
 
   useEffect(() => {
+    const video = videoRef.current;
+    if (video) video.muted = muted;
+  }, [muted]);
+
+  useEffect(() => {
     return () => {
       if (useControlRoom.getState().local === 'active') {
         useControlRoom.getState().stopControlling();
@@ -58,17 +76,32 @@ export function ControlSurface({
   }, []);
 
   useEffect(() => {
+    // Pointer lock is a mouse convenience, not the control session. Losing it
+    // (Escape, tab switch, OS gesture) leaves the grant untouched.
     const onPointerLock = () => {
-      const lockedNow = document.pointerLockElement === surfaceRef.current;
-      setLocked(lockedNow);
-      // Escape releases pointer lock; treat that as letting go of control.
-      if (!lockedNow && useControlRoom.getState().local === 'active') {
-        stopControlling();
-      }
+      setLocked(document.pointerLockElement === surfaceRef.current);
     };
     document.addEventListener('pointerlockchange', onPointerLock);
     return () => document.removeEventListener('pointerlockchange', onPointerLock);
-  }, [stopControlling]);
+  }, []);
+
+  const captureMouse = useCallback(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    surface.focus();
+    setFocused(true);
+    resumeInput();
+    if (!locked) {
+      try {
+        const request = surface.requestPointerLock?.();
+        if (request && typeof (request as Promise<void>).catch === 'function') {
+          (request as Promise<void>).catch(() => undefined);
+        }
+      } catch {
+        // Pointer lock is optional; keyboard control still works.
+      }
+    }
+  }, [locked, resumeInput]);
 
   useEffect(() => {
     if (!active) return;
@@ -81,6 +114,20 @@ export function ControlSurface({
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!activeRef.current) return;
+      if (event.key === 'Escape' && !event.repeat) {
+        const action = resolveEscapeAction({
+          fullscreen: Boolean(document.fullscreenElement),
+          pointerLocked: Boolean(document.pointerLockElement),
+          controlling: true,
+        });
+        // 'exit-fullscreen' and 'release-pointer' are the browser's own
+        // transitions: never swallow them and never release control here.
+        if (action === 'release-control') {
+          event.preventDefault();
+          release();
+        }
+        return;
+      }
       if (event.repeat) {
         event.preventDefault();
         return;
@@ -91,7 +138,15 @@ export function ControlSurface({
       if (!locked && document.activeElement !== surface && !surface.contains(document.activeElement)) {
         return;
       }
-      if (pressKey(event)) event.preventDefault();
+      if (pausedRef.current) resumeInput();
+      const forwarded = pressKey(event);
+      if (forwarded) event.preventDefault();
+      // Application shortcuts (mic mute, deafen, F11, Escape-to-close-modal)
+      // listen on the window bubble phase. While a key is being played into the
+      // game it must not also toggle something locally, so stop it here, after
+      // the remote-control handling above. Escape's fullscreen/pointer-lock
+      // transitions return earlier and are never swallowed.
+      event.stopPropagation();
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (!activeRef.current) return;
@@ -100,11 +155,12 @@ export function ControlSurface({
     const fromHud = (event: Event) =>
       Boolean((event.target as HTMLElement | null)?.closest?.('.md-controlsurface__hud, .md-controlsurface__capture'));
     const onMove = (event: MouseEvent) => {
-      if (!activeRef.current || !locked || fromHud(event)) return;
+      if (!activeRef.current || !locked || pausedRef.current || fromHud(event)) return;
       moveMouse(event.movementX, event.movementY);
     };
     const onDown = (event: MouseEvent) => {
       if (!activeRef.current || fromHud(event)) return;
+      if (pausedRef.current) resumeInput();
       pressMouse(event.button as 0 | 1 | 2, true);
       event.preventDefault();
     };
@@ -113,7 +169,7 @@ export function ControlSurface({
       pressMouse(event.button as 0 | 1 | 2, false);
     };
     const onWheel = (event: WheelEvent) => {
-      if (!activeRef.current || fromHud(event)) return;
+      if (!activeRef.current || pausedRef.current || fromHud(event)) return;
       scroll(-event.deltaY);
       event.preventDefault();
     };
@@ -123,14 +179,15 @@ export function ControlSurface({
       if (!activeRef.current) return;
       event.preventDefault();
     };
+    // A background window must not keep keys down, but it must not end the
+    // session either: pause, release held inputs, and resume on click.
     const onBlur = () => {
       setFocused(false);
-      if (useControlRoom.getState().local === 'active') stopControlling();
+      pauseInput();
     };
+    const onFocus = () => setFocused(true);
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        if (useControlRoom.getState().local === 'active') stopControlling();
-      }
+      if (document.visibilityState === 'hidden') pauseInput();
     };
 
     window.addEventListener('keydown', onKeyDown, true);
@@ -141,6 +198,7 @@ export function ControlSurface({
     window.addEventListener('wheel', onWheel, { capture: true, passive: false });
     window.addEventListener('contextmenu', onContextMenu, true);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
@@ -151,26 +209,21 @@ export function ControlSurface({
       window.removeEventListener('wheel', onWheel, true);
       window.removeEventListener('contextmenu', onContextMenu, true);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [active, locked, pressKey, releaseKey, moveMouse, pressMouse, scroll, stopControlling]);
-
-  const captureMouse = () => {
-    const surface = surfaceRef.current;
-    if (!surface) return;
-    surface.focus();
-    setFocused(true);
-    if (!locked) {
-      try {
-        const request = surface.requestPointerLock?.();
-        if (request && typeof (request as Promise<void>).catch === 'function') {
-          (request as Promise<void>).catch(() => undefined);
-        }
-      } catch {
-        // Pointer lock is optional; keyboard control still works.
-      }
-    }
-  };
+  }, [
+    active,
+    locked,
+    pressKey,
+    releaseKey,
+    moveMouse,
+    pressMouse,
+    scroll,
+    release,
+    pauseInput,
+    resumeInput,
+  ]);
 
   const letGo = () => {
     try {
@@ -190,6 +243,7 @@ export function ControlSurface({
       aria-label={`Remote game control: ${label}`}
       data-locked={locked}
       data-focused={focused}
+      data-paused={inputPaused}
       onMouseDown={(event) => {
         setFocused(true);
         if (!locked) {
@@ -198,19 +252,19 @@ export function ControlSurface({
         }
       }}
     >
-      <video ref={videoRef} className="md-stream__video" autoPlay muted playsInline />
+      <video ref={videoRef} className="md-stream__video" autoPlay muted={muted} playsInline />
       <span className="md-stream__srlabel">{label}</span>
 
       <div className="md-controlsurface__hud">
         <span className="md-controlsurface__live">
-          <Gamepad2 size={12} /> You have control
-          {latency !== null ? ` · ${latency} ms` : ''}
+          <Gamepad2 size={12} /> {inputPaused ? 'Control paused' : 'You have control'}
+          {latency !== null ? ` · ${latency} ms input round trip` : ''}
           {heldCount > 0 ? ` · ${heldCount} held` : ''}
         </span>
         <span className="md-controlsurface__hint">
           {locked ? (
             <>
-              <ShieldAlert size={11} /> Esc releases control
+              <ShieldAlert size={11} /> {CONTROL_ESCAPE_HINT}
             </>
           ) : (
             <>
@@ -223,10 +277,17 @@ export function ControlSurface({
         </Button>
       </div>
 
-      {!locked ? (
+      {inputPaused ? (
+        <button type="button" className="md-controlsurface__capture" onClick={captureMouse}>
+          <ShieldAlert size={16} />
+          Input paused because this window lost focus. Held keys were released.
+          Click here to resume.
+        </button>
+      ) : !locked ? (
         <button type="button" className="md-controlsurface__capture" onClick={captureMouse}>
           <MousePointer2 size={16} />
-          Click to capture your mouse. Keyboard input is already live; Esc releases control.
+          Click to capture your mouse. Keyboard input is already live; Esc frees the mouse,
+          Esc again releases control.
         </button>
       ) : null}
     </div>
@@ -249,4 +310,9 @@ export function ControlIndicator({
       {mine ? (paused ? 'Control paused' : 'You have control') : `${name} is controlling`}
     </span>
   );
+}
+
+/** Kept for callers that only need to know whether control is ours right now. */
+export function useIsControlling(): boolean {
+  return useControlRoom((state) => state.local === 'active' && !state.inputPaused);
 }

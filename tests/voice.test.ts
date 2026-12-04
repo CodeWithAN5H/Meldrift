@@ -8,7 +8,11 @@ import {
   toIceServers,
   type RemoteMonitor,
 } from '@/lib/voice/model';
-import { VoiceMesh, type OutgoingVoiceSignal } from '@/lib/voice/session';
+import {
+  VOICE_CONNECT_TIMEOUT_MS,
+  VoiceMesh,
+  type OutgoingVoiceSignal,
+} from '@/lib/voice/session';
 
 /* Client-side voice tests. ICE configuration and speaking hysteresis are pure;
    the mesh is tested against a fake RTCPeerConnection and fake audio elements so
@@ -235,13 +239,22 @@ describe('voice mesh', () => {
     mesh.closeAll();
   });
 
-  it('queues ICE that arrives before the remote description', async () => {
+  it('queues ICE for an existing peer until its remote description exists', async () => {
     const { mesh } = makeMesh();
-    await mesh.handleIce('peer-a', { candidate: 'early-candidate', sdpMid: '0', sdpMLineIndex: 0 });
+    const candidate = { candidate: 'early-candidate', sdpMid: '0', sdpMLineIndex: 0 };
+
+    // No peer for this id: the candidate belongs to a session that was already
+    // closed, so no connection is created for it.
+    await mesh.handleIce('peer-a', candidate);
+    expect(FakePeerConnection.instances).toHaveLength(0);
+
+    // A peer that offered but has no remote description yet buffers candidates.
+    await mesh.offerTo('peer-a');
     const pc = FakePeerConnection.instances[0];
+    await mesh.handleIce('peer-a', candidate);
     expect(pc.addedCandidates).toHaveLength(0);
 
-    await mesh.handleOffer('peer-a', 'remote-offer');
+    await mesh.handleAnswer('peer-a', 'remote-answer');
     expect(pc.addedCandidates).toHaveLength(1);
     expect(pc.addedCandidates[0]).toMatchObject({ candidate: 'early-candidate', sdpMLineIndex: 0 });
     mesh.closeAll();
@@ -331,5 +344,126 @@ describe('voice mesh', () => {
     const sender = FakePeerConnection.instances[0].senders[0];
     expect(sender.replacements).toEqual([replacement]);
     mesh.closeAll();
+  });
+
+  /* ---- Leave/rejoin regressions ---------------------------------------- */
+
+  it('rebuilds the connection when a new offer arrives for an unfinished session', async () => {
+    const { mesh, sent } = makeMesh();
+    await mesh.handleOffer('peer-a', 'first-offer');
+    const stale = FakePeerConnection.instances[0];
+
+    // The friend left and rejoined while our answer was in flight: this is a
+    // new session, not a renegotiation of the old one.
+    stale.connectionState = 'connecting';
+    stale.onconnectionstatechange?.();
+    await mesh.handleOffer('peer-a', 'second-offer');
+
+    expect(FakePeerConnection.instances).toHaveLength(2);
+    expect(stale.closed).toBe(true);
+    const fresh = FakePeerConnection.instances[1];
+    expect(fresh.remoteDescription).toEqual({ type: 'offer', sdp: 'second-offer' });
+    expect(sent.filter((event) => event.t === 'voice.answer')).toHaveLength(2);
+    mesh.closeAll();
+  });
+
+  it('answers an ICE-restart offer in place while the connection is healthy', async () => {
+    const { mesh } = makeMesh();
+    await mesh.handleOffer('peer-a', 'offer');
+    const pc = FakePeerConnection.instances[0];
+    pc.connectionState = 'connected';
+    pc.onconnectionstatechange?.();
+
+    await mesh.handleOffer('peer-a', 'restart-offer');
+
+    expect(FakePeerConnection.instances).toHaveLength(1);
+    expect(pc.closed).toBe(false);
+    expect(pc.remoteDescription).toEqual({ type: 'offer', sdp: 'restart-offer' });
+    mesh.closeAll();
+  });
+
+  it('resetPeer forces a fresh connection for a participant who rejoined', async () => {
+    const { mesh } = makeMesh();
+    await mesh.offerTo('peer-a');
+    const first = FakePeerConnection.instances[0];
+
+    mesh.resetPeer('peer-a');
+    expect(first.closed).toBe(true);
+    expect(mesh.has('peer-a')).toBe(false);
+
+    await mesh.offerTo('peer-a');
+    expect(FakePeerConnection.instances).toHaveLength(2);
+    mesh.closeAll();
+  });
+
+  it('never stays on "connecting" forever: one rebuild, then an honest failure', async () => {
+    vi.useFakeTimers();
+    const onPeerState = vi.fn();
+    try {
+      FakePeerConnection.instances = [];
+      const mesh = new VoiceMesh({
+        iceServers: [],
+        localStream: () => localStream,
+        send: () => undefined,
+        onPeerState,
+        onRemoteLevel: () => undefined,
+        onAudioError: vi.fn(),
+        createPeerConnection: (config) =>
+          new FakePeerConnection(config) as unknown as RTCPeerConnection,
+        createAudioElement: () => new FakeAudio() as unknown as HTMLAudioElement,
+        attachAudio: () => undefined,
+      });
+
+      await mesh.offerTo('peer-a');
+      expect(FakePeerConnection.instances).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(VOICE_CONNECT_TIMEOUT_MS + 10);
+      // One rebuild with fresh ICE instead of sitting on "Connecting".
+      expect(FakePeerConnection.instances).toHaveLength(2);
+
+      await vi.advanceTimersByTimeAsync(VOICE_CONNECT_TIMEOUT_MS + 10);
+      expect(FakePeerConnection.instances).toHaveLength(2);
+      expect(onPeerState).toHaveBeenCalledWith('peer-a', 'failed');
+      mesh.closeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears the connect timeout once the media path is connected', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mesh } = makeMesh();
+      await mesh.offerTo('peer-a');
+      const pc = FakePeerConnection.instances[0];
+      pc.connectionState = 'connected';
+      pc.onconnectionstatechange?.();
+
+      await vi.advanceTimersByTimeAsync(VOICE_CONNECT_TIMEOUT_MS * 3);
+      // A connected call must not be torn down by the negotiation watchdog.
+      expect(FakePeerConnection.instances).toHaveLength(1);
+      expect(pc.closed).toBe(false);
+      mesh.closeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('voice peer lifecycle hardening', () => {
+  it('ignores ICE for a peer that was already closed instead of creating one', async () => {
+    const { mesh } = makeMesh();
+    const candidate: VoiceIceCandidate = {
+      candidate: 'candidate:1 1 udp 1 127.0.0.1 7000 typ host',
+      sdpMid: '0',
+      sdpMLineIndex: 0,
+    };
+
+    await mesh.handleIce('ghost', candidate);
+
+    // A late candidate from a previous session must not build a connection that
+    // nothing will negotiate: that produced a 12 s "Connecting" then a failure.
+    expect(mesh.size).toBe(0);
+    expect(FakePeerConnection.instances).toHaveLength(0);
   });
 });
