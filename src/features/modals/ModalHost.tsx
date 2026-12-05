@@ -6,6 +6,7 @@ import { useWorkspace } from '@/state/workspace';
 import { Button, Field, Modal } from '@/components/ui';
 import { MicTestModal } from './MicTestModal';
 import { StreamModal } from './StreamModal';
+import { CreateGroupModal, DeleteGroupModal, JoinGroupModal } from './GroupModals';
 import {
   CreateChannelModal,
   CreateServerModal,
@@ -62,6 +63,12 @@ export function ModalHost() {
       );
     case 'server-settings':
       return <ServerSettingsModal serverId={payload?.serverId ?? ''} onClose={closeModal} />;
+    case 'create-group':
+      return <CreateGroupModal onClose={closeModal} />;
+    case 'join-group':
+      return <JoinGroupModal onClose={closeModal} />;
+    case 'delete-group':
+      return <DeleteGroupModal groupId={payload?.groupId ?? ''} onClose={closeModal} />;
     case 'stream':
       return (
         <StreamModal

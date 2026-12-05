@@ -24,6 +24,7 @@ import {
   type MessageRow,
 } from './db';
 import { isChannelMember, serverAudience, serverVoiceChannelsOfUser } from './servers';
+import { groupsOfUser } from './groups';
 import {
   ROOM_SCOPED_EVENTS,
   roomIdOf,
@@ -175,7 +176,8 @@ export class SessionHub implements DurableObject {
     const channels = await serverVoiceChannelsOfUser(this.env.DB, attachment.userId).catch(
       () => [] as string[],
     );
-    for (const roomId of [...rooms, ...channels]) {
+    const groups = await groupsOfUser(this.env.DB, attachment.userId).catch(() => [] as string[]);
+    for (const roomId of [...rooms, ...channels, ...groups]) {
       await roomStub(this.env, roomId)
         .fetch('https://room/socket-closed', {
           method: 'POST',
@@ -218,6 +220,10 @@ export class SessionHub implements DurableObject {
         }
         if (event.scopeType === 'channel') {
           await this.handleChannelMessage(ws, attachment, event);
+          return;
+        }
+        if (event.scopeType === 'group') {
+          await this.forward(ws, attachment, event, 'message', MESSAGE_BURST, MESSAGE_WINDOW_MS);
           return;
         }
         await this.handleDirectMessage(ws, attachment, event);

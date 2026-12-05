@@ -70,6 +70,24 @@ export interface MeldriftServer {
   channels: Channel[];
 }
 
+export interface GroupMember {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  presence: Presence;
+  joinedAt: number;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  ownerId: string;
+  createdAt: number;
+  lastMessageAt: number | null;
+  members: GroupMember[];
+}
+
 export interface Friend {
   id: string;
   displayName: string;
@@ -79,7 +97,7 @@ export interface Friend {
   createdAt: number;
 }
 
-export type MessageScope = 'room' | 'dm' | 'channel';
+export type MessageScope = 'room' | 'dm' | 'channel' | 'group';
 export type ChannelKind = 'text' | 'voice';
 export type ServerRole = 'owner' | 'member';
 
@@ -145,6 +163,8 @@ export interface Bootstrap {
   friends: Friend[];
   games: Game[];
   messages: Message[];
+  /** Connected mode only; local mode has no account-backed Groups. */
+  groups?: Group[];
 }
 
 export interface AppInfo {

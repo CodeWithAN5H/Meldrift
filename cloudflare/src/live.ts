@@ -54,6 +54,10 @@ export interface ControlState {
   targetLabel: string | null;
   queue: string[];
   controllerId: string | null;
+  /** Which socket was given control; a stale window must not revoke it. */
+  controllerSocketId: number | null;
+  /** Socket that asked for each queued user, so a stale cancel is ignored. */
+  queueSockets: Record<string, number>;
   grantId: string | null;
   token: string | null;
   grantExpiresAt: number | null;

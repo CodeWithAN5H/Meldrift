@@ -433,11 +433,17 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
     if (current.hosting) return false;
     const transport = getVoiceTransport();
     if (!transport) {
-      useUi.getState().pushToast('Sign in to share a screen with a room', 'error');
+      useUi.getState().pushToast('Sign in to share a screen', 'error');
       return false;
     }
-    const room = useWorkspace.getState().rooms.find((item) => item.id === roomId);
-    if (!room || !room.isOwned) {
+    const workspace = useWorkspace.getState();
+    const room = workspace.rooms.find((item) => item.id === roomId);
+    const group = workspace.groups.find((item) => item.id === roomId);
+    if (!room && !group) {
+      useUi.getState().pushToast('That conversation is not available', 'error');
+      return false;
+    }
+    if (room && !room.isOwned) {
       useUi.getState().pushToast('Only the room host can start a stream', 'error');
       return false;
     }

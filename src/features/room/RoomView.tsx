@@ -220,7 +220,10 @@ export function RoomView({ roomId }: { roomId: string }) {
       </header>
 
       <section className="md-stagecard" aria-label="Game session">
-        <StreamStage room={room} online={online} />
+        <StreamStage
+          scope={{ id: room.id, name: room.name, inviteCode: room.inviteCode, canHost: room.isOwned }}
+          online={online}
+        />
 
         <div className="md-sessionbar">
           <span

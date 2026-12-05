@@ -13,6 +13,8 @@ import type {
   RoomView,
   ChannelView,
   ChannelKind,
+  GroupInviteView,
+  GroupView,
   ServerView,
   VoiceConfigView,
 } from '@shared/protocol';
@@ -240,6 +242,34 @@ export const signalingApi = {
       `/api/channels/${encodeURIComponent(channelId)}/read`,
       { method: 'POST', token },
     ),
+
+  createGroup: (serverUrl: string, token: string, name: string) =>
+    request<GroupView>(serverUrl, '/api/groups', { method: 'POST', token, body: { name } }),
+
+  joinGroup: (serverUrl: string, token: string, inviteToken: string) =>
+    request<GroupView>(serverUrl, '/api/groups/invite', {
+      method: 'POST',
+      token,
+      body: { token: inviteToken },
+    }),
+
+  createGroupInvite: (serverUrl: string, token: string, groupId: string) =>
+    request<GroupInviteView>(serverUrl, `/api/groups/${encodeURIComponent(groupId)}/invites`, {
+      method: 'POST',
+      token,
+    }),
+
+  leaveGroup: (serverUrl: string, token: string, groupId: string) =>
+    request<{ ok: boolean }>(serverUrl, `/api/groups/${encodeURIComponent(groupId)}/leave`, {
+      method: 'POST',
+      token,
+    }),
+
+  deleteGroup: (serverUrl: string, token: string, groupId: string) =>
+    request<{ ok: boolean }>(serverUrl, `/api/groups/${encodeURIComponent(groupId)}`, {
+      method: 'DELETE',
+      token,
+    }),
 
   joinRoom: (serverUrl: string, token: string, code: string) =>
     request<RoomView>(serverUrl, '/api/rooms/join', { method: 'POST', token, body: { code } }),

@@ -56,8 +56,27 @@ export interface ChannelRow {
   created_at: number;
 }
 
+export interface GroupRow {
+  id: string;
+  name: string;
+  owner_id: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface GroupInviteRow {
+  token_hash: string;
+  group_id: string;
+  created_by: string;
+  created_at: number;
+  expires_at: number;
+  used_by: string | null;
+  used_at: number | null;
+}
+
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SCHEMA_VERSION_M5D = 1;
+const SCHEMA_VERSION_M5C = 2;
 
 export function makeInviteCode(): string {
   const bytes = new Uint8Array(7);
@@ -96,7 +115,16 @@ export function schemaVersion(db: Database): number {
  */
 function backupBeforeM5d(db: Database, path: string): void {
   if (path === ':memory:' || schemaVersion(db) >= SCHEMA_VERSION_M5D) return;
-  const target = `${path}.pre-m5d-${Date.now()}.bak`;
+  backupDatabase(db, path, 'pre-m5d');
+}
+
+function backupBeforeM5c(db: Database, path: string): void {
+  if (path === ':memory:' || schemaVersion(db) >= SCHEMA_VERSION_M5C) return;
+  backupDatabase(db, path, 'pre-m5c');
+}
+
+function backupDatabase(db: Database, path: string, label: string): void {
+  const target = `${path}.${label}-${Date.now()}.bak`;
   db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
 }
 
@@ -167,9 +195,14 @@ export function migrate(db: Database, path = ':memory:'): void {
     );
   `);
 
-  if (schemaVersion(db) >= SCHEMA_VERSION_M5D) return;
-  backupBeforeM5d(db, path);
-  migrateToM5d(db);
+  if (schemaVersion(db) < SCHEMA_VERSION_M5D) {
+    backupBeforeM5d(db, path);
+    migrateToM5d(db);
+  }
+  if (schemaVersion(db) < SCHEMA_VERSION_M5C) {
+    backupBeforeM5c(db, path);
+    migrateToM5c(db);
+  }
 }
 
 /**
@@ -254,6 +287,9 @@ export function migrateToM5d(db: Database): void {
  * safe when the caller has already stopped the service and backed up the DB.
  */
 export function migrateDownFromM5d(db: Database): void {
+  if (schemaVersion(db) >= SCHEMA_VERSION_M5C) {
+    throw new Error('Roll M5c back before M5d');
+  }
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN IMMEDIATE;');
   try {
@@ -286,6 +322,118 @@ export function migrateDownFromM5d(db: Database): void {
       `);
     }
     db.exec('PRAGMA user_version = 0;');
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
+/**
+ * M5c up migration. Group messages join the one existing message store. The
+ * messages CHECK is rebuilt a second time, preserving every Room, DM and
+ * Server-channel row, and the Group tables reference users only.
+ */
+export function migrateToM5c(db: Database): void {
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS groups (
+        id         TEXT PRIMARY KEY,
+        name       TEXT NOT NULL,
+        owner_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_groups_owner ON groups (owner_id);
+
+      CREATE TABLE IF NOT EXISTS group_members (
+        group_id  TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        joined_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members (user_id);
+
+      CREATE TABLE IF NOT EXISTS group_invites (
+        token_hash TEXT PRIMARY KEY,
+        group_id   TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_by    TEXT REFERENCES users(id) ON DELETE SET NULL,
+        used_at    INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_group_invites_group ON group_invites (group_id);
+    `);
+
+    const definition = db
+      .query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'")
+      .get() as { sql: string } | null;
+    if (!definition?.sql.includes("'group'")) {
+      db.exec(`
+        CREATE TABLE messages_m5c (
+          id         TEXT PRIMARY KEY,
+          scope_type TEXT NOT NULL CHECK (scope_type IN ('room','dm','channel','group')),
+          scope_id   TEXT NOT NULL,
+          author_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          body       TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO messages_m5c (id, scope_type, scope_id, author_id, body, created_at)
+          SELECT id, scope_type, scope_id, author_id, body, created_at FROM messages;
+        DROP TABLE messages;
+        ALTER TABLE messages_m5c RENAME TO messages;
+        CREATE INDEX IF NOT EXISTS idx_messages_scope
+          ON messages (scope_type, scope_id, created_at);
+      `);
+    }
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION_M5C};`);
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
+  }
+}
+
+/**
+ * M5c down migration. Group-only data is deleted; Room, DM, Server and channel
+ * rows are copied back unchanged. Only safe with the service stopped.
+ */
+export function migrateDownFromM5c(db: Database): void {
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.exec(`
+      DELETE FROM messages WHERE scope_type = 'group';
+      DROP TABLE IF EXISTS group_invites;
+      DROP TABLE IF EXISTS group_members;
+      DROP TABLE IF EXISTS groups;
+    `);
+    const definition = db
+      .query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'")
+      .get() as { sql: string } | null;
+    if (definition?.sql.includes("'group'")) {
+      db.exec(`
+        CREATE TABLE messages_m5d_restore (
+          id         TEXT PRIMARY KEY,
+          scope_type TEXT NOT NULL CHECK (scope_type IN ('room','dm','channel')),
+          scope_id   TEXT NOT NULL,
+          author_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          body       TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO messages_m5d_restore (id, scope_type, scope_id, author_id, body, created_at)
+          SELECT id, scope_type, scope_id, author_id, body, created_at FROM messages;
+        DROP TABLE messages;
+        ALTER TABLE messages_m5d_restore RENAME TO messages;
+        CREATE INDEX IF NOT EXISTS idx_messages_scope
+          ON messages (scope_type, scope_id, created_at);
+      `);
+    }
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION_M5D};`);
     db.exec('COMMIT;');
   } catch (error) {
     db.exec('ROLLBACK;');

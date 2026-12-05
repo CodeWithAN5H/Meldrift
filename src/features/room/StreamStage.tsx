@@ -22,7 +22,6 @@ import { ControlIndicator, ControlSurface } from '@/features/room/ControlSurface
 import { useNetwork } from '@/state/network';
 import { useWorkspace } from '@/state/workspace';
 import { copyText } from '@/lib/clipboard';
-import type { Room } from '@/lib/model';
 import {
   STREAM_PRESET_ORDER,
   STREAM_PRESET_SPECS,
@@ -152,7 +151,14 @@ function LiveBadge({ mode }: { mode: StreamMode }) {
   );
 }
 
-export function StreamStage({ room, online }: { room: Room; online: boolean }) {
+export interface StreamScope {
+  id: string;
+  name: string;
+  inviteCode: string | null;
+  canHost: boolean;
+}
+
+export function StreamStage({ scope, online }: { scope: StreamScope; online: boolean }) {
   const profile = useWorkspace((state) => state.profile);
   const openModal = useUi((state) => state.openModal);
   const session = useStreamRoom((state) => state.session);
@@ -240,12 +246,16 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
   });
 
   const copyInvite = async () => {
-    const ok = await copyText(room.inviteCode);
-    pushToast(ok ? `Invite code ${room.inviteCode} copied` : 'Could not copy invite code', ok ? 'success' : 'error');
+    if (!scope.inviteCode) return;
+    const ok = await copyText(scope.inviteCode);
+    pushToast(
+      ok ? `Invite code ${scope.inviteCode} copied` : 'Could not copy invite code',
+      ok ? 'success' : 'error',
+    );
   };
 
   const mine = Boolean(session && profile && session.host.userId === profile.id);
-  const openSetup = (mode: StreamMode) => openModal('stream', { roomId: room.id, mode });
+  const openSetup = (mode: StreamMode) => openModal('stream', { roomId: scope.id, mode });
   const streamLive = Boolean(session) && !hosting;
 
   const stageProps = {
@@ -286,12 +296,14 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
           Session idle
         </span>
       )}
-      <span className="md-stage__code">
-        <span className="md-eyebrow">Invite</span>
-        <button type="button" onClick={() => void copyInvite()} title="Copy invite code">
-          {room.inviteCode}
-        </button>
-      </span>
+      {scope.inviteCode ? (
+        <span className="md-stage__code">
+          <span className="md-eyebrow">Invite</span>
+          <button type="button" onClick={() => void copyInvite()} title="Copy invite code">
+            {scope.inviteCode}
+          </button>
+        </span>
+      ) : null}
     </div>
   );
 
@@ -518,7 +530,7 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
     );
   }
 
-  const owner = room.isOwned;
+  const owner = scope.canHost;
   return (
     <div className="md-stage">
       {chrome}
@@ -527,12 +539,12 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
           <Gamepad2 size={24} />
         </span>
         <h2 className="md-stage__title">
-          {owner ? 'Share your game with the room' : 'No one is streaming yet'}
+          {owner ? `Share your screen with ${scope.name}` : 'No one is streaming yet'}
         </h2>
         <p className="md-stage__text">
           {owner
             ? 'Pick a game window or an entire display. Windows shows the real window list; nothing is captured until you choose a source.'
-            : 'When the host starts a stream, it appears here. You can watch without leaving the room or voice.'}
+            : 'When someone starts sharing, it appears here. You can watch without leaving voice.'}
         </p>
         {owner ? (
           <div className="md-stream__startrow">
@@ -541,7 +553,7 @@ export function StreamStage({ room, online }: { room: Room; online: boolean }) {
               size="sm"
               icon={<MonitorUp size={14} />}
               disabled={!online}
-              title={online ? 'Share one game window' : 'Sign in to a server to stream'}
+              title={online ? 'Share one window' : 'Sign in to share'}
               onClick={() => openSetup('window')}
             >
               Share game window

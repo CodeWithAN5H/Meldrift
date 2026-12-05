@@ -37,7 +37,9 @@ parallel message store is created.
 Explicitly **not** authorized or implemented here:
 
 - FTS5 / `messages_fts` (M5b) remains gated and absent.
-- Groups tables, group membership or group UI (M5c) remain gated and absent.
+- Groups tables, group membership or group UI (M5c) were gated when this
+  amendment was written. They are now delivered separately by
+  `M5C-GROUPS-AMENDMENT.md`; this document still defines no group behaviour.
 - Replies/threads are not implemented. There is no reply table or hidden
   reply field. Mention *styling* is derived from `@DisplayName`, not stored.
 - Server ownership transfer is not implemented.

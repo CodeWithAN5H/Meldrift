@@ -44,6 +44,11 @@ import { PROTOCOL_VERSION } from './protocol';
      POST /api/servers/:id/channels   201 ChannelView | 403/404/409.
      DELETE /api/servers/:id/channels/:channelId 200 {ok} | 403/404.
      POST /api/channels/:id/read      200 {ok} | 403/404.
+     POST /api/groups                 201 GroupView | 400/401.
+     POST /api/groups/invite          200 GroupView | 403/404/410.
+     POST /api/groups/:id/invites     201 {token,expiresAt} | 403/404. Owner only.
+     POST /api/groups/:id/leave       200 {ok} | 403/404. Owner cannot leave.
+     DELETE /api/groups/:id           200 {ok} | 403/404. Owner only.
 
    WebSocket
      GET /ws?token=…           Upgrade. 401 before upgrade when unauthenticated.
@@ -55,9 +60,11 @@ import { PROTOCOL_VERSION } from './protocol';
      - Authorization is server-side: membership for room reads/writes,
        accepted friendship for DMs, current voice/stream/control role for
        every signal, and the socket that owns a membership for its state.
-     - Presence is visible only to friends, people sharing a room, and
-       members of the same server. Server voice channels require current server
-       membership and `channels.kind = 'voice'`; streaming stays Room-only.
+     - Presence is visible only to friends, people sharing a room, members of
+       the same server and members of the same Group. Server voice channels
+       require current server membership and `channels.kind = 'voice'`; they
+       remain voice-only. Group Voice may use the Room streaming and control
+       plane under the M5c amendment.
      - Room membership is capped by `limits.maxRoomMembers` (default 3,
        including the host) and that cap also bounds voice, spectators and
        control participants.
@@ -66,6 +73,11 @@ import { PROTOCOL_VERSION } from './protocol';
      - Servers and channels are account-backed only. Owners manage the server
        and its channels; members may read/send and join voice. Their rows are
        separate from Rooms.
+     - Groups are private, invitation-only conversations. Their owner creates
+       single-use expiring invitations and may delete the Group; members may
+       read/send, join Group Voice, share a screen and use the existing
+       consent-based control handoff. Group rows are separate from Rooms and
+       Servers, and Group voice/stream/control state is never chat history.
      - Media and remote input never pass through the server.
      - Errors are `{ error: string, code?: ErrorCode }` with the statuses above.
 
@@ -130,6 +142,7 @@ export interface ServerFeaturesView {
   streaming: boolean;
   remoteControl: boolean;
   servers: boolean;
+  groups: boolean;
 }
 
 export type TurnMode = 'none' | 'static' | 'short-lived';

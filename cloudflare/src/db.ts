@@ -178,7 +178,7 @@ interface RoomJoinRow extends RoomRow {
 export async function bootstrapFor(
   db: D1Database,
   userId: string,
-): Promise<Omit<BootstrapView, 'protocol' | 'user' | 'servers'>> {
+): Promise<Omit<BootstrapView, 'protocol' | 'user' | 'servers' | 'groups'>> {
   const roomsQuery = db
     .prepare(
       `SELECT rooms.*, room_members.user_id, room_members.role, room_members.joined_at,

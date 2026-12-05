@@ -75,7 +75,7 @@ design does not choose on the user's behalf.
 | C2 | **Separate-window picture-in-picture** | A second always-on-top Tauri window while a stream is live, resizable, showing the stage only. | New multi-window lifecycle; no second window exists (`06` §5.3, §6.5). | Gate: product + engineering. If rejected, the pop-out stays an in-window layout mode; PiP is dropped. |
 | C3 | **File-transfer scope** | Attachment cards with real size/speed, pause/resume, failure reasons; **no application-level size cap**. | No transfer code exists; needs peer protocol, disk handling and failure UX; the PDF forbids an arbitrary app cap (`06` §6.5). | Gate: product. If rejected, attachments remain proposed-only and the initial release has no transfer surface. |
 | C4 | **Message editing and the `Up` shortcut** | `Up` in an empty composer edits the last sent message; edited messages show "(edited)". | No edit support is evidenced; the shortcut is deliberately unbound until the backend supports edit (`04-KEYBOARD-SHORTCUTS.md`; `08-QA-CHECKLIST.md` §10 #7). | Gate: backend + product. If rejected, `Up` stays unassigned and the prototype keeps the edit affordance disabled. |
-| C5 | **Groups backend model** | Optional invitation-only groups inside Messages, with `groups`, `group_members`, `group_invites`, group protocol messages, an additive migration and a down migration; gated M5c. | No group entity, membership or invite model exists (`06` §5.2/§6.1). | Gate: architecture + product. If rejected, Groups UI does not ship and the Messages rail/context stay DM-only. |
+| C5 | **Groups backend model** | Approved as M5c: invitation-only groups inside Messages with `groups`, `group_members`, hashed `group_invites`, group messages and Group Voice. | The amendment records ownership, single-use invites and the shared message store. | Implemented on `deepseek/redesign`; see `M5C-GROUPS-AMENDMENT.md`. |
 | C6 | **Search persistence: in-memory (Stage A) vs SQLite FTS5 (Stage B)** | Stage A: per-session in-memory index, 200 rendered rows, no migration (M5a). Stage B: persistent `messages_fts` with rebuild and down migration (M5b). | No index exists; Stage B changes the database and needs its own migration and rollback (`06` §6.2). | Gate: product + engineering. If Stage B is rejected, Stage A remains and no migration is written. |
 | C7 | **Camera in voice** | A video transceiver per voice peer, capture only on an explicit toggle, at most 3 cameras, 4th toggle shows "Camera calls support up to three people"; gated M7. | The voice plane is audio-only; this is real media-plane work, not presentation (`06` §6.3). | Gate: engineering + product. If rejected, voice stays audio-only and the UI shows audio-only tiles; the gap is documented. |
 | C8 | **Windows lock handling** | Register `WTSRegisterSessionNotification`, handle `WM_WTSSESSION_CHANGE`; on lock revoke the control grant, release held input and stop camera capture, while audio continues; gated M9. | No lock/session notification is registered today, so the PDF's lock rule is **not implemented and unverified** (`06` §6.4). | Gate: engineering + product (audio behaviour on lock needs a decision). If rejected, the rule stays documented as a known limitation and is never claimed. |
@@ -100,8 +100,8 @@ the files or systems it touches.
 | --- | --- | --- | --- |
 | **Frontend / UI** | Token values and aliases, locally bundled fonts, shell metrics, component primitives, every screen and state, 1280 layout and panel collapse, focus styles. | `src/design/tokens.css`, `base.css`, font assets, `src/app/`, `src/features/`, feature CSS. | M1–M6, M8. No schema, media or Rust change. |
 | **Rust / Tauri** | The window minimum stays 940×620; title-bar drag regions and window controls are unchanged; **M9 adds** `WTSRegisterSessionNotification` and `WM_WTSSESSION_CHANGE`. | `src-tauri/tauri.conf.json`, `src-tauri/src/control.rs`, `src-tauri/src/lib.rs`. | M9 only for lock handling; no Rust change for the visual milestones. |
-| **Backend / signalling** | No change for the visual restyle. M5d adds server/channel routes and realtime events (approved amendment). Groups (C5) still needs protocol routes, membership checks and invite expiry; search Stage B (C6) still needs an index writer. | `shared/protocol.ts`, `server/src`, `cloudflare/`, `docs/SERVER_CONTRACT.md`. | M5d approved; M5c/M5b still gated. |
-| **SQLite / database migrations** | `messages_fts` (M5b), the group tables (M5c), and the approved M5d server/channel tables plus `channel` message scope. Each has a down migration and a backup; Room/DM rows are preserved. UI preferences use existing local settings. | `server/src/db.ts`, `cloudflare/migrations`, `cloudflare/rollbacks`. | M5d approved; M5b/M5c still gated. |
+| **Backend / signalling** | No change for the visual restyle. M5c adds Groups routes, events and media-scope authorization; M5d adds server/channel routes and events. Search Stage B (C6) still needs an index writer. | `shared/protocol.ts`, `server/src`, `cloudflare/`, `docs/SERVER_CONTRACT.md`. | M5c/M5d approved; M5b still gated. |
+| **SQLite / database migrations** | `messages_fts` (M5b), plus the approved M5c group tables and `group` message scope, and the M5d server/channel tables plus `channel` scope. Each has a down migration and a backup; Room/DM rows are preserved. UI preferences use existing local settings. | `server/src/db.ts`, `cloudflare/migrations`, `cloudflare/rollbacks`. | M5c/M5d approved; M5b still gated. |
 | **WebRTC / media plane** | Camera video on voice peers (M7); stop capture on lock (M9); pause/resume via the existing capture track (`track.enabled`); no recorder and no SFU are added. | `src/lib/voice`, `src/lib/voice/session.ts`, stream stage components. | M7, M9. |
 | **Windows-specific APIs** | `SendInput` already exists; session/lock notification is missing (M9); `getDisplayMedia` and the Windows picker already exist; DPI and multi-monitor behaviour must be measured. | `src-tauri/src/control.rs`, capture code. | M9 for lock; M10 for DPI/monitor verification. |
 | **Font assets** | One Manrope variable WOFF2 plus IBM Plex Mono 400/500 WOFF2, with OFL notices, local `@font-face`, preload, `font-display: swap`, **total ≤ 150 KB**. | Font files under `src/design/`, `base.css`. | M1. |
@@ -132,7 +132,7 @@ Order and dependencies:
 | 6 | M5 | Presentation | M3, M4 | Ready after package approval; not approved |
 | 7 | M5a | Client index | M5 | **Gated** — Search Stage A |
 | 8 | M5b | Database | M5a | **Gated** — Search Stage B + migration |
-| 9 | M5c | Backend | M3, M4 | **Gated** — Groups plan `06` §6.1 |
+| 9 | M5c | Backend | M3, M4 | **Implemented** — approved Groups amendment |
 | 10 | M6 | Presentation | M3, M5 | Ready after package approval; high risk; PiP decision |
 | 11 | M7 | Media plane | M6 | **Gated** — camera `06` §6.3 |
 | 12 | M8 | Presentation | M4–M7 | Ready after package approval; pre-existing uncommitted work must be inspected first |
@@ -205,7 +205,8 @@ Per milestone:
 ### M5 — Server, Rooms, Notifications, Search UI, Palette — presentation
 - **Scope:** server workspace and overview, text channel, rooms browser and
   filters, notifications and DND, search overlay UI, palette, context menus,
-  destructive dialogs. **Groups UI is not in M5.**
+  destructive dialogs. Groups are delivered separately by the approved M5c
+  amendment.
 - **Depends on:** M3, M4.
 - **Deliverables:** all listed screens reachable by keyboard; search UI with
   no-results and a 200-row render cap; dialogs with focus handling.
@@ -248,17 +249,23 @@ Per milestone:
 - **Rollback:** down migration drops only the FTS table; Stage A remains.
 - **Status:** gated; not part of the visual restyle.
 
-### M5c — Groups backend — **gated**
-- **Scope:** only if the `06` §6.1 plan is approved: `groups`,
-  `group_members`, `group_invites`, protocol messages, membership checks,
-  single-use expiring invites, an additive migration and a down migration.
-- **Depends on:** M3, M4; Groups approval.
-- **Deliverables:** tables, protocol routes, migration, invite expiry,
-  permission denials, Messages group UI.
-- **Tests:** invite/join/leave/kick/rename, expiry, permission denial,
-  migration up and down, rollback with the flag off.
-- **Rollback:** disable the flag; the down migration drops only the new tables.
-- **Status:** gated; no Groups UI may ship before it.
+### M5c — Groups — **approved amendment**
+- **Scope:** private invitation-only Groups with persistent text, one Group
+  Voice room per group, screenshare and remote control. Groups have no
+  channels, no Server-style roles and no offline hosting.
+- **Depends on:** M3, M4.
+- **Authority:** `M5C-GROUPS-AMENDMENT.md` supersedes the original `06` §6.1
+  sketch. It records the corrected Group Voice scope, `groups.owner_id`
+  ownership, hashed single-use invites and the shared message store.
+- **Deliverables:** Bun and Cloudflare group persistence, routes and events;
+  membership/capacity rules; Messages group UI with Group Voice, screenshare
+  and remote-control handoff.
+- **Tests:** lifecycle, invite expiry/reuse, capacity, persistence, Group Voice,
+  stream/control consent and revocation, migration up/down preserving
+  Room/DM/Server rows, Bun contract and Cloudflare contract/typecheck.
+- **Rollback:** Bun M5c down is valid after stopping the service; Cloudflare
+  `rollbacks/0005_groups.down.sql` removes only group data.
+- **Status:** implemented on `deepseek/redesign`; not deployed in this slice.
 
 ### M6 — Session screens: Voice, Streaming, Remote control (no camera) — presentation
 - **Scope:** restyle voice channel and audio-only tiles, stream stage and stats
@@ -417,9 +424,9 @@ idle.
 
 ### Database migration and rollback
 
-- Only two additive migrations are allowed by the design: FTS5 (M5b) and group
-  tables (M5c). Each needs an up migration, a down migration, a backup and a
-  tested data-preservation path.
+- The approved additive migrations are Groups (M5c), Servers/Channels (M5d)
+  and the gated FTS5 index (M5b). Each needs an up migration, a down migration,
+  a backup and a tested data-preservation path.
 - No milestone mixes a visual change with a schema change.
 - If a migration fails or a budget is exceeded, the milestone is reverted; the UI
   must remain honest (no half-enabled gate).
@@ -458,8 +465,9 @@ idle.
    rejected) and M0 records it. Until then, no implementation milestone starts.
 2. **Gate 2 — implementation start:** explicit approval of the roadmap. This
    review does **not** grant it.
-3. **Gate 3 — gated milestones:** M5a, M5b, M5c, M7 and M9 each need their own
-   approval before code, with tests and rollback.
+3. **Gate 3 — gated milestones:** M5a, M5b, M7 and M9 each need their own
+   approval before code, with tests and rollback. M5c and M5d are approved by
+   their amendments.
 4. **Gate 4 — M10:** only measured, repeated verification can mark production
    behaviour; no prototype evidence substitutes for it.
 

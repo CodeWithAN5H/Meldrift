@@ -144,7 +144,7 @@ export function StreamModal({
 
       <div className="md-note">
         <Square size={12} />
-        Up to 4 viewers per room. Each viewer receives its own video stream, so
+        Up to 2 viewers per stream. Each viewer receives its own video stream, so
         your upload grows with the number of people watching. Voice stays
         connected while you stream.
       </div>

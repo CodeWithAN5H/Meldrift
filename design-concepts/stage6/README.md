@@ -82,9 +82,10 @@ session, and nothing marks itself connected to a server.
   picture-in-picture window (both are proposed and not implemented).
 - Settings categories are still the approved Stage 5 Settings screen; separate
   routes for each category were not added.
-- Groups, window tabs, PiP, camera-in-voice, Windows lock and file transfer are
-  **not implemented**. Their gates are in `06-FEASIBILITY.md` §6 (M5c, M6, M7,
-  M9 and the proposed extras) and need approval.
+- Groups are implemented as the approved M5c amendment; see
+  `stage8/M5C-GROUPS-AMENDMENT.md`. Window tabs, PiP, camera-in-voice, Windows
+  lock and file transfer are **not implemented**. Their gates are in
+  `06-FEASIBILITY.md` §6 (M6, M7, M9 and the proposed extras) and need approval.
 - Search here is presentation only; the in-memory index is M5a and the FTS5
   index is M5b.
 - The server workspace, overview and text channel captures were fixture-backed.

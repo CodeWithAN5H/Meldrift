@@ -15,6 +15,7 @@ import {
   type CreateRoomBody,
   type CreateServerBody,
   type LoginBody,
+  type GroupView,
   type MessageScope,
   type PublicUser,
   type Presence,
@@ -97,6 +98,19 @@ import {
   textChannelCount,
   type ChannelRow,
 } from './servers';
+import {
+  createGroup,
+  createGroupInvite,
+  deleteGroup,
+  groupAudience,
+  groupById,
+  groupMembers,
+  groupView,
+  groupsFor,
+  isGroupMember,
+  joinGroup,
+  leaveGroup,
+} from './groups';
 
 /* --------------------------------------------------------------------------
    Cloudflare Worker: the Meldrift contract over HTTP, plus the routing of
@@ -139,6 +153,7 @@ async function capabilities(env: Env): Promise<ServerCapabilitiesView> {
       streaming: true,
       remoteControl: true,
       servers: true,
+      groups: true,
     },
     limits: {
       maxRoomMembers: limits.maxRoomMembers,
@@ -318,6 +333,10 @@ async function route(request: Request, env: Env, url: URL, origin: string | null
       ...server,
       members: patchPresence(server.members, presence),
     }));
+    const groups = (await groupsFor(env.DB, user.id)).map((group) => ({
+      ...group,
+      members: patchPresence(group.members, presence),
+    }));
     const view: BootstrapView = {
       protocol: PROTOCOL_VERSION,
       user,
@@ -332,6 +351,7 @@ async function route(request: Request, env: Env, url: URL, origin: string | null
         ...conversation,
         peerPresence: presence[conversation.peer.id] ?? ('offline' as Presence),
       })),
+      groups,
     };
     return json(view, 200, origin);
   }
@@ -386,6 +406,21 @@ async function route(request: Request, env: Env, url: URL, origin: string | null
   }
   if (method === 'POST' && /^\/api\/channels\/[^/]+\/read$/.test(path)) {
     return markChannelReadRoute(path.split('/')[3] ?? '', env, user, origin);
+  }
+  if (method === 'POST' && path === '/api/groups') {
+    return createGroupRoute(request, env, user, origin);
+  }
+  if (method === 'POST' && path === '/api/groups/invite') {
+    return joinGroupRoute(request, env, user, origin);
+  }
+  if (method === 'POST' && /^\/api\/groups\/[^/]+\/invites$/.test(path)) {
+    return createGroupInviteRoute(path.split('/')[3] ?? '', env, user, origin);
+  }
+  if (method === 'POST' && /^\/api\/groups\/[^/]+\/leave$/.test(path)) {
+    return leaveGroupRoute(path.split('/')[3] ?? '', env, user, origin);
+  }
+  if (method === 'DELETE' && /^\/api\/groups\/[^/]+$/.test(path)) {
+    return deleteGroupRoute(path.slice('/api/groups/'.length), env, user, origin);
   }
   if (method === 'POST' && path === '/api/rooms') {
     return createRoomRoute(request, env, user, origin);
@@ -741,6 +776,150 @@ async function markChannelReadRoute(
   return json({ ok: true, lastReadAt: now }, 200, origin);
 }
 
+/* ---- private groups ------------------------------------------------------ */
+
+async function groupWithPresence(
+  env: Env,
+  row: Awaited<ReturnType<typeof groupById>>,
+  userId: string,
+): Promise<GroupView | null> {
+  if (!row) return null;
+  const view = await groupView(env.DB, row);
+  const presence = await presenceFor(env, userId);
+  return { ...view, members: patchPresence(view.members, presence) };
+}
+
+async function createGroupRoute(
+  request: Request,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const body = await readJson<{ name?: string }>(request);
+  const name = String(body?.name ?? '').trim().slice(0, 60);
+  if (!name) return fail('Group needs a name', 400, origin, 'invalid_input');
+  const row = await createGroup(env.DB, {
+    id: crypto.randomUUID(),
+    name,
+    ownerId: user.id,
+    now: Date.now(),
+  });
+  const view = await groupWithPresence(env, row, user.id);
+  if (!view) return fail('Group could not be created', 500, origin, 'server_error');
+  return json(view, 201, origin);
+}
+
+async function joinGroupRoute(
+  request: Request,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const body = await readJson<{ token?: string }>(request);
+  const token = String(body?.token ?? '').trim();
+  const limits = limitsFor(env);
+  const result = await joinGroup(env.DB, token, user.id, limits.maxVoiceParticipants);
+  if (result.status === 'full') {
+    return fail(
+      `This group is full (${limits.maxVoiceParticipants} people)`,
+      409,
+      origin,
+      'conflict',
+    );
+  }
+  if (!('group' in result)) {
+    return fail('That invitation is invalid or has expired', 410, origin, 'not_found');
+  }
+  const view = await groupWithPresence(env, result.group, user.id);
+  if (!view) return fail('Group could not be joined', 500, origin, 'server_error');
+  if (result.status === 'joined') {
+    for (const memberId of await groupAudience(env.DB, result.group.id)) {
+      if (memberId === user.id) continue;
+      await notify(env, memberId, {
+        t: 'group.members',
+        groupId: result.group.id,
+        members: view.members,
+      });
+    }
+  }
+  return json(view, 200, origin);
+}
+
+async function createGroupInviteRoute(
+  rawId: string,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const id = decoded(rawId);
+  if (!id) return fail('Unknown group', 400, origin, 'invalid_input');
+  const group = await groupById(env.DB, id);
+  if (!group) return fail('This group no longer exists', 404, origin, 'not_found');
+  if (group.owner_id !== user.id) {
+    return fail('Only the owner can invite people', 403, origin, 'forbidden');
+  }
+  return json(await createGroupInvite(env.DB, id, user.id), 201, origin);
+}
+
+async function leaveGroupRoute(
+  rawId: string,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const id = decoded(rawId);
+  if (!id) return fail('Unknown group', 400, origin, 'invalid_input');
+  const group = await groupById(env.DB, id);
+  if (!group) return fail('This group no longer exists', 404, origin, 'not_found');
+  if (!(await isGroupMember(env.DB, id, user.id))) {
+    return fail('You are not a member of this group', 403, origin, 'forbidden');
+  }
+  if (group.owner_id === user.id) {
+    return fail('The owner must delete the group instead of leaving', 403, origin, 'forbidden');
+  }
+  await roomHub(env, id)
+    .fetch('https://room/member-left', {
+      method: 'POST',
+      body: JSON.stringify({ userId: user.id, leaveScope: true }),
+    })
+    .catch(() => undefined);
+  await leaveGroup(env.DB, id, user.id);
+  const members = patchPresence(await groupMembers(env.DB, id), await presenceFor(env, user.id));
+  for (const memberId of await groupAudience(env.DB, id)) {
+    await notify(env, memberId, { t: 'group.members', groupId: id, members });
+  }
+  return json({ ok: true }, 200, origin);
+}
+
+async function deleteGroupRoute(
+  rawId: string,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const id = decoded(rawId);
+  if (!id) return fail('Unknown group', 400, origin, 'invalid_input');
+  const group = await groupById(env.DB, id);
+  if (!group) return fail('This group has already been deleted', 404, origin, 'not_found');
+  if (group.owner_id !== user.id) {
+    return fail('Only the owner can delete the group', 403, origin, 'forbidden');
+  }
+  const members = await groupAudience(env.DB, id);
+  await roomHub(env, id)
+    .fetch('https://room/group-deleted', { method: 'POST', body: '{}' })
+    .catch(() => undefined);
+  await deleteGroup(env.DB, id);
+  for (const memberId of members) {
+    await notify(env, memberId, {
+      t: 'group.deleted',
+      groupId: id,
+      name: group.name,
+      actorId: user.id,
+    });
+  }
+  return json({ ok: true }, 200, origin);
+}
+
 /* ---- rooms --------------------------------------------------------------- */
 
 async function createRoomRoute(
@@ -856,7 +1035,12 @@ async function messagesRoute(
   // `limit=abc` must not reach SQL as NaN and turn a read into a 500.
   const requested = Math.trunc(Number(url.searchParams.get('limit') ?? 100));
   const limit = Number.isFinite(requested) ? Math.min(200, Math.max(1, requested)) : 100;
-  if (scopeType !== 'room' && scopeType !== 'dm' && scopeType !== 'channel') {
+  if (
+    scopeType !== 'room' &&
+    scopeType !== 'dm' &&
+    scopeType !== 'channel' &&
+    scopeType !== 'group'
+  ) {
     return fail('Unknown message scope', 400, origin, 'invalid_input');
   }
   if (!scopeId) return fail('Missing scope', 400, origin, 'invalid_input');
@@ -866,7 +1050,9 @@ async function messagesRoute(
       ? await isRoomMember(env.DB, scopeId, user.id)
       : scopeType === 'channel'
         ? await isChannelMember(env.DB, scopeId, user.id)
-        : await isConversationMember(env.DB, scopeId, user.id);
+        : scopeType === 'group'
+          ? await isGroupMember(env.DB, scopeId, user.id)
+          : await isConversationMember(env.DB, scopeId, user.id);
   if (!allowed) return fail('No access to this conversation', 403, origin, 'forbidden');
 
   return json(await listMessages(env.DB, scopeType, scopeId, limit), 200, origin);

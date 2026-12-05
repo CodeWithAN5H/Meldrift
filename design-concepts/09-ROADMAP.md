@@ -15,7 +15,7 @@ change:
 | Class | Milestones | What changes |
 | --- | --- | --- |
 | Presentation | M1–M4, M5 (UI), M6 (UI), M8, M10 | Tokens, layout, components, states |
-| Backend / database / index | M0 (docs), M5a, M5b, M5c | Protocol, API, schema, migration; each gated |
+| Backend / database / index | M0 (docs), M5a, M5b, M5c, M5d | Protocol, API, schema, migration; M5c/M5d approved, FTS gated |
 | Media plane / Rust | M7 (camera), M9 (Windows lock) | WebRTC video, Windows session handling; each gated and measured |
 
 ## Rules for every milestone
@@ -150,12 +150,13 @@ channels, context menus, search index and command palette.
   filters, notifications list + filters/DND.
 - Search overlay UI only: the in-memory index is M5a, the persistent FTS5 index
   is M5b. The command palette, context menus and destructive dialogs.
-- Groups UI is **not** in M5; the data model is gated M5c. No table is created
-  in M5.
+- Groups ship in the approved M5c amendment: private invitation-only
+  conversations with persistent text and Group Voice, including screenshare and
+  remote control. See `stage8/M5C-GROUPS-AMENDMENT.md`.
 - **M5d (approved amendment):** the real persistent Server/Channel backend and
-  the completed Server UI. This is the only schema exception beyond M5b/M5c;
+  the completed Server UI. M5c and M5d are the approved schema exceptions;
   see `stage8/M5D-SERVERS-AMENDMENT.md`. Replies remain deferred, and the
-  FTS5/Groups gates are unchanged.
+  FTS5 gate is unchanged.
 
 **Files:** `src/features/room`, `notifications`, `search`, `palette`;
 `src/state/ui.ts`.
@@ -183,16 +184,20 @@ missed from `03-INTERACTIONS.md` §2.
 **Rollback:** down migration drops the FTS table; Stage A remains.
 **Needs approval:** yes; not part of the visual milestones.
 
-### M5c — Groups backend (gated)
+### M5c — Groups (approved amendment, implemented)
 
-**Goal:** the §6.1 plan only if approved: `groups`, `group_members`,
-`group_invites`, protocol, API, migration and rollback.
-**Files:** `server/src`, schema migration, `shared/protocol.ts`, Messages UI.
-**Tests:** invite/join/leave/kick/rename, expiry, permission denial, migration
-up and down.
-**Exit:** Groups behave as designed or the flag stays off.
-**Rollback:** disable the flag, down migration drops only the new tables.
-**Needs approval:** yes; no group UI ships before this milestone.
+**Goal:** private invitation-only groups with persistent text, Group Voice,
+screenshare and remote control, reusing the existing media plane.
+**Authority:** `stage8/M5C-GROUPS-AMENDMENT.md`.
+**Files:** `server/src`, Cloudflare D1 migration, `shared/protocol.ts`, Messages
+and Group UI.
+**Tests:** invite/join/leave/delete, expiry and reuse, membership/capacity,
+persistence, Group Voice, stream/control consent and revocation, migration up
+and down preserving Room/DM/Server rows.
+**Exit:** Groups work on Bun and Cloudflare contracts; Room/DM/Server behaviour
+is unchanged.
+**Rollback:** Bun M5c down after stopping the service; manual D1 rollback.
+**Status:** implemented on `deepseek/redesign`; not deployed by this slice.
 
 ### M6 — Session screens: Voice, Streaming, Remote control (no camera)
 
@@ -265,7 +270,7 @@ known limitation (never claimed).
   from the prototype.
 - Repeat the manual cross-PC checklist in `docs/M6_VERIFICATION.md` on the
   redesigned UI (or state clearly that it was not repeated).
-- Re-run the gated milestones' tests (M5a–M5c, M7, M9) or state clearly that
+- Re-run the gated milestones' tests (M5a, M5b, M7, M9) or state clearly that
   they were not run because they are not approved.
 - Update `00-README.md` statuses and add the verification record.
 
@@ -289,7 +294,7 @@ either within budget or the deviation is documented.
 | 6 | M5 server/rooms/notifications/palette | Presentation | M3, M4 | Games placement |
 | 7 | M5a search in-memory | Client index | M5 | Search Stage A |
 | 8 | M5b search FTS5 | Database | M5a | Search Stage B, migration |
-| 9 | M5c Groups backend | Backend | M3, M4 | Groups plan §6.1 |
+| 9 | M5c Groups | Backend | M3, M4 | Approved amendment; implemented |
 | 10 | M6 voice/stream/remote UI | Presentation | M3, M5 | PiP |
 | 11 | M7 camera in voice | Media plane | M6 | Camera §6.3 |
 | 12 | M8 responsive | Presentation | M4–M7 | — |

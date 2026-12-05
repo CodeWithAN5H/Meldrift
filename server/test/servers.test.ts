@@ -4,7 +4,9 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  migrateDownFromM5c,
   migrateDownFromM5d,
+  migrateToM5c,
   migrateToM5d,
   openDatabase,
   schemaVersion,
@@ -294,7 +296,7 @@ describe('M5d migrations', () => {
     const path = join(dir, 'meldrift.sqlite');
     const db = openDatabase(path);
     try {
-      expect(schemaVersion(db)).toBe(1);
+      expect(schemaVersion(db)).toBe(2);
       const userId = crypto.randomUUID();
       const roomId = crypto.randomUUID();
       db.query(
@@ -311,6 +313,8 @@ describe('M5d migrations', () => {
         'INSERT INTO messages (id, scope_type, scope_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       ).run(crypto.randomUUID(), 'dm', 'conversation-1', userId, 'dm survives', 2);
 
+      migrateDownFromM5c(db);
+      expect(schemaVersion(db)).toBe(1);
       migrateDownFromM5d(db);
       expect(schemaVersion(db)).toBe(0);
       const oldDefinition = db
@@ -323,6 +327,8 @@ describe('M5d migrations', () => {
 
       migrateToM5d(db);
       expect(schemaVersion(db)).toBe(1);
+      migrateToM5c(db);
+      expect(schemaVersion(db)).toBe(2);
       const bodies = (db.query('SELECT body FROM messages ORDER BY created_at').all() as Array<{
         body: string;
       }>).map((row) => row.body);

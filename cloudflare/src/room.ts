@@ -28,6 +28,7 @@ import {
   type MessageRow,
 } from './db';
 import { isServerMember, voiceChannelFor } from './servers';
+import { groupAudience, groupById, isGroupMember } from './groups';
 import {
   emptyRoom,
   randomToken,
@@ -92,6 +93,12 @@ export class RoomHub implements DurableObject {
     if (this.live) return;
     const stored = await this.ctx.storage.get<StoredState>('state');
     this.live = stored?.live ?? emptyRoom();
+    // State written before M5c has no socket-scoped control fields; default
+    // them rather than treating a reconnected controller as authoritative.
+    if (this.live.control) {
+      this.live.control.controllerSocketId ??= null;
+      this.live.control.queueSockets ??= {};
+    }
     this.profiles = new Map(Object.entries(stored?.profiles ?? {}));
   }
 
@@ -156,7 +163,10 @@ export class RoomHub implements DurableObject {
     }
 
     if (url.pathname === '/member-left') {
-      const body = (await request.json().catch(() => null)) as { userId?: string } | null;
+      const body = (await request.json().catch(() => null)) as {
+        userId?: string;
+        leaveScope?: boolean;
+      } | null;
       const live = this.live;
       if (body?.userId && live) {
         const before = live.voice.length;
@@ -168,7 +178,41 @@ export class RoomHub implements DurableObject {
           );
           await this.persist();
         }
+        if (body.leaveScope) {
+          if (live.stream?.hostUserId === body.userId) {
+            await this.endStream('The host left the group');
+          } else if (live.stream && live.stream.viewers[body.userId] !== undefined) {
+            delete live.stream.viewers[body.userId];
+            await this.broadcastViewers();
+          }
+          if (live.control?.controllerId === body.userId) {
+            await this.dropGrant(live.control, 'The controller left the group.');
+          }
+          if (live.control) {
+            const queued = live.control.queue.indexOf(body.userId);
+            if (queued !== -1) {
+              live.control.queue.splice(queued, 1);
+              await this.broadcastControl(live.control);
+            }
+          }
+          await this.persist();
+        }
       }
+      return Response.json({ ok: true });
+    }
+
+    if (url.pathname === '/group-deleted') {
+      const live = this.live ?? emptyRoom();
+      const roster = live.voice.map((member) => member.participant.userId);
+      live.voice = [];
+      for (const userId of roster) {
+        await this.sendTo(userId, { t: 'voice.left', roomId: this.roomId() });
+      }
+      if (live.stream) await this.endStream('The group was deleted');
+      if (live.control) await this.endControl('The group was deleted');
+      this.live = emptyRoom();
+      this.profiles.clear();
+      await this.ctx.storage.deleteAll();
       return Response.json({ ok: true });
     }
 
@@ -221,7 +265,18 @@ export class RoomHub implements DurableObject {
 
   private async broadcast(event: ServerEvent, excludeUserId?: string): Promise<void> {
     const roomId = this.roomId();
-    await sendToSessions(this.env, await roomAudience(this.env.DB, roomId), event, excludeUserId);
+    const audience = (await groupById(this.env.DB, roomId))
+      ? await groupAudience(this.env.DB, roomId)
+      : await roomAudience(this.env.DB, roomId);
+    await sendToSessions(this.env, audience, event, excludeUserId);
+  }
+
+  /** True for a Room member or a current Group member; channels stay voice-only. */
+  private async isMediaMember(userId: string): Promise<boolean> {
+    const id = this.roomId();
+    if (await groupById(this.env.DB, id)) return isGroupMember(this.env.DB, id, userId);
+    if (await voiceChannelFor(this.env.DB, id)) return false;
+    return isRoomMember(this.env.DB, id, userId);
   }
 
   private async isOnline(userId: string): Promise<boolean> {
@@ -288,11 +343,16 @@ export class RoomHub implements DurableObject {
     }
 
     if (live.control) {
-      if (live.control.controllerId === userId) this.dropGrant(live.control, 'The controller disconnected.');
-      const index = live.control.queue.indexOf(userId);
-      if (index !== -1) {
-        live.control.queue.splice(index, 1);
-        await this.broadcastControl(live.control);
+      if (live.control.controllerId === userId && live.control.controllerSocketId === socketId) {
+        await this.dropGrant(live.control, 'The controller disconnected.');
+      }
+      if (live.control.queueSockets[userId] === socketId) {
+        delete live.control.queueSockets[userId];
+        const index = live.control.queue.indexOf(userId);
+        if (index !== -1) {
+          live.control.queue.splice(index, 1);
+          await this.broadcastControl(live.control);
+        }
       }
     }
 
@@ -398,11 +458,15 @@ export class RoomHub implements DurableObject {
       return;
     }
     const roomId = this.roomId();
-    if (event.scopeId !== roomId || event.scopeType !== 'room') {
+    const isGroup = Boolean(await groupById(this.env.DB, roomId));
+    if (event.scopeId !== roomId || event.scopeType !== (isGroup ? 'group' : 'room')) {
       reply.set({ t: 'message.error', clientId, error: 'Unknown scope' });
       return;
     }
-    if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
+    const allowed = isGroup
+      ? await isGroupMember(this.env.DB, roomId, actor.userId)
+      : await isRoomMember(this.env.DB, roomId, actor.userId);
+    if (!allowed) {
       reply.set({ t: 'message.error', clientId, error: 'No access to this conversation' });
       return;
     }
@@ -410,17 +474,22 @@ export class RoomHub implements DurableObject {
     const now = Date.now();
     const row: MessageRow = {
       id: crypto.randomUUID(),
-      scope_type: 'room',
+      scope_type: isGroup ? 'group' : 'room',
       scope_id: roomId,
       author_id: actor.userId,
       body,
       created_at: now,
     };
     await insertMessage(this.env.DB, row, true);
+    if (isGroup) {
+      await this.env.DB.prepare('UPDATE groups SET updated_at = ? WHERE id = ?')
+        .bind(now, roomId)
+        .run();
+    }
 
     const message: MessageView = {
       id: row.id,
-      scopeType: 'room',
+      scopeType: isGroup ? 'group' : 'room',
       scopeId: roomId,
       authorId: actor.userId,
       authorName: actor.displayName,
@@ -445,12 +514,22 @@ export class RoomHub implements DurableObject {
       }
     } else {
       const channel = await voiceChannelFor(this.env.DB, roomId);
-      if (!channel || !(await isServerMember(this.env.DB, channel.server_id, actor.userId))) {
-        reply.set({
-          t: 'voice.error',
-          roomId,
-          error: 'You are not a member of this voice channel',
-        });
+      if (channel) {
+        if (!(await isServerMember(this.env.DB, channel.server_id, actor.userId))) {
+          reply.set({
+            t: 'voice.error',
+            roomId,
+            error: 'You are not a member of this voice channel',
+          });
+          return;
+        }
+      } else if (await groupById(this.env.DB, roomId)) {
+        if (!(await isGroupMember(this.env.DB, roomId, actor.userId))) {
+          reply.set({ t: 'voice.error', roomId, error: 'You are not a member of this group' });
+          return;
+        }
+      } else {
+        reply.set({ t: 'voice.error', roomId, error: 'Room not found' });
         return;
       }
     }
@@ -633,17 +712,33 @@ export class RoomHub implements DurableObject {
   ): Promise<void> {
     const roomId = this.roomId();
     const room = await roomById(this.env.DB, roomId);
-    if (!room) {
+    const group = room ? null : await groupById(this.env.DB, roomId);
+    if (!room && !group) {
       reply.set({ t: 'stream.error', roomId, error: 'Room not found' });
       return;
     }
-    if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
-      reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this room' });
-      return;
-    }
-    if (room.owner_id !== actor.userId) {
-      reply.set({ t: 'stream.error', roomId, error: 'Only the host of this room can share a screen' });
-      return;
+    if (group) {
+      if (!(await isGroupMember(this.env.DB, roomId, actor.userId))) {
+        reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this group' });
+        return;
+      }
+      if (!this.live?.voice.some((member) => member.participant.userId === actor.userId)) {
+        reply.set({
+          t: 'stream.error',
+          roomId,
+          error: 'Join Group Voice before sharing your screen',
+        });
+        return;
+      }
+    } else {
+      if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
+        reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this room' });
+        return;
+      }
+      if (room!.owner_id !== actor.userId) {
+        reply.set({ t: 'stream.error', roomId, error: 'Only the host of this room can share a screen' });
+        return;
+      }
     }
     if (event.mode !== 'window' && event.mode !== 'desktop') {
       reply.set({ t: 'stream.error', roomId, error: 'Unknown capture mode' });
@@ -704,8 +799,8 @@ export class RoomHub implements DurableObject {
       reply.set({ t: 'stream.error', roomId, error: 'You are hosting this stream' });
       return;
     }
-    if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
-      reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this room' });
+    if (!(await this.isMediaMember(actor.userId))) {
+      reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this conversation' });
       return;
     }
 
@@ -778,8 +873,8 @@ export class RoomHub implements DurableObject {
   }
 
   private async handleStreamSync(actor: Actor, roomId: string, reply: Reply): Promise<void> {
-    if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
-      reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this room' });
+    if (!(await this.isMediaMember(actor.userId))) {
+      reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this conversation' });
       return;
     }
     const session = this.live?.stream;
@@ -858,11 +953,13 @@ export class RoomHub implements DurableObject {
 
   /* ---- remote control -------------------------------------------------- */
 
-  private controlView(roomId: string): ControlSessionView {
+  private controlView(roomId: string, fallbackHostId = ''): ControlSessionView {
     const session = this.live?.control ?? null;
+    const hostId =
+      session?.hostUserId ?? this.live?.stream?.hostUserId ?? fallbackHostId;
     return {
       roomId,
-      host: this.participantView(session?.hostUserId ?? ''),
+      host: this.participantView(hostId),
       enabled: session?.enabled ?? false,
       targetLabel: session?.targetLabel ?? null,
       queue: (session?.queue ?? []).map((userId) => this.participantView(userId)),
@@ -894,6 +991,7 @@ export class RoomHub implements DurableObject {
       if (session.revoked.length > 32) session.revoked.shift();
     }
     session.controllerId = null;
+    session.controllerSocketId = null;
     session.grantId = null;
     session.token = null;
     session.grantExpiresAt = null;
@@ -914,7 +1012,10 @@ export class RoomHub implements DurableObject {
         reason,
       });
     }
-    await this.broadcast({ t: 'control.state', session: this.controlView(session.roomId) });
+    await this.broadcast({
+      t: 'control.state',
+      session: this.controlView(session.roomId, session.hostUserId),
+    });
   }
 
   private controlError(reply: Reply, roomId: string | undefined, error: string): void {
@@ -943,16 +1044,13 @@ export class RoomHub implements DurableObject {
   ): Promise<void> {
     const roomId = this.roomId();
     const room = await roomById(this.env.DB, roomId);
-    if (!room) {
+    const group = room ? null : await groupById(this.env.DB, roomId);
+    if (!room && !group) {
       this.controlError(reply, roomId, 'Room not found');
       return;
     }
-    if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
-      this.controlError(reply, roomId, 'You are not a member of this room');
-      return;
-    }
-    if (room.owner_id !== actor.userId) {
-      this.controlError(reply, roomId, 'Only the room host can enable remote control');
+    if (!(await this.isMediaMember(actor.userId))) {
+      this.controlError(reply, roomId, 'You are not a member of this conversation');
       return;
     }
     const stream = this.live?.stream;
@@ -988,6 +1086,8 @@ export class RoomHub implements DurableObject {
         targetLabel: label,
         queue: [],
         controllerId: null,
+        controllerSocketId: null,
+        queueSockets: {},
         grantId: null,
         token: null,
         grantExpiresAt: null,
@@ -1014,8 +1114,8 @@ export class RoomHub implements DurableObject {
       this.controlError(reply, roomId, 'You are hosting this stream');
       return;
     }
-    if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
-      this.controlError(reply, roomId, 'You are not a member of this room');
+    if (!(await this.isMediaMember(actor.userId))) {
+      this.controlError(reply, roomId, 'You are not a member of this conversation');
       return;
     }
     if (session.controllerId === actor.userId) {
@@ -1023,6 +1123,7 @@ export class RoomHub implements DurableObject {
       return;
     }
     if (session.queue.includes(actor.userId)) {
+      session.queueSockets[actor.userId] = actor.socketId;
       reply.set({ t: 'control.state', session: this.controlView(roomId) });
       return;
     }
@@ -1031,6 +1132,7 @@ export class RoomHub implements DurableObject {
       return;
     }
     session.queue.push(actor.userId);
+    session.queueSockets[actor.userId] = actor.socketId;
     await this.broadcastControl(session);
     await this.persist();
   }
@@ -1043,6 +1145,7 @@ export class RoomHub implements DurableObject {
     const index = session.queue.indexOf(actor.userId);
     if (index === -1) return;
     session.queue.splice(index, 1);
+    delete session.queueSockets[actor.userId];
     await this.broadcastControl(session);
     await this.persist();
   }
@@ -1060,6 +1163,10 @@ export class RoomHub implements DurableObject {
       this.controlError(reply, roomId, 'That player is not waiting for control');
       return;
     }
+    if (!(await this.isMediaMember(targetId))) {
+      this.controlError(reply, roomId, 'That player is not in this conversation');
+      return;
+    }
     if (!(await this.isOnline(targetId))) {
       this.controlError(reply, roomId, 'That player is offline');
       return;
@@ -1070,6 +1177,8 @@ export class RoomHub implements DurableObject {
       await this.dropGrant(session, `${target.displayName} was given control by the host.`);
     }
     session.queue = session.queue.filter((userId) => userId !== targetId);
+    const controllerSocketId = session.queueSockets[targetId] ?? null;
+    delete session.queueSockets[targetId];
 
     const grant: ControlGrantView = {
       roomId,
@@ -1081,6 +1190,7 @@ export class RoomHub implements DurableObject {
       expiresAt: Date.now() + CONTROL_GRANT_TTL_MS,
     };
     session.controllerId = targetId;
+    session.controllerSocketId = controllerSocketId;
     session.grantId = grant.grantId;
     session.token = grant.token;
     session.grantExpiresAt = grant.expiresAt;
@@ -1108,6 +1218,7 @@ export class RoomHub implements DurableObject {
       return;
     }
     session.queue.splice(index, 1);
+    delete session.queueSockets[targetId];
     await this.broadcastControl(session);
     await this.persist();
   }
@@ -1151,8 +1262,8 @@ export class RoomHub implements DurableObject {
   }
 
   private async handleControlSync(actor: Actor, roomId: string, reply: Reply): Promise<void> {
-    if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
-      this.controlError(reply, roomId, 'You are not a member of this room');
+    if (!(await this.isMediaMember(actor.userId))) {
+      this.controlError(reply, roomId, 'You are not a member of this conversation');
       return;
     }
     reply.set({ t: 'control.state', session: this.controlView(roomId) });

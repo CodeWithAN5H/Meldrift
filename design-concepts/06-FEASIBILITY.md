@@ -50,7 +50,7 @@
    | Friends list + filters | Friends, requests, blocked | Existing friends API | Yes; "Pending" and "Blocked" may need existing status fields confirmed |
    | Add friend dialog | Search by handle | Existing friend request path | Yes |
    | DMs | Messages, typing, calls | Existing messaging + voice | Yes |
-   | Groups | Member lists, invite, ownership | **No group model exists** | Not present. Needs approval: data-model/API plan with tests and rollback (`06` §6.1, `09` M5c), gated; not part of the restyle |
+   | Groups | Member lists, invite, ownership | **Implemented as the approved M5c amendment** | Private invitation-only groups, persistent text and Group Voice, screenshare and remote control. See `stage8/M5C-GROUPS-AMENDMENT.md` |
    | Rooms browser | Capacity, filters, join | Existing rooms | Yes |
    | Server workspace | Channels, members, presence | **No server/channel schema existed** | Amendment approved: M5d adds servers, members, channels and reads (`stage8/M5D-SERVERS-AMENDMENT.md`) |
    | Server overview | Channels, members, counts | M5d tables | Yes, after M5d |
@@ -74,7 +74,7 @@
       Windows integration (drag regions, `SendInput`, capture picker). An Electron or
       browser-only rewrite would invalidate the remote-control and capture decisions.
    2. **SQLite data and schema.** The redesign adds only UI preferences by default.
-      M5b (FTS5) and M5c (Groups) remain gated, and the approved M5d server
+      M5b (FTS5) remains gated; the approved M5c Groups and M5d server
       amendment adds servers, members, channels and reads plus `channel` as a
       message scope. No Room or DM row is migrated, merged or renamed; see
       `stage8/M5D-SERVERS-AMENDMENT.md`.
@@ -122,7 +122,7 @@
    | # | Question | Proposal | Why it needs approval |
    | --- | --- | --- | --- |
    | 1 | Window tabs (multiple conversations in one window) | Adopt the strip as navigation; each tab is a saved route, not a separate process | New interaction model and new navigation state; the PDF does not describe tabs |
-   | 2 | Groups as a third conversation kind | Optional, invitation-only list inside Messages. Plan in §6.1: `groups` + `group_members` + `group_invites` tables (or a flagged membership), protocol messages, migration, tests, rollback; gated M5c | The PDF calls Groups optional but the app has no group model: this is backend work, not a restyle |
+   | 2 | Groups as a third conversation kind | Approved and implemented as M5c: invitation-only list inside Messages, with persistent text, one Group Voice room, screenshare and remote control (`stage8/M5C-GROUPS-AMENDMENT.md`) | Was backend work, not a restyle; delivered in its own approved milestone |
    | 3 | Picture-in-picture stream window | Proposed second Tauri window, always-on-top, only while live; not implemented and excluded from the initial release unless approved (§6.5) | New window management and multi-window lifecycle |
    | 4 | Games as a Rooms filter, not a rail destination | Keep Games as a filter, drop the separate Games rail item | Changes current navigation; the PDF treats games as a server activity |
    | 5 | Camera video during voice | Add a video transceiver on voice peers for ≤3 cameras; separate gated milestone M7 with tests and rollback (§6.3) | The voice plane is audio-only today; this is a real media-plane addition, not presentation |
@@ -155,9 +155,14 @@
    None of these require replacing Tauri, the database, the provider abstraction or
    the P2P media model.
 
-   ### 6.1 Groups — implementation plan (proposed, gated M5c)
+   ### 6.1 Groups — approved M5c amendment
 
-   Only if approved. Not part of the visual restyle.
+   **Status: approved and implemented.** `stage8/M5C-GROUPS-AMENDMENT.md` is the
+   authority. It corrects this plan where it differed: Group Voice is not Room-only
+   and reuses screenshare and remote control; ownership lives on `groups.owner_id`
+   with no role table; invitations are stored only as SHA-256 hashes; and Group
+   text reuses `messages.scope_type = 'group'`. The sketch below is kept as the
+   original proposal.
 
    - Data: `groups(id, name, owner_id, created_at)`,
      `group_members(group_id, user_id, role, joined_at)`,
@@ -295,8 +300,8 @@
    1. Viewer cap — **resolved by code evidence**: two viewers, host not counted.
       Docs are stale; fix in M0. No product decision remains.
    2. Window tabs — proposed; needs approval; optional presentation only.
-   3. Groups — needs approval; backend plan in §6.1 (tables/protocol/migration/
-      tests/rollback), gated M5c.
+   3. Groups — approved and implemented as M5c; see
+      `stage8/M5C-GROUPS-AMENDMENT.md`.
    4. PiP — proposed; needs approval; second Tauri window, not implemented.
    5. Games — keep as a Rooms filter and Home card; needs approval; no new data.
    6. Camera in voice — needs approval; real media-plane milestone M7 (§6.3),

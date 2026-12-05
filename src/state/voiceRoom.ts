@@ -252,11 +252,12 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       .getState()
       .servers.flatMap((server) => server.channels)
       .find((item) => item.id === roomId && item.kind === 'voice');
+    const group = useWorkspace.getState().groups.find((item) => item.id === roomId);
     if (!transport) {
-      useUi.getState().pushToast('Sign in and open a server room to use voice.', 'info');
+      useUi.getState().pushToast('Sign in and open a conversation to use voice.', 'info');
       return;
     }
-    if (!room && !channel) {
+    if (!room && !channel && !group) {
       useUi.getState().pushToast('That voice channel is not available on this server.', 'error');
       return;
     }
@@ -264,7 +265,7 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
     const generation = (voiceGeneration += 1);
     set({
       roomId,
-      roomName: channelName ?? channel?.name ?? room?.name ?? 'Voice',
+      roomName: channelName ?? channel?.name ?? group?.name ?? room?.name ?? 'Voice',
       selfId: transport.selfId,
       status: 'joining',
       joining: true,

@@ -3,7 +3,7 @@ import { create } from 'zustand';
 export type View =
   | { kind: 'home' }
   | { kind: 'friends'; friendId?: string }
-  | { kind: 'messages'; friendId?: string }
+  | { kind: 'messages'; friendId?: string; groupId?: string }
   | { kind: 'rooms' }
   | { kind: 'servers' }
   | { kind: 'notifications' }
@@ -27,7 +27,10 @@ export type ModalKind =
   | 'create-channel'
   | 'delete-server'
   | 'delete-channel'
-  | 'server-settings';
+  | 'server-settings'
+  | 'create-group'
+  | 'join-group'
+  | 'delete-group';
 
 export type ToastTone = 'info' | 'success' | 'error';
 
@@ -114,6 +117,8 @@ export function viewKey(view: View): string {
       return `room:${view.roomId}`;
     case 'server':
       return `server:${view.serverId}:${view.channelId ?? ''}`;
+    case 'messages':
+      return `messages:${view.friendId ?? ''}:${view.groupId ?? ''}`;
     case 'friends':
       return `friends:${view.friendId ?? ''}`;
     case 'settings':

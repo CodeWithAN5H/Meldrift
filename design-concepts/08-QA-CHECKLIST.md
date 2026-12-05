@@ -223,7 +223,7 @@ re-checks enforcement with tests, per gated milestone.
 | --- | --- | --- | --- |
 | 1 | Viewer cap: two vs four | Product + docs | **Resolved**: one host + two viewers (host not counted); code constant is 2; stale docs fixed in M0 |
 | 2 | Window tabs | Product | Proposed; needs approval |
-| 3 | Groups model (new entity vs flagged room membership) | Architecture + product | Proposed; needs approval; plan in `06` §6.1, gated M5c |
+| 3 | Groups model (new entity vs flagged room membership) | Architecture + product | Approved and implemented as M5c; see `stage8/M5C-GROUPS-AMENDMENT.md` |
 | 4 | Picture-in-picture window | Product + engineering | Proposed; needs approval; excluded from initial release (`06` §6.5) |
 | 5 | Games as rail item vs Rooms filter | Product | Proposed; needs approval |
 | 6 | Camera in voice (video transceiver) | Engineering | Needs approval; real media-plane work, gated M7 (`06` §6.3) |

@@ -152,7 +152,7 @@ function WorkspaceView({ view }: { view: View }) {
     case 'friends':
       return <FriendsView friendId={view.friendId ?? null} />;
     case 'messages':
-      return <MessagesView friendId={view.friendId ?? null} />;
+      return <MessagesView friendId={view.friendId ?? null} groupId={view.groupId ?? null} />;
     case 'rooms':
       return <RoomsView />;
     case 'servers':

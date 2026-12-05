@@ -1,6 +1,8 @@
 import type {
   ChannelView,
   FriendView,
+  GroupMemberView,
+  GroupView,
   MessageView,
   PublicUser,
   RoomMemberView,
@@ -11,6 +13,8 @@ import type {
 import type {
   Channel,
   Friend,
+  Group,
+  GroupMember,
   MeldriftServer,
   Message,
   Profile,
@@ -80,6 +84,28 @@ export function toServer(view: ServerView, viewerId: string): MeldriftServer {
     isOwner: view.ownerId === viewerId,
     members: view.members.map(toServerMember),
     channels: view.channels.map(toChannel),
+  };
+}
+
+export function toGroupMember(view: GroupMemberView): GroupMember {
+  return {
+    userId: view.userId,
+    username: view.username,
+    displayName: view.displayName,
+    avatarColor: view.avatarColor,
+    presence: view.presence,
+    joinedAt: view.joinedAt,
+  };
+}
+
+export function toGroup(view: GroupView): Group {
+  return {
+    id: view.id,
+    name: view.name,
+    ownerId: view.ownerId,
+    createdAt: view.createdAt,
+    lastMessageAt: view.lastMessageAt,
+    members: view.members.map(toGroupMember),
   };
 }
 

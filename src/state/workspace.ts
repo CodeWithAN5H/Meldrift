@@ -13,6 +13,8 @@ import {
   type ChannelKind,
   type Friend,
   type Game,
+  type Group,
+  type GroupMember,
   type MeldriftServer,
   type Message,
   type MessageScope,
@@ -39,6 +41,7 @@ interface WorkspaceState {
   settings: Settings;
   rooms: Room[];
   servers: MeldriftServer[];
+  groups: Group[];
   friends: Friend[];
   games: Game[];
   info: AppInfo | null;
@@ -52,12 +55,20 @@ interface WorkspaceState {
     profile: Profile;
     rooms: Room[];
     servers: MeldriftServer[];
+    groups: Group[];
     friends: Friend[];
   }) => void;
   /** Drops a room the server reported deleted, without another round trip. */
   removeRemoteRoom: (roomId: string) => void;
   removeRemoteServer: (serverId: string) => void;
   applyServerMembers: (serverId: string, members: ServerMember[]) => void;
+  removeRemoteGroup: (groupId: string) => void;
+  applyGroupMembers: (groupId: string, members: GroupMember[]) => void;
+  createGroup: (name: string) => Promise<Group | null>;
+  joinGroup: (token: string) => Promise<Group | null>;
+  createGroupInvite: (groupId: string) => Promise<{ token: string; expiresAt: number } | null>;
+  leaveGroup: (groupId: string) => Promise<boolean>;
+  deleteGroup: (groupId: string) => Promise<boolean>;
   applyRemoteChannel: (serverId: string, channel: Channel) => void;
   removeRemoteChannel: (serverId: string, channelId: string) => void;
   createServer: (name: string) => Promise<MeldriftServer | null>;
@@ -106,6 +117,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   settings: defaultSettings(),
   rooms: [],
   servers: [],
+  groups: [],
   friends: [],
   games: [],
   info: null,
@@ -132,6 +144,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
               profile: data.profile,
               rooms: sortRooms(data.rooms),
               servers: [],
+              groups: [],
               friends: data.friends,
               messages: groupMessages(data.messages),
             }),
@@ -178,6 +191,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       profile: input.profile,
       rooms: sortRooms(input.rooms),
       servers: input.servers,
+      groups: input.groups,
       friends: [...input.friends].sort((a, b) => a.displayName.localeCompare(b.displayName)),
       messages: {},
       loadingScopes: {},
@@ -217,6 +231,110 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         server.id === serverId ? { ...server, members } : server,
       ),
     }));
+  },
+
+  removeRemoteGroup: (groupId) => {
+    set((state) => ({
+      groups: state.groups.filter((group) => group.id !== groupId),
+      messages: Object.fromEntries(
+        Object.entries(state.messages).filter(([key]) => key !== scopeKey('group', groupId)),
+      ),
+    }));
+  },
+
+  applyGroupMembers: (groupId, members) => {
+    set((state) => ({
+      groups: state.groups.map((group) => (group.id === groupId ? { ...group, members } : group)),
+    }));
+  },
+
+  createGroup: async (name) => {
+    const remote = getRemoteAdapter();
+    const clean = name.trim().slice(0, 60);
+    if (!remote || !clean) return null;
+    try {
+      const group = await remote.createGroup(clean);
+      set((state) => ({ groups: [group, ...state.groups] }));
+      return group;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'Group could not be created.',
+        'error',
+      );
+      return null;
+    }
+  },
+
+  joinGroup: async (token) => {
+    const remote = getRemoteAdapter();
+    if (!remote) {
+      useUi.getState().pushToast('Sign in to join a group.', 'info');
+      return null;
+    }
+    const clean = token.trim();
+    if (!clean) {
+      useUi.getState().pushToast('Paste an invitation to join a group.', 'error');
+      return null;
+    }
+    try {
+      const group = await remote.joinGroup(clean);
+      set((state) => ({
+        groups: [group, ...state.groups.filter((item) => item.id !== group.id)],
+      }));
+      return group;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'That group could not be joined.',
+        'error',
+      );
+      return null;
+    }
+  },
+
+  createGroupInvite: async (groupId) => {
+    const remote = getRemoteAdapter();
+    if (!remote) return null;
+    try {
+      return await remote.createGroupInvite(groupId);
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'Invitation could not be created.',
+        'error',
+      );
+      return null;
+    }
+  },
+
+  leaveGroup: async (groupId) => {
+    const remote = getRemoteAdapter();
+    if (!remote) return false;
+    try {
+      await remote.leaveGroup(groupId);
+      get().removeRemoteGroup(groupId);
+      return true;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'Group could not be left.',
+        'error',
+      );
+      return false;
+    }
+  },
+
+  deleteGroup: async (groupId) => {
+    const remote = getRemoteAdapter();
+    if (!remote) return false;
+    try {
+      await remote.deleteGroup(groupId);
+      get().removeRemoteGroup(groupId);
+      return true;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'Group could not be deleted.',
+        'error',
+      );
+      return false;
+    }
   },
 
   applyRemoteChannel: (serverId, channel) => {
@@ -391,6 +509,14 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
               ),
             )
           : state.rooms,
+      groups:
+        message.scopeType === 'group'
+          ? state.groups.map((group) =>
+              group.id === message.scopeId
+                ? { ...group, lastMessageAt: message.createdAt }
+                : group,
+            )
+          : state.groups,
       servers:
         message.scopeType === 'channel'
           ? state.servers.map((server) => ({
@@ -584,6 +710,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
                 ),
               )
             : state.rooms,
+        groups:
+          scopeType === 'group'
+            ? state.groups.map((group) =>
+                group.id === scopeId ? { ...group, lastMessageAt: message.createdAt } : group,
+              )
+            : state.groups,
         servers:
           scopeType === 'channel'
             ? state.servers.map((server) => ({
@@ -710,6 +842,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         settings: defaultSettings(),
         rooms: [],
         servers: [],
+        groups: [],
         friends: [],
         games: [],
         messages: {},

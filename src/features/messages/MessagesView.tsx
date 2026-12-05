@@ -1,23 +1,30 @@
 import { useEffect, useMemo } from 'react';
-import { MessageSquare, UserPlus } from 'lucide-react';
+import { LogIn, MessageSquare, Plus, UserPlus, Users } from 'lucide-react';
 import { Avatar, Button, EmptyState, IconButton } from '@/components/ui';
 import { ChatThread } from '@/features/chat/ChatThread';
+import { GroupAvatar, GroupView } from '@/features/groups/GroupView';
 import { relativeTime } from '@/lib/format';
-import type { Friend, Message } from '@/lib/model';
+import type { Friend, Group, Message } from '@/lib/model';
 import { scopeKey, useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import './messages.css';
 
-/* Direct messages only. Group conversations are gated on the Groups backend
-   (Stage 8 C5), so they are not shown here until that milestone is approved. */
-export function MessagesView({ friendId }: { friendId: string | null }) {
+export function MessagesView({
+  friendId,
+  groupId,
+}: {
+  friendId: string | null;
+  groupId: string | null;
+}) {
   const friends = useWorkspace((state) => state.friends);
+  const groups = useWorkspace((state) => state.groups);
   const messages = useWorkspace((state) => state.messages);
   const loadMessages = useWorkspace((state) => state.loadMessages);
   const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
 
   const friendKey = friends.map((friend) => friend.id).join(',');
+  const groupKey = groups.map((group) => group.id).join(',');
 
   useEffect(() => {
     for (const friend of friends) {
@@ -26,6 +33,27 @@ export function MessagesView({ friendId }: { friendId: string | null }) {
     // friendKey intentionally captures the set without re-running on reorder.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [friendKey, loadMessages]);
+
+  useEffect(() => {
+    for (const group of groups) {
+      void loadMessages('group', group.id);
+    }
+    // groupKey does the same for groups.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupKey, loadMessages]);
+
+  const groupRows = useMemo(() => {
+    return groups
+      .map((group) => {
+        const thread = messages[scopeKey('group', group.id)] ?? [];
+        return { group, latest: thread.length ? thread[thread.length - 1] : null };
+      })
+      .sort((a, b) => {
+        const at = a.latest?.createdAt ?? a.group.lastMessageAt ?? a.group.createdAt;
+        const bt = b.latest?.createdAt ?? b.group.lastMessageAt ?? b.group.createdAt;
+        return bt - at || a.group.name.localeCompare(b.group.name);
+      });
+  }, [groups, messages]);
 
   const conversations = useMemo(() => {
     return friends
@@ -41,30 +69,63 @@ export function MessagesView({ friendId }: { friendId: string | null }) {
       });
   }, [friends, messages]);
 
+  const selectedGroup = groupId ? groups.find((group) => group.id === groupId) ?? null : null;
   const selected =
-    friends.find((friend) => friend.id === friendId) ?? conversations[0]?.friend ?? null;
+    !selectedGroup
+      ? friends.find((friend) => friend.id === friendId) ?? conversations[0]?.friend ?? null
+      : null;
 
   return (
     <div className="md-messages">
-      <aside className="md-messages__list" aria-label="Direct messages">
+      <aside className="md-messages__list" aria-label="Conversations">
         <header className="md-messages__listhead">
           <div>
             <h1 className="md-messages__title">Messages</h1>
             <p className="md-messages__sub">
-              {friends.length} {friends.length === 1 ? 'conversation' : 'conversations'}
+              {groups.length} {groups.length === 1 ? 'group' : 'groups'} · {friends.length} DM
             </p>
           </div>
-          <IconButton label="Add friend" onClick={() => openModal('add-friend')}>
-            <UserPlus size={16} />
-          </IconButton>
+          <div className="md-messages__actions">
+            <IconButton label="Join a group" onClick={() => openModal('join-group')}>
+              <LogIn size={15} />
+            </IconButton>
+            <IconButton label="Create a group" onClick={() => openModal('create-group')}>
+              <Plus size={15} />
+            </IconButton>
+          </div>
         </header>
 
-        <p className="md-messages__label">Direct messages</p>
-
         <div className="md-messages__scroll">
+          <div className="md-messages__sectionhead">
+            <p className="md-messages__label">Groups</p>
+            <span className="md-messages__count">{groups.length}</span>
+          </div>
+          {groupRows.length === 0 ? (
+            <div className="md-messages__empty-list md-messages__empty-list--tight">
+              <Users size={16} />
+              <p>No groups yet. Start one for a private circle.</p>
+            </div>
+          ) : (
+            groupRows.map(({ group, latest }) => (
+              <GroupRow
+                key={group.id}
+                group={group}
+                latest={latest}
+                active={selectedGroup?.id === group.id}
+                onOpen={() => navigate({ kind: 'messages', groupId: group.id })}
+              />
+            ))
+          )}
+
+          <div className="md-messages__sectionhead md-messages__sectionhead--spaced">
+            <p className="md-messages__label">Direct messages</p>
+            <IconButton label="Add friend" onClick={() => openModal('add-friend')}>
+              <UserPlus size={14} />
+            </IconButton>
+          </div>
           {conversations.length === 0 ? (
-            <div className="md-messages__empty-list">
-              <MessageSquare size={18} />
+            <div className="md-messages__empty-list md-messages__empty-list--tight">
+              <MessageSquare size={16} />
               <p>No direct messages yet.</p>
             </div>
           ) : (
@@ -81,46 +142,78 @@ export function MessagesView({ friendId }: { friendId: string | null }) {
         </div>
 
         <p className="md-messages__note">
-          Group conversations are not available yet. Direct messages are saved on this PC.
+          Groups are private and invitation-only. Messages are stored on your server; direct
+          messages are still saved on this PC.
         </p>
       </aside>
 
-      <section className="md-messages__pane" aria-label="Conversation">
-        {selected ? (
-          <>
-            <header className="md-messages__panehead">
-              <Avatar name={selected.displayName} size={32} presence={selected.presence} />
-              <div className="md-messages__who">
-                <p className="md-messages__name">{selected.displayName}</p>
-                <p className="md-messages__meta">
-                  @{selected.handle}
-                  <span className="md-messages__dot" aria-hidden="true" />
-                  {selected.presence === 'online' ? 'Active now' : 'Offline'}
-                </p>
-              </div>
-            </header>
-            <ChatThread
-              scopeType="dm"
-              scopeId={selected.id}
-              placeholder={`Message @${selected.displayName}`}
-              emptyTitle={`This is the start of your DM with ${selected.displayName}`}
-              emptyText="Send the first message — it is saved locally and delivered when you are signed in."
+      {selectedGroup ? (
+        <GroupView group={selectedGroup} />
+      ) : (
+        <section className="md-messages__pane" aria-label="Conversation">
+          {selected ? (
+            <>
+              <header className="md-messages__panehead">
+                <Avatar name={selected.displayName} size={32} presence={selected.presence} />
+                <div className="md-messages__who">
+                  <p className="md-messages__name">{selected.displayName}</p>
+                  <p className="md-messages__meta">
+                    @{selected.handle}
+                    <span className="md-messages__dot" aria-hidden="true" />
+                    {selected.presence === 'online' ? 'Active now' : 'Offline'}
+                  </p>
+                </div>
+              </header>
+              <ChatThread
+                scopeType="dm"
+                scopeId={selected.id}
+                placeholder={`Message @${selected.displayName}`}
+                emptyTitle={`This is the start of your DM with ${selected.displayName}`}
+                emptyText="Send the first message — it is saved locally and delivered when you are signed in."
+              />
+            </>
+          ) : (
+            <EmptyState
+              icon={<MessageSquare size={20} />}
+              title="No conversation selected"
+              text="Add a friend or create a group to start a conversation."
+              action={
+                <Button size="sm" onClick={() => openModal('add-friend')}>
+                  Add friend
+                </Button>
+              }
             />
-          </>
-        ) : (
-          <EmptyState
-            icon={<MessageSquare size={20} />}
-            title="No conversation selected"
-            text="Add a friend to start a direct message."
-            action={
-              <Button size="sm" onClick={() => openModal('add-friend')}>
-                Add friend
-              </Button>
-            }
-          />
-        )}
-      </section>
+          )}
+        </section>
+      )}
     </div>
+  );
+}
+
+function GroupRow({
+  group,
+  latest,
+  active,
+  onOpen,
+}: {
+  group: Group;
+  latest: Message | null;
+  active: boolean;
+  onOpen: () => void;
+}) {
+  return (
+    <button type="button" className="md-convrow" data-active={active} onClick={onOpen}>
+      <GroupAvatar group={group} />
+      <span className="md-convrow__body">
+        <span className="md-convrow__name">{group.name}</span>
+        <span className="md-convrow__preview">
+          {latest
+            ? latest.body
+            : `${group.members.length} ${group.members.length === 1 ? 'member' : 'members'} · Invite only`}
+        </span>
+      </span>
+      {latest ? <span className="md-convrow__time">{relativeTime(latest.createdAt)}</span> : null}
+    </button>
   );
 }
 

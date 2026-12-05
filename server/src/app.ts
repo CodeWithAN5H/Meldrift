@@ -8,6 +8,7 @@ import {
   CONTROL_MAX_TARGET_LABEL,
   CONTROL_SIGNAL_BURST,
   CONTROL_SIGNAL_WINDOW_MS,
+  GROUP_INVITE_TTL_MS,
   MAX_MESSAGE_LENGTH,
   PROTOCOL_VERSION,
   ROOM_MAX_MEMBERS,
@@ -36,6 +37,9 @@ import {
   type ServerView,
   type FriendRequestView,
   type FriendView,
+  type GroupInviteView,
+  type GroupMemberView,
+  type GroupView,
   type LoginBody,
   type MessageScope,
   type MessageView,
@@ -60,7 +64,7 @@ import {
   type TurnStatusView,
 } from '../../shared/contract';
 import { AuthError, createSession, hashPassword, revokeSession, toPublicUser, tokenFromRequest, userForToken, validateCredentials, verifyPassword } from './auth';
-import { makeInviteCode, openDatabase, orderedPair, type ChannelRow, type MessageRow, type RoomRow, type ServerRow, type UserRow } from './db';
+import { makeInviteCode, makeToken, openDatabase, orderedPair, type ChannelRow, type GroupInviteRow, type GroupRow, type MessageRow, type RoomRow, type ServerRow, type UserRow } from './db';
 import { clampTurnTtl, shortLivedTurnCredential } from './turn';
 
 export interface SocketData {
@@ -362,6 +366,21 @@ export class SignalingService {
     if (method === 'POST' && /^\/api\/channels\/[^/]+\/read$/.test(path)) {
       return this.markChannelRead(path.split('/')[3] ?? '', user, origin);
     }
+    if (method === 'POST' && path === '/api/groups') {
+      return this.createGroup(request, user, origin);
+    }
+    if (method === 'POST' && path === '/api/groups/invite') {
+      return this.joinGroup(request, user, origin);
+    }
+    if (method === 'POST' && /^\/api\/groups\/[^/]+\/invites$/.test(path)) {
+      return this.createGroupInvite(path.split('/')[3] ?? '', user, origin);
+    }
+    if (method === 'POST' && /^\/api\/groups\/[^/]+\/leave$/.test(path)) {
+      return this.leaveGroup(path.split('/')[3] ?? '', user, origin);
+    }
+    if (method === 'DELETE' && /^\/api\/groups\/[^/]+$/.test(path)) {
+      return this.deleteGroup(path.slice('/api/groups/'.length), user, origin);
+    }
     if (method === 'POST' && path === '/api/rooms') {
       return this.createRoom(request, user, origin);
     }
@@ -501,6 +520,7 @@ export class SignalingService {
       friends: this.friendsFor(user.id),
       requests: this.requestsFor(user.id),
       conversations: this.conversationsFor(user.id),
+      groups: this.groupsFor(user.id),
     };
   }
 
@@ -1056,6 +1076,285 @@ export class SignalingService {
     return this.json({ ok: true, lastReadAt: now }, 200, origin);
   }
 
+  /* ---- Private Groups (M5c) ------------------------------------------ */
+
+  private groupRow(groupId: string): GroupRow | null {
+    return this.db.query('SELECT * FROM groups WHERE id = ?').get(groupId) as GroupRow | null;
+  }
+
+  private isGroupMember(userId: string, groupId: string): boolean {
+    return Boolean(
+      this.db.query('SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?').get(groupId, userId),
+    );
+  }
+
+  private groupAudience(groupId: string): string[] {
+    return (
+      this.db.query('SELECT user_id FROM group_members WHERE group_id = ?').all(groupId) as Array<{
+        user_id: string;
+      }>
+    ).map((row) => row.user_id);
+  }
+
+  private groupMembers(groupId: string): GroupMemberView[] {
+    const rows = this.db
+      .query(
+        `SELECT group_members.user_id, group_members.joined_at,
+                users.username, users.display_name, users.avatar_color, groups.owner_id
+         FROM group_members
+         JOIN users ON users.id = group_members.user_id
+         JOIN groups ON groups.id = group_members.group_id
+         WHERE group_members.group_id = ?
+         ORDER BY CASE WHEN group_members.user_id = groups.owner_id THEN 0 ELSE 1 END,
+                  group_members.joined_at ASC`,
+      )
+      .all(groupId) as Array<{
+      user_id: string;
+      joined_at: number;
+      username: string;
+      display_name: string;
+      avatar_color: string;
+      owner_id: string;
+    }>;
+    return rows.map((row) => ({
+      userId: row.user_id,
+      username: row.username,
+      displayName: row.display_name,
+      avatarColor: row.avatar_color,
+      presence: this.presenceOf(row.user_id),
+      joinedAt: row.joined_at,
+    }));
+  }
+
+  private groupView(row: GroupRow): GroupView {
+    const last = this.db
+      .query(
+        "SELECT MAX(created_at) AS at FROM messages WHERE scope_type = 'group' AND scope_id = ?",
+      )
+      .get(row.id) as { at: number | null } | null;
+    return {
+      id: row.id,
+      name: row.name,
+      ownerId: row.owner_id,
+      createdAt: row.created_at,
+      lastMessageAt: last?.at ?? null,
+      members: this.groupMembers(row.id),
+    };
+  }
+
+  private groupsFor(userId: string): GroupView[] {
+    const rows = this.db
+      .query(
+        `SELECT groups.* FROM groups
+         JOIN group_members ON group_members.group_id = groups.id
+         WHERE group_members.user_id = ?
+         ORDER BY groups.updated_at DESC, groups.created_at ASC`,
+      )
+      .all(userId) as GroupRow[];
+    return rows.map((row) => this.groupView(row));
+  }
+
+  private async groupInviteHash(token: string): Promise<string> {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  private async createGroup(request: Request, user: PublicUser, origin: string | null): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as { name?: string } | null;
+    const name = String(body?.name ?? '').trim().slice(0, 60);
+    if (!name) return this.fail('Group needs a name', 400, origin);
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db
+        .query('INSERT INTO groups (id, name, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+        .run(id, name, user.id, now, now);
+      this.db
+        .query('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)')
+        .run(id, user.id, now);
+      this.db.exec('COMMIT;');
+    } catch (error) {
+      this.db.exec('ROLLBACK;');
+      throw error;
+    }
+    const row = this.groupRow(id);
+    if (!row) return this.fail('Group could not be created', 500, origin);
+    return this.json(this.groupView(row), 201, origin);
+  }
+
+  private async joinGroup(request: Request, user: PublicUser, origin: string | null): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as { token?: string } | null;
+    const token = String(body?.token ?? '').trim();
+    if (token.length < 20 || token.length > 128) {
+      return this.fail('That invitation is invalid or has expired', 410, origin);
+    }
+    const hash = await this.groupInviteHash(token);
+    const invite = this.db
+      .query('SELECT * FROM group_invites WHERE token_hash = ?')
+      .get(hash) as GroupInviteRow | null;
+    const now = Date.now();
+    if (!invite || invite.used_at !== null || invite.expires_at <= now) {
+      return this.fail('That invitation is invalid or has expired', 410, origin);
+    }
+    const group = this.groupRow(invite.group_id);
+    if (!group) return this.fail('That invitation is invalid or has expired', 410, origin);
+
+    if (!this.isGroupMember(user.id, group.id)) {
+      const count = (
+        this.db.query('SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?').get(group.id) as {
+          n: number;
+        }
+      ).n;
+      if (count >= this.maxVoiceParticipants) {
+        return this.fail(`This group is full (${this.maxVoiceParticipants} people)`, 409, origin);
+      }
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        const used = this.db
+          .query(
+            'UPDATE group_invites SET used_by = ?, used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?',
+          )
+          .run(user.id, now, hash, now);
+        if (used.changes !== 1) {
+          this.db.exec('ROLLBACK;');
+          return this.fail('That invitation has already been used', 410, origin);
+        }
+        this.db
+          .query('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)')
+          .run(group.id, user.id, now);
+        this.db.query('UPDATE groups SET updated_at = ? WHERE id = ?').run(now, group.id);
+        this.db.exec('COMMIT;');
+      } catch (error) {
+        this.db.exec('ROLLBACK;');
+        throw error;
+      }
+    }
+
+    const view = this.groupView(group);
+    for (const memberId of this.groupAudience(group.id)) {
+      if (memberId === user.id) continue;
+      this.sendTo(memberId, { t: 'group.members', groupId: group.id, members: view.members });
+    }
+    return this.json(view, 200, origin);
+  }
+
+  private async createGroupInvite(
+    groupId: string,
+    user: PublicUser,
+    origin: string | null,
+  ): Promise<Response> {
+    const id = this.decodeId(groupId);
+    if (!id) return this.fail('Unknown group', 400, origin);
+    const group = this.groupRow(id);
+    if (!group) return this.fail('This group no longer exists', 404, origin);
+    if (group.owner_id !== user.id) return this.fail('Only the owner can invite people', 403, origin);
+
+    const token = makeToken();
+    const expiresAt = Date.now() + GROUP_INVITE_TTL_MS;
+    const hash = await this.groupInviteHash(token);
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      // One live link at a time; creating a new one invalidates the old one.
+      this.db.query('DELETE FROM group_invites WHERE group_id = ? AND used_at IS NULL').run(id);
+      this.db
+        .query(
+          `INSERT INTO group_invites (token_hash, group_id, created_by, created_at, expires_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(hash, id, user.id, Date.now(), expiresAt);
+      this.db.exec('COMMIT;');
+    } catch (error) {
+      this.db.exec('ROLLBACK;');
+      throw error;
+    }
+    const view: GroupInviteView = { token, expiresAt };
+    return this.json(view, 201, origin);
+  }
+
+  private clearGroupLiveForMember(groupId: string, userId: string): void {
+    const voice = this.voiceRooms.get(groupId);
+    if (voice?.has(userId)) this.removeVoiceMember(groupId, userId);
+
+    const stream = this.streams.get(groupId);
+    if (stream?.hostUserId === userId) {
+      this.endStream(groupId, 'The host left the group');
+    } else if (stream?.viewers.has(userId)) {
+      stream.viewers.delete(userId);
+      this.broadcastStreamViewers(stream);
+      this.sendTo(stream.hostUserId, { t: 'stream.viewer.left', roomId: groupId, userId });
+    }
+
+    const control = this.controlSessions.get(groupId);
+    if (control) {
+      if (control.controllerId === userId) {
+        this.dropGrant(control, 'The controller left the group.');
+      }
+      const queued = control.queue.indexOf(userId);
+      if (queued !== -1) {
+        control.queue.splice(queued, 1);
+        this.broadcastControl(control);
+      }
+    }
+  }
+
+  private leaveGroup(groupId: string, user: PublicUser, origin: string | null): Response {
+    const id = this.decodeId(groupId);
+    if (!id) return this.fail('Unknown group', 400, origin);
+    const group = this.groupRow(id);
+    if (!group) return this.fail('This group no longer exists', 404, origin);
+    if (!this.isGroupMember(user.id, id)) return this.fail('You are not a member of this group', 403, origin);
+    if (group.owner_id === user.id) {
+      return this.fail('The owner must delete the group instead of leaving', 403, origin);
+    }
+
+    this.clearGroupLiveForMember(id, user.id);
+    this.db.query('DELETE FROM group_members WHERE group_id = ? AND user_id = ?').run(id, user.id);
+    this.db.query('UPDATE groups SET updated_at = ? WHERE id = ?').run(Date.now(), id);
+    const members = this.groupMembers(id);
+    for (const memberId of this.groupAudience(id)) {
+      this.sendTo(memberId, { t: 'group.members', groupId: id, members });
+    }
+    return this.json({ ok: true }, 200, origin);
+  }
+
+  private deleteGroup(groupId: string, user: PublicUser, origin: string | null): Response {
+    const id = this.decodeId(groupId);
+    if (!id) return this.fail('Unknown group', 400, origin);
+    const group = this.groupRow(id);
+    if (!group) return this.fail('This group has already been deleted', 404, origin);
+    if (group.owner_id !== user.id) return this.fail('Only the owner can delete the group', 403, origin);
+
+    const members = this.groupAudience(id);
+    const voice = this.voiceRooms.get(id);
+    if (voice) {
+      for (const userId of voice.keys()) this.sendTo(userId, { t: 'voice.left', roomId: id });
+      this.voiceRooms.delete(id);
+    }
+    if (this.streams.has(id)) this.endStream(id, 'The group was deleted');
+    else this.endControl(id, 'The group was deleted');
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db.query("DELETE FROM messages WHERE scope_type = 'group' AND scope_id = ?").run(id);
+      this.db.query('DELETE FROM groups WHERE id = ?').run(id);
+      this.db.exec('COMMIT;');
+    } catch (error) {
+      this.db.exec('ROLLBACK;');
+      throw error;
+    }
+
+    for (const memberId of members) {
+      this.sendTo(memberId, {
+        t: 'group.deleted',
+        groupId: id,
+        name: group.name,
+        actorId: user.id,
+      });
+    }
+    return this.json({ ok: true }, 200, origin);
+  }
+
   private decodeId(raw: string): string | null {
     try {
       const id = decodeURIComponent(raw);
@@ -1186,7 +1485,12 @@ export class SignalingService {
     const scopeType = url.searchParams.get('scopeType') as MessageScope | null;
     const scopeId = url.searchParams.get('scopeId') ?? '';
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 100)));
-    if (scopeType !== 'room' && scopeType !== 'dm' && scopeType !== 'channel') {
+    if (
+      scopeType !== 'room' &&
+      scopeType !== 'dm' &&
+      scopeType !== 'channel' &&
+      scopeType !== 'group'
+    ) {
       return this.fail('Unknown message scope', 400, origin);
     }
     if (!this.canRead(user.id, scopeType, scopeId)) return this.fail('No access to this conversation', 403, origin);
@@ -1235,7 +1539,15 @@ export class SignalingService {
   private canRead(userId: string, scopeType: MessageScope, scopeId: string): boolean {
     if (scopeType === 'room') return this.isRoomMember(userId, scopeId);
     if (scopeType === 'channel') return Boolean(this.channelMember(userId, scopeId));
+    if (scopeType === 'group') return this.isGroupMember(userId, scopeId);
     return this.isConversationMember(userId, scopeId);
+  }
+
+  /** Membership for a stream/control scope; Server voice channels are voice-only. */
+  private isMediaScopeMember(userId: string, scopeId: string): boolean {
+    if (this.groupRow(scopeId)) return this.isGroupMember(userId, scopeId);
+    if (this.channelRow(scopeId)) return false;
+    return this.isRoomMember(userId, scopeId);
   }
 
   /* ---- Friends --------------------------------------------------------- */
@@ -1392,6 +1704,7 @@ export class SignalingService {
         streaming: true,
         remoteControl: true,
         servers: true,
+        groups: true,
       },
       limits: {
         maxRoomMembers: this.maxRoomMembers,
@@ -1469,17 +1782,25 @@ export class SignalingService {
            WHERE id = ? AND kind = 'voice'`,
         )
         .get(roomId) as { id: string; server_id: string } | null;
-      if (!channel) {
-        this.send(socket, { t: 'voice.error', roomId, error: 'Room not found' });
-        return;
-      }
-      if (!this.isServerMember(userId, channel.server_id)) {
-        this.send(socket, {
-          t: 'voice.error',
-          roomId,
-          error: 'You are not a member of this voice channel',
-        });
-        return;
+      if (channel) {
+        if (!this.isServerMember(userId, channel.server_id)) {
+          this.send(socket, {
+            t: 'voice.error',
+            roomId,
+            error: 'You are not a member of this voice channel',
+          });
+          return;
+        }
+      } else {
+        const group = this.groupRow(roomId);
+        if (!group) {
+          this.send(socket, { t: 'voice.error', roomId, error: 'Room not found' });
+          return;
+        }
+        if (!this.isGroupMember(userId, roomId)) {
+          this.send(socket, { t: 'voice.error', roomId, error: 'You are not a member of this group' });
+          return;
+        }
       }
     }
 
@@ -1727,17 +2048,33 @@ export class SignalingService {
       return;
     }
     const room = this.db.query('SELECT * FROM rooms WHERE id = ?').get(roomId) as RoomRow | null;
-    if (!room) {
+    const group = room ? null : this.groupRow(roomId);
+    if (!room && !group) {
       this.send(socket, { t: 'stream.error', roomId, error: 'Room not found' });
       return;
     }
-    if (!this.isRoomMember(socket.data.userId, roomId)) {
-      this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this room' });
-      return;
-    }
-    if (room.owner_id !== socket.data.userId) {
-      this.send(socket, { t: 'stream.error', roomId, error: 'Only the host of this room can share a screen' });
-      return;
+    if (group) {
+      if (!this.isGroupMember(socket.data.userId, roomId)) {
+        this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this group' });
+        return;
+      }
+      if (!this.voiceRooms.get(roomId)?.has(socket.data.userId)) {
+        this.send(socket, {
+          t: 'stream.error',
+          roomId,
+          error: 'Join Group Voice before sharing your screen',
+        });
+        return;
+      }
+    } else {
+      if (!this.isRoomMember(socket.data.userId, roomId)) {
+        this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this room' });
+        return;
+      }
+      if (room!.owner_id !== socket.data.userId) {
+        this.send(socket, { t: 'stream.error', roomId, error: 'Only the host of this room can share a screen' });
+        return;
+      }
     }
     if (event.mode !== 'window' && event.mode !== 'desktop') {
       this.send(socket, { t: 'stream.error', roomId, error: 'Unknown capture mode' });
@@ -1800,8 +2137,8 @@ export class SignalingService {
       this.send(socket, { t: 'stream.error', roomId, error: 'You are hosting this stream' });
       return;
     }
-    if (!this.isRoomMember(socket.data.userId, roomId)) {
-      this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this room' });
+    if (!this.isMediaScopeMember(socket.data.userId, roomId)) {
+      this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this conversation' });
       return;
     }
 
@@ -1876,8 +2213,8 @@ export class SignalingService {
   }
 
   private handleStreamSync(socket: AuthedSocket, roomId: string): void {
-    if (!roomId || !this.isRoomMember(socket.data.userId, roomId)) {
-      this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this room' });
+    if (!roomId || !this.isMediaScopeMember(socket.data.userId, roomId)) {
+      this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this conversation' });
       return;
     }
     const session = this.streams.get(roomId);
@@ -1988,12 +2325,20 @@ export class SignalingService {
 
   /* ---- Remote control -------------------------------------------------- */
 
-  private controlView(roomId: string): ControlSessionView {
+  private controlView(roomId: string, fallbackHostId?: string): ControlSessionView {
     const room = this.db.query('SELECT * FROM rooms WHERE id = ?').get(roomId) as RoomRow | null;
+    const group = room ? null : this.groupRow(roomId);
     const session = this.controlSessions.get(roomId);
+    const hostId =
+      session?.hostUserId ??
+      this.streams.get(roomId)?.hostUserId ??
+      fallbackHostId ??
+      room?.owner_id ??
+      group?.owner_id ??
+      '';
     return {
       roomId,
-      host: this.streamParticipant(room?.owner_id ?? ''),
+      host: this.streamParticipant(hostId),
       enabled: session?.enabled ?? false,
       targetLabel: session?.targetLabel ?? null,
       queue: (session?.queue ?? []).map((userId) => this.streamParticipant(userId)),
@@ -2074,7 +2419,10 @@ export class SignalingService {
         reason,
       });
     }
-    this.broadcastToRoom(roomId, { t: 'control.state', session: this.controlView(roomId) });
+    this.broadcastToRoom(roomId, {
+      t: 'control.state',
+      session: this.controlView(roomId, session.hostUserId),
+    });
   }
 
   private handleControlEnable(
@@ -2087,15 +2435,18 @@ export class SignalingService {
       return;
     }
     const room = this.db.query('SELECT * FROM rooms WHERE id = ?').get(roomId) as RoomRow | null;
-    if (!room) {
+    const group = room ? null : this.groupRow(roomId);
+    if (!room && !group) {
       this.controlError(socket, roomId, 'Room not found');
       return;
     }
-    if (!this.isRoomMember(socket.data.userId, roomId)) {
-      this.controlError(socket, roomId, 'You are not a member of this room');
+    if (!this.isMediaScopeMember(socket.data.userId, roomId)) {
+      this.controlError(socket, roomId, 'You are not a member of this conversation');
       return;
     }
-    if (room.owner_id !== socket.data.userId) {
+    // Rooms keep their owner-only host rule; a Group lets whichever member is
+    // currently sharing manage control.
+    if (room && room.owner_id !== socket.data.userId) {
       this.controlError(socket, roomId, 'Only the room host can enable remote control');
       return;
     }
@@ -2154,8 +2505,8 @@ export class SignalingService {
   }
 
   private handleControlRequest(socket: AuthedSocket, roomId: string): void {
-    if (!roomId || !this.isRoomMember(socket.data.userId, roomId)) {
-      this.controlError(socket, roomId, 'You are not a member of this room');
+    if (!roomId || !this.isMediaScopeMember(socket.data.userId, roomId)) {
+      this.controlError(socket, roomId, 'You are not a member of this conversation');
       return;
     }
     const session = this.controlSessions.get(roomId);
@@ -2219,8 +2570,8 @@ export class SignalingService {
       this.controlError(socket, session.roomId, 'Choose another player to control the game');
       return;
     }
-    if (!this.isRoomMember(targetId, session.roomId)) {
-      this.controlError(socket, session.roomId, 'That player is not in this room');
+    if (!this.isMediaScopeMember(targetId, session.roomId)) {
+      this.controlError(socket, session.roomId, 'That player is not in this conversation');
       return;
     }
     if (!this.sockets.get(targetId)?.size) {
@@ -2295,8 +2646,8 @@ export class SignalingService {
   }
 
   private handleControlSync(socket: AuthedSocket, roomId: string): void {
-    if (!roomId || !this.isRoomMember(socket.data.userId, roomId)) {
-      this.controlError(socket, roomId, 'You are not a member of this room');
+    if (!roomId || !this.isMediaScopeMember(socket.data.userId, roomId)) {
+      this.controlError(socket, roomId, 'You are not a member of this conversation');
       return;
     }
     this.send(socket, { t: 'control.state', session: this.controlView(roomId) });
@@ -2468,6 +2819,16 @@ export class SignalingService {
       )
       .all(userId) as Array<{ id: string }>;
     for (const row of serverMates) ids.add(row.id);
+
+    const groupMates = this.db
+      .query(
+        `SELECT DISTINCT other.user_id AS id
+         FROM group_members mine
+         JOIN group_members other ON other.group_id = mine.group_id
+         WHERE mine.user_id = ?`,
+      )
+      .all(userId) as Array<{ id: string }>;
+    for (const row of groupMates) ids.add(row.id);
     return ids;
   }
 
@@ -2657,7 +3018,12 @@ export class SignalingService {
       this.send(socket, { t: 'message.error', clientId: event.clientId, error: 'Message is empty' });
       return;
     }
-    if (event.scopeType !== 'room' && event.scopeType !== 'dm' && event.scopeType !== 'channel') {
+    if (
+      event.scopeType !== 'room' &&
+      event.scopeType !== 'dm' &&
+      event.scopeType !== 'channel' &&
+      event.scopeType !== 'group'
+    ) {
       this.send(socket, { t: 'message.error', clientId: event.clientId, error: 'Unknown scope' });
       return;
     }
@@ -2682,6 +3048,8 @@ export class SignalingService {
 
     if (event.scopeType === 'room') {
       this.db.query('UPDATE rooms SET last_active_at = ? WHERE id = ?').run(now, event.scopeId);
+    } else if (event.scopeType === 'group') {
+      this.db.query('UPDATE groups SET updated_at = ? WHERE id = ?').run(now, event.scopeId);
     }
 
     const view: MessageView = {
@@ -2702,7 +3070,9 @@ export class SignalingService {
         ? this.roomAudience(event.scopeId)
         : event.scopeType === 'channel'
           ? this.serverAudience(this.channelRow(event.scopeId)?.server_id ?? '')
-          : this.conversationAudience(event.scopeId);
+          : event.scopeType === 'group'
+            ? this.groupAudience(event.scopeId)
+            : this.conversationAudience(event.scopeId);
     for (const userId of audience) {
       if (userId === socket.data.userId) continue;
       this.sendTo(userId, { t: 'message.new', message: view });
@@ -2734,7 +3104,8 @@ export class SignalingService {
   }
 
   private broadcastToRoom(roomId: string, event: ServerEvent, excludeUserId?: string): void {
-    for (const userId of this.roomAudience(roomId)) {
+    const audience = this.groupRow(roomId) ? this.groupAudience(roomId) : this.roomAudience(roomId);
+    for (const userId of audience) {
       if (userId === excludeUserId) continue;
       this.sendTo(userId, event);
     }

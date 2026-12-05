@@ -1,4 +1,12 @@
-import type { Channel, ChannelKind, MeldriftServer, Message, MessageScope, Room } from '@/lib/model';
+import type {
+  Channel,
+  ChannelKind,
+  Group,
+  MeldriftServer,
+  Message,
+  MessageScope,
+  Room,
+} from '@/lib/model';
 
 /* --------------------------------------------------------------------------
    The seam between the workspace store and the network store.
@@ -24,6 +32,11 @@ export interface RemoteAdapter {
   createChannel(serverId: string, input: { name: string; kind: ChannelKind }): Promise<Channel>;
   deleteChannel(serverId: string, channelId: string): Promise<void>;
   markChannelRead(channelId: string): Promise<void>;
+  createGroup(name: string): Promise<Group>;
+  joinGroup(token: string): Promise<Group>;
+  createGroupInvite(groupId: string): Promise<{ token: string; expiresAt: number }>;
+  leaveGroup(groupId: string): Promise<void>;
+  deleteGroup(groupId: string): Promise<void>;
 }
 
 let adapter: RemoteAdapter | null = null;

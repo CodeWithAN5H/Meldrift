@@ -34,15 +34,17 @@ specification or a prototype: **no production code has been changed.**
 | `stage6/AUDIT.md` | Correction-pass audit: token counts, contrast measurements, font licences, code facts and verification levels | Evidence; not production verification |
 | `stage6/GIT-BASELINE.md` | Recorded Git baseline before the correction pass | Evidence |
 | `stage7/VALIDATION.md` | Stage 7 final prototype validation: inspected screens, interaction tests, fixes, remaining gaps and pending approvals | Evidence; prototype only |
-| `stage8/FINAL-REVIEW.md` | Stage 8 consolidated final design review: approved/provisional/unresolved decisions, implementation dependencies, gated roadmap, risks and project-sharing record | Evidence; no implementation approved |
+| `stage8/FINAL-REVIEW.md` | Stage 8 consolidated final design review: approved/provisional/unresolved decisions, implementation dependencies, gated roadmap, risks and project-sharing record | Evidence; M5c/M5d implementation recorded in their amendments |
+| `stage8/M5C-GROUPS-AMENDMENT.md` | M5c Groups amendment: ownership/membership, hashed single-use invites, the shared message store, Group Voice, screenshare and remote-control reuse | Approved amendment; implemented on `deepseek/redesign` |
 
 **Status vocabulary.** Nothing in this package is production-verified. Captures
 were made and visually inspected; prototype interactions were exercised; none of
 that proves a feature works in the real application. Stage 7 completed the final
 prototype pass and recorded it in `stage7/VALIDATION.md`. Stage 8 consolidated
 the final design review, implementation dependencies and project-sharing
-preparation in `stage8/FINAL-REVIEW.md` and `CONTRIBUTING.md`; production
-code and the pre-existing M8 work were still not touched. The gated
+preparation in `stage8/FINAL-REVIEW.md` and `CONTRIBUTING.md`. Production work
+is now limited to the approved M5c and M5d amendments on `deepseek/redesign`;
+the pre-existing M8 work remains untouched. The gated
 milestones (M5a–M5c, M7, M9 in
 `09-ROADMAP.md`) are not implemented, and M10 is the only step that can mark
 production verification.
@@ -65,7 +67,7 @@ Three conversation kinds must stay visibly distinct:
 | Kind | What it is | Visual treatment |
 | --- | --- | --- |
 | **Private messages** | One-to-one DMs, and group DMs created explicitly | Friend avatar + presence dot; DM rail in the context panel |
-| **Groups** | Optional small voice-first groups outside a server (proposed, gated M5c) | Group mark (stacked initials); no channels; voice; camera gated M7 |
+| **Groups** | Private invitation-only groups outside a server (implemented as M5c) | Group mark (stacked initials); no channels; voice, screenshare and remote control; camera gated M7 |
 | **Servers** | Persistent spaces with Text and Voice channels | Square mark with initial; channel list; members panel |
 
 A server is not a group and a DM is not a channel. The rail, the tab strip and

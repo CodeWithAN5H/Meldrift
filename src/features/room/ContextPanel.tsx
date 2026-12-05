@@ -296,7 +296,7 @@ export function ContextPanel({ roomId }: { roomId: string }) {
             {controlSession?.enabled ? 'On' : 'Off'}
           </span>
         </header>
-        <ControlPanel room={room} />
+        <ControlPanel isOwner={room.isOwned} />
       </section>
 
       <section className="md-card md-context__card">

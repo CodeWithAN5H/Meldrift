@@ -60,6 +60,8 @@ describe('contract: discovery', () => {
       'voice',
       'streaming',
       'remoteControl',
+      'servers',
+      'groups',
     ]) {
       expect(caps.data.features[feature]).toBe(true);
     }
@@ -534,6 +536,99 @@ describe('contract: websocket presence and signaling', () => {
 
     hostSocket.close();
     guestSocket.close();
+  });
+
+  it('runs private groups with one-use invitations and persistent text', async () => {
+    const owner = await register('Group Contract Owner');
+    const member = await register('Group Contract Member');
+    const outsider = await register('Group Contract Outsider');
+    const ownerSocket = await connectTo(wsBase, owner.token);
+    const memberSocket = await connectTo(wsBase, member.token);
+    await waitFor(ownerSocket.events, (event) => event.t === 'ready');
+    await waitFor(memberSocket.events, (event) => event.t === 'ready');
+
+    const created = await api(
+      '/api/groups',
+      { method: 'POST', body: JSON.stringify({ name: 'Contract Group' }) },
+      owner.token,
+    );
+    expect(created.status).toBe(201);
+    expect(created.data.ownerId).toBe(owner.user.id);
+    expect(created.data.inviteCode).toBeUndefined();
+    const groupId = created.data.id as string;
+
+    const outsiderBoot = await api('/api/bootstrap', {}, outsider.token);
+    expect(outsiderBoot.data.groups.some((group: any) => group.id === groupId)).toBe(false);
+
+    const deniedInvite = await api(
+      `/api/groups/${groupId}/invites`,
+      { method: 'POST' },
+      outsider.token,
+    );
+    expect(deniedInvite.status).toBe(403);
+
+    const invite = await api(`/api/groups/${groupId}/invites`, { method: 'POST' }, owner.token);
+    expect(invite.status).toBe(201);
+    const joined = await api(
+      '/api/groups/invite',
+      { method: 'POST', body: JSON.stringify({ token: invite.data.token }) },
+      member.token,
+    );
+    expect(joined.status).toBe(200);
+    expect(joined.data.members).toHaveLength(2);
+
+    const reused = await api(
+      '/api/groups/invite',
+      { method: 'POST', body: JSON.stringify({ token: invite.data.token }) },
+      outsider.token,
+    );
+    expect(reused.status).toBe(410);
+
+    memberSocket.send({
+      t: 'message.send',
+      clientId: 'contract-group-1',
+      scopeType: 'group',
+      scopeId: groupId,
+      body: 'Group text survives reconnects.',
+    });
+    const ack = await waitFor(
+      memberSocket.events,
+      (event) => event.t === 'message.ack' && event.clientId === 'contract-group-1',
+    );
+    expect(ack.t === 'message.ack' && ack.message.scopeType).toBe('group');
+    await waitFor(
+      ownerSocket.events,
+      (event) => event.t === 'message.new' && event.message.scopeId === groupId,
+    );
+
+    const persisted = await api(
+      `/api/messages?scopeType=group&scopeId=${encodeURIComponent(groupId)}`,
+      {},
+      owner.token,
+    );
+    expect(persisted.status).toBe(200);
+    expect(persisted.data).toHaveLength(1);
+
+    const forbidden = await api(
+      `/api/messages?scopeType=group&scopeId=${encodeURIComponent(groupId)}`,
+      {},
+      outsider.token,
+    );
+    expect(forbidden.status).toBe(403);
+
+    const removed = await api(`/api/groups/${groupId}`, { method: 'DELETE' }, owner.token);
+    expect(removed.status).toBe(200);
+    const notified = await waitFor(
+      memberSocket.events,
+      (event) => event.t === 'group.deleted' && event.groupId === groupId,
+    );
+    expect(notified.t === 'group.deleted' && notified.name).toBe('Contract Group');
+
+    const after = await api('/api/bootstrap', {}, member.token);
+    expect(after.data.groups.some((group: any) => group.id === groupId)).toBe(false);
+
+    ownerSocket.close();
+    memberSocket.close();
   });
 
   it('rejects signaling targeted at someone outside the voice channel', async () => {

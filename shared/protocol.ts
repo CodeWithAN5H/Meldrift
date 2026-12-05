@@ -8,7 +8,7 @@ export const PROTOCOL_VERSION = 1;
 
 export type Presence = 'online' | 'idle' | 'offline';
 export type RoomKind = 'game' | 'voice';
-export type MessageScope = 'room' | 'dm' | 'channel';
+export type MessageScope = 'room' | 'dm' | 'channel' | 'group';
 
 export interface PublicUser {
   id: string;
@@ -80,6 +80,35 @@ export interface ServerView {
   channels: ChannelView[];
 }
 
+/* ---- Private Groups (M5c) ---------------------------------------------- */
+
+export interface GroupMemberView {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  presence: Presence;
+  joinedAt: number;
+}
+
+export interface GroupView {
+  id: string;
+  name: string;
+  ownerId: string;
+  createdAt: number;
+  lastMessageAt: number | null;
+  members: GroupMemberView[];
+}
+
+export interface GroupInviteView {
+  /** Returned once to the owner; only a hash is stored server-side. */
+  token: string;
+  expiresAt: number;
+}
+
+/** Owner-created Group invitations expire after seven days and are single-use. */
+export const GROUP_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 export interface FriendView {
   userId: string;
   username: string;
@@ -123,6 +152,7 @@ export interface BootstrapView {
   requests: FriendRequestView[];
   conversations: ConversationView[];
   servers: ServerView[];
+  groups: GroupView[];
 }
 
 export interface RegisterBody {
@@ -182,6 +212,8 @@ export type ServerEvent =
   | { t: 'server.deleted'; serverId: string; name: string; actorId: string }
   | { t: 'channel.created'; serverId: string; channel: ChannelView }
   | { t: 'channel.deleted'; serverId: string; channelId: string; name: string; actorId: string }
+  | { t: 'group.members'; groupId: string; members: GroupMemberView[] }
+  | { t: 'group.deleted'; groupId: string; name: string; actorId: string }
   | { t: 'friend.update'; friend: FriendView }
   | { t: 'friend.request'; request: FriendRequestView }
   | { t: 'pong'; ts: number }
@@ -217,12 +249,13 @@ export interface ApiError {
 /* ---- Group size --------------------------------------------------------- */
 
 /**
- * A group is at most three people, host included. This is a product decision,
+ * A Room is at most three people, host included. This is a product decision,
  * not a hint: every adapter enforces it on room membership, and voice,
  * spectators and control are bounded by it because they all require
- * membership. Operators can raise the room cap in server configuration;
- * `GET /api/capabilities` reports the effective numbers, and those are
- * authoritative over these defaults.
+ * membership. Private Groups use the same effective cap so their voice mesh and
+ * stream viewer count stay within the tested bounds. Operators can raise the
+ * cap in server configuration; `GET /api/capabilities` reports the effective
+ * numbers, and those are authoritative over these defaults.
  */
 export const ROOM_MAX_MEMBERS = 3;
 

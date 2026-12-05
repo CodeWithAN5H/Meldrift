@@ -35,6 +35,32 @@
   color: var(--text-tertiary);
 }
 
+.md-messages__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.md-messages__sectionhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 10px;
+}
+
+.md-messages__sectionhead--spaced {
+  margin-top: 8px;
+  border-top: 1px solid var(--line-hairline);
+  padding-top: 2px;
+}
+
+.md-messages__count {
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
 .md-messages__label {
   padding: 8px 16px 6px;
   font-size: 9.5px;
@@ -73,6 +99,10 @@
   background: var(--surface-raised);
   border-color: var(--line);
   box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.md-messages > .md-groupview {
+  height: 100%;
 }
 
 .md-convrow__body {
@@ -115,6 +145,13 @@
   padding: 16px 10px;
   font-size: var(--fs-sm);
   color: var(--text-tertiary);
+}
+
+.md-messages__empty-list--tight {
+  padding: 8px 12px 12px;
+  font-size: var(--fs-xs);
+  flex-direction: row;
+  align-items: center;
 }
 
 .md-messages__note {

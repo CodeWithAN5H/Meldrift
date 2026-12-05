@@ -20,7 +20,6 @@ import { useControlRoom } from '@/state/controlRoom';
 import { useNetwork } from '@/state/network';
 import { useStreamRoom } from '@/state/streamRoom';
 import { useUi } from '@/state/ui';
-import type { Room } from '@/lib/model';
 
 /* --------------------------------------------------------------------------
    Remote-control panel.
@@ -368,12 +367,12 @@ function SpectatorControl() {
   );
 }
 
-export function ControlPanel({ room }: { room: Room }) {
+export function ControlPanel({ isOwner }: { isOwner: boolean }) {
   const streaming = useStreamRoom((state) => Boolean(state.session));
   const hosting = useStreamRoom((state) => state.hosting);
   const selfId = useNetwork((state) => state.user?.id);
   const session = useControlRoom((state) => state.session);
-  const isHost = room.isOwned || Boolean(session && selfId && session.host.userId === selfId);
+  const isHost = isOwner || Boolean(session && selfId && session.host.userId === selfId);
 
   if (!streaming) {
     return (

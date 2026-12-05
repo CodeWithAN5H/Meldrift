@@ -25,7 +25,7 @@ import {
 import { resolveSessionServer } from '@/lib/signaling';
 import { useSignaling } from './signaling';
 import { RealtimeConnection, type SocketStatus } from '@/lib/net/realtime';
-import { toChannel, toFriend, toMessage, toProfile, toRoom, toServer, toServerMember } from '@/lib/net/map';
+import { toChannel, toFriend, toGroup, toMessage, toProfile, toRoom, toServer, toServerMember } from '@/lib/net/map';
 import { setRemoteAdapter, type RemoteAdapter } from '@/lib/net/hub';
 import { setVoiceTransport } from '@/lib/voice/transport';
 import { useVoiceRoom } from '@/state/voiceRoom';
@@ -444,6 +444,7 @@ function handleEvent(event: ServerEvent): void {
     case 'message.new': {
       const isDm = event.message.scopeType === 'dm';
       const isChannel = event.message.scopeType === 'channel';
+      const isGroup = event.message.scopeType === 'group';
       const scopeId = isDm ? peersByConversation.get(event.message.scopeId) : event.message.scopeId;
       if (!scopeId) return;
       useWorkspace.getState().appendRemoteMessage(toMessage(event.message, scopeId));
@@ -453,7 +454,7 @@ function handleEvent(event: ServerEvent): void {
           void useWorkspace.getState().markChannelRead(scopeId);
         }
       }
-      recordMessage(event.message, scopeId, isDm, isChannel);
+      recordMessage(event.message, scopeId, isDm, isChannel, isGroup);
       return;
     }
     case 'presence.update': {
@@ -489,6 +490,47 @@ function handleEvent(event: ServerEvent): void {
       const view = useUi.getState().view;
       if (view.kind === 'server' && view.channelId === event.channelId) {
         useUi.getState().navigate({ kind: 'server', serverId: event.serverId });
+      }
+      return;
+    }
+    case 'group.members': {
+      useWorkspace.getState().applyGroupMembers(event.groupId, event.members.map((member) => ({
+        userId: member.userId,
+        username: member.username,
+        displayName: member.displayName,
+        avatarColor: member.avatarColor,
+        presence: member.presence,
+        joinedAt: member.joinedAt,
+      })));
+      const presence: Record<string, Presence> = {};
+      for (const member of event.members) presence[member.userId] = member.presence;
+      useWorkspace.getState().applyPresence(presence);
+      useNetwork.setState((state) => ({ presence: { ...state.presence, ...presence } }));
+      return;
+    }
+    case 'group.deleted': {
+      useWorkspace.getState().removeRemoteGroup(event.groupId);
+      const voice = useVoiceRoom.getState();
+      if (voice.roomId === event.groupId) voice.leave('The group was deleted.');
+      const stream = useStreamRoom.getState();
+      if (stream.roomId === event.groupId) stream.leaveRoom();
+      const control = useControlRoom.getState();
+      if (control.roomId === event.groupId) control.leaveRoom();
+      const view = useUi.getState().view;
+      if (view.kind === 'messages' && view.groupId === event.groupId) {
+        useUi.getState().navigate({ kind: 'messages' });
+      }
+      if (event.actorId !== useNetwork.getState().user?.id) {
+        useNotifications.getState().push({
+          id: `group-deleted:${event.groupId}`,
+          kind: 'message',
+          title: `Group “${event.name}” was deleted`,
+          body: 'The owner deleted this group and its messages.',
+          createdAt: Date.now(),
+          actorName: 'Meldrift',
+          actorColor: '#84a9b8',
+          route: { kind: 'messages' },
+        });
       }
       return;
     }
@@ -594,13 +636,15 @@ function recordMessage(
   scopeId: string,
   isDm: boolean,
   isChannel = false,
+  isGroup = false,
 ): void {
   const selfId = useNetwork.getState().user?.id;
   if (message.authorId === selfId) return;
 
   const view = useUi.getState().view;
   if (isDm && view.kind === 'messages' && view.friendId === scopeId) return;
-  if (!isDm && !isChannel && view.kind === 'room' && view.roomId === scopeId) return;
+  if (isGroup && view.kind === 'messages' && view.groupId === scopeId) return;
+  if (!isDm && !isChannel && !isGroup && view.kind === 'room' && view.roomId === scopeId) return;
   if (isChannel && view.kind === 'server' && view.channelId === scopeId) return;
 
   const friend = isDm
@@ -615,16 +659,21 @@ function recordMessage(
       )
     : null;
   const channel = server?.channels.find((item) => item.id === scopeId);
+  const group = isGroup
+    ? useWorkspace.getState().groups.find((item) => item.id === scopeId)
+    : null;
 
   const title = isDm
     ? `${message.authorName} sent you a message`
-    : isChannel
-      ? `${message.authorName} in #${channel?.name ?? 'a channel'}`
-      : `${message.authorName} in ${room?.name ?? 'a room'}`;
+    : isGroup
+      ? `${message.authorName} in ${group?.name ?? 'a group'}`
+      : isChannel
+        ? `${message.authorName} in #${channel?.name ?? 'a channel'}`
+        : `${message.authorName} in ${room?.name ?? 'a room'}`;
 
   useNotifications.getState().push({
     id: `message:${message.id}`,
-    kind: isDm ? 'message' : isChannel ? 'server' : 'room',
+    kind: isDm ? 'message' : isChannel ? 'server' : isGroup ? 'message' : 'room',
     title,
     body: message.body,
     createdAt: message.createdAt,
@@ -634,7 +683,9 @@ function recordMessage(
       ? { kind: 'server', serverId: server?.id ?? '', channelId: scopeId }
       : isDm
         ? { kind: 'messages', friendId: friend?.id ?? scopeId }
-        : { kind: 'room', roomId: scopeId },
+        : isGroup
+          ? { kind: 'messages', groupId: scopeId }
+          : { kind: 'room', roomId: scopeId },
   });
 
   const settings = useWorkspace.getState().settings;
@@ -662,6 +713,9 @@ function applyBootstrap(data: BootstrapView): void {
   for (const server of data.servers ?? []) {
     for (const member of server.members) presence[member.userId] = member.presence;
   }
+  for (const group of data.groups ?? []) {
+    for (const member of group.members) presence[member.userId] = member.presence;
+  }
 
   useNetwork.setState({
     user: data.user,
@@ -676,6 +730,7 @@ function applyBootstrap(data: BootstrapView): void {
     profile: toProfile(data.user),
     rooms: data.rooms.map((room) => toRoom(room, data.user.id)),
     servers: (data.servers ?? []).map((server) => toServer(server, data.user.id)),
+    groups: (data.groups ?? []).map(toGroup),
     friends: data.friends.map(toFriend),
   });
 }
@@ -756,6 +811,23 @@ function makeAdapter(serverUrl: string, userId: string): RemoteAdapter {
 
     markChannelRead: async (channelId) => {
       await signalingApi.markChannelRead(serverUrl, requireToken(), channelId);
+    },
+
+    createGroup: async (name) =>
+      toGroup(await signalingApi.createGroup(serverUrl, requireToken(), name)),
+
+    joinGroup: async (inviteToken) =>
+      toGroup(await signalingApi.joinGroup(serverUrl, requireToken(), inviteToken)),
+
+    createGroupInvite: async (groupId) =>
+      signalingApi.createGroupInvite(serverUrl, requireToken(), groupId),
+
+    leaveGroup: async (groupId) => {
+      await signalingApi.leaveGroup(serverUrl, requireToken(), groupId);
+    },
+
+    deleteGroup: async (groupId) => {
+      await signalingApi.deleteGroup(serverUrl, requireToken(), groupId);
     },
   };
 }
