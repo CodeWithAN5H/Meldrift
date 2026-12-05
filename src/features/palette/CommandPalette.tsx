@@ -3,9 +3,12 @@ import { createPortal } from 'react-dom';
 import {
   Bell,
   Gamepad2,
+  Hash,
+  Headphones,
   House,
   Layers,
   Search,
+  Server as ServerIcon,
   Settings,
   Users,
   type LucideIcon,
@@ -30,6 +33,7 @@ export function CommandPalette() {
   const setOpen = useUi((state) => state.setPaletteOpen);
   const navigate = useUi((state) => state.navigate);
   const rooms = useWorkspace((state) => state.rooms);
+  const servers = useWorkspace((state) => state.servers);
   const friends = useWorkspace((state) => state.friends);
   const games = useWorkspace((state) => state.games);
 
@@ -57,6 +61,7 @@ export function CommandPalette() {
       { id: 'nav-home', group: 'Go to', label: 'Home', hint: 'Dashboard', icon: House, run: () => navigate({ kind: 'home' }) },
       { id: 'nav-friends', group: 'Go to', label: 'Friends', hint: 'Friends and DMs', icon: Users, run: () => navigate({ kind: 'friends' }) },
       { id: 'nav-rooms', group: 'Go to', label: 'Rooms', hint: 'Manage rooms', icon: Layers, run: () => navigate({ kind: 'rooms' }) },
+      { id: 'nav-servers', group: 'Go to', label: 'Servers', hint: 'Communities', icon: ServerIcon, run: () => navigate({ kind: 'servers' }) },
       { id: 'nav-notifications', group: 'Go to', label: 'Notifications', hint: 'Inbox', icon: Bell, run: () => navigate({ kind: 'notifications' }) },
       { id: 'nav-games', group: 'Go to', label: 'Games', hint: 'Your library', icon: Gamepad2, run: () => navigate({ kind: 'games' }) },
       { id: 'nav-settings', group: 'Go to', label: 'Settings', hint: 'Preferences', icon: Settings, run: () => navigate({ kind: 'settings' }) },
@@ -72,6 +77,26 @@ export function CommandPalette() {
         hint: `${room.kind === 'game' ? room.gameTitle ?? 'Game room' : 'Voice room'} · ${room.inviteCode}`,
         icon: Layers,
         run: () => navigate({ kind: 'room', roomId: room.id }),
+      }));
+
+    const channelResults: Result[] = servers
+      .flatMap((server) =>
+        server.channels.map((channel) => ({ server, channel })),
+      )
+      .filter(
+        (entry) =>
+          matches(entry.server.name) ||
+          matches(entry.channel.name) ||
+          matches(`#${entry.channel.name}`),
+      )
+      .slice(0, 6)
+      .map(({ server, channel }) => ({
+        id: `channel-${channel.id}`,
+        group: 'Servers',
+        label: `${channel.kind === 'text' ? '#' : ''}${channel.name}`,
+        hint: server.name,
+        icon: channel.kind === 'text' ? Hash : Headphones,
+        run: () => navigate({ kind: 'server', serverId: server.id, channelId: channel.id }),
       }));
 
     const friendResults: Result[] = friends
@@ -98,8 +123,11 @@ export function CommandPalette() {
         run: () => navigate({ kind: 'games' }),
       }));
 
-    return [...nav, ...roomResults, ...friendResults, ...gameResults].slice(0, 14);
-  }, [friends, games, navigate, query, rooms]);
+    return [...nav, ...channelResults, ...roomResults, ...friendResults, ...gameResults].slice(
+      0,
+      14,
+    );
+  }, [friends, games, navigate, query, rooms, servers]);
 
   useEffect(() => {
     const node = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');

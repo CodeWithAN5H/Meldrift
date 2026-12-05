@@ -38,6 +38,38 @@ export interface Room {
   lastActiveAt: number;
 }
 
+export interface ServerMember {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  role: ServerRole;
+  presence: Presence;
+  joinedAt: number;
+}
+
+export interface Channel {
+  id: string;
+  serverId: string;
+  name: string;
+  kind: ChannelKind;
+  position: number;
+  createdAt: number;
+  unreadCount: number;
+  lastMessageAt: number | null;
+}
+
+export interface MeldriftServer {
+  id: string;
+  name: string;
+  ownerId: string;
+  inviteCode: string;
+  createdAt: number;
+  isOwner: boolean;
+  members: ServerMember[];
+  channels: Channel[];
+}
+
 export interface Friend {
   id: string;
   displayName: string;
@@ -47,7 +79,9 @@ export interface Friend {
   createdAt: number;
 }
 
-export type MessageScope = 'room' | 'dm';
+export type MessageScope = 'room' | 'dm' | 'channel';
+export type ChannelKind = 'text' | 'voice';
+export type ServerRole = 'owner' | 'member';
 
 export interface Message {
   id: string;

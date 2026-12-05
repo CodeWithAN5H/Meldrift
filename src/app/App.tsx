@@ -23,6 +23,11 @@ import { NotificationsView } from '@/features/notifications/NotificationsView';
 import { GamesView } from '@/features/games/GamesView';
 import { SettingsView } from '@/features/settings/SettingsView';
 import { RoomView } from '@/features/room/RoomView';
+import { ServersView } from '@/features/server/ServersView';
+import { ServerView } from '@/features/server/ServerView';
+import { ServerSidebar } from '@/features/server/ServerSidebar';
+import { ServerRail } from '@/features/server/ServerRail';
+import { ServerContextPanel } from '@/features/server/ServerContextPanel';
 import { Onboarding } from '@/features/onboarding/Onboarding';
 import { ModalHost } from '@/features/modals/ModalHost';
 import { CommandPalette } from '@/features/palette/CommandPalette';
@@ -95,7 +100,8 @@ function Shell() {
   // Each screen owns its left panel: Rooms and the conversation screens use
   // their reference browse rails, while only a live room and the library use
   // the shared room sidebar.
-  const sidebarVisible = view.kind === 'room' || view.kind === 'games';
+  const sidebarVisible = view.kind === 'room' || view.kind === 'games' || view.kind === 'server';
+  const serverView = view.kind === 'server' ? view : null;
 
   return (
     <div className="md-shell">
@@ -103,19 +109,32 @@ function Shell() {
       <TitleBar />
       <div
         className="md-body"
-        data-context={view.kind === 'room' && contextOpen}
+        data-context={(view.kind === 'room' || view.kind === 'server') && contextOpen}
         data-sidebar={!sidebarVisible ? 'hidden' : collapsed ? 'collapsed' : 'expanded'}
+        data-server={serverView ? 'true' : 'false'}
         style={
           {
             '--sidebar-w': `${collapsed ? 44 : sidebarWidth}px`,
           } as CSSProperties
         }
       >
-        {sidebarVisible ? <RoomSidebar compact={compact} /> : null}
+        {serverView ? <ServerRail serverId={serverView.serverId} /> : null}
+        {serverView ? (
+          <ServerSidebar
+            serverId={serverView.serverId}
+            channelId={serverView.channelId}
+            compact={compact}
+          />
+        ) : sidebarVisible ? (
+          <RoomSidebar compact={compact} />
+        ) : null}
         <main className="md-workspace" aria-label="Workspace">
           <WorkspaceView view={view} />
         </main>
         {view.kind === 'room' && contextOpen ? <ContextPanel roomId={view.roomId} /> : null}
+        {serverView && contextOpen ? (
+          <ServerContextPanel serverId={serverView.serverId} />
+        ) : null}
       </div>
       <VoiceDock />
       <ModalHost />
@@ -136,6 +155,10 @@ function WorkspaceView({ view }: { view: View }) {
       return <MessagesView friendId={view.friendId ?? null} />;
     case 'rooms':
       return <RoomsView />;
+    case 'servers':
+      return <ServersView />;
+    case 'server':
+      return <ServerView serverId={view.serverId} channelId={view.channelId} />;
     case 'notifications':
       return <NotificationsView />;
     case 'games':

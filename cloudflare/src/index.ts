@@ -11,7 +11,9 @@ import {
   isValidUsername,
   normalizeUsername,
   type BootstrapView,
+  type CreateChannelBody,
   type CreateRoomBody,
+  type CreateServerBody,
   type LoginBody,
   type MessageScope,
   type PublicUser,
@@ -69,6 +71,32 @@ import {
   type Env,
 } from './config';
 import { iceFor, turnStatus, turnUsageReport } from './turn';
+import {
+  addServerMember,
+  channelById,
+  channelName,
+  channelNameTaken,
+  createChannel,
+  createServer,
+  deleteChannel,
+  deleteServer,
+  isChannelMember,
+  isServerMember,
+  isServerOwner,
+  leaveServer,
+  markChannelRead,
+  nextChannelPosition,
+  serverAudience,
+  serverByInvite,
+  serverById,
+  serverChannels,
+  serverMembers,
+  serverView,
+  serversFor,
+  serverVoiceChannels,
+  textChannelCount,
+  type ChannelRow,
+} from './servers';
 
 /* --------------------------------------------------------------------------
    Cloudflare Worker: the Meldrift contract over HTTP, plus the routing of
@@ -110,6 +138,7 @@ async function capabilities(env: Env): Promise<ServerCapabilitiesView> {
       voice: true,
       streaming: true,
       remoteControl: true,
+      servers: true,
     },
     limits: {
       maxRoomMembers: limits.maxRoomMembers,
@@ -285,6 +314,10 @@ async function route(request: Request, env: Env, url: URL, origin: string | null
   if (method === 'GET' && path === '/api/bootstrap') {
     const snapshot = await bootstrapFor(env.DB, user.id);
     const presence = await presenceFor(env, user.id);
+    const servers = (await serversFor(env.DB, user.id)).map((server) => ({
+      ...server,
+      members: patchPresence(server.members, presence),
+    }));
     const view: BootstrapView = {
       protocol: PROTOCOL_VERSION,
       user,
@@ -292,6 +325,7 @@ async function route(request: Request, env: Env, url: URL, origin: string | null
         ...room,
         members: patchPresence(room.members, presence),
       })),
+      servers,
       friends: patchPresence(snapshot.friends, presence),
       requests: snapshot.requests,
       conversations: snapshot.conversations.map((conversation) => ({
@@ -331,6 +365,28 @@ async function route(request: Request, env: Env, url: URL, origin: string | null
     );
   }
 
+  if (method === 'POST' && path === '/api/servers') {
+    return createServerRoute(request, env, user, origin);
+  }
+  if (method === 'POST' && path === '/api/servers/join') {
+    return joinServerRoute(request, env, user, origin);
+  }
+  if (method === 'POST' && /^\/api\/servers\/[^/]+\/leave$/.test(path)) {
+    return leaveServerRoute(path.split('/')[3] ?? '', env, user, origin);
+  }
+  if (method === 'DELETE' && /^\/api\/servers\/[^/]+$/.test(path)) {
+    return deleteServerRoute(path.slice('/api/servers/'.length), env, user, origin);
+  }
+  if (method === 'POST' && /^\/api\/servers\/[^/]+\/channels$/.test(path)) {
+    return createChannelRoute(request, path.split('/')[3] ?? '', env, user, origin);
+  }
+  if (method === 'DELETE' && /^\/api\/servers\/[^/]+\/channels\/[^/]+$/.test(path)) {
+    const parts = path.split('/');
+    return deleteChannelRoute(parts[3] ?? '', parts[5] ?? '', env, user, origin);
+  }
+  if (method === 'POST' && /^\/api\/channels\/[^/]+\/read$/.test(path)) {
+    return markChannelReadRoute(path.split('/')[3] ?? '', env, user, origin);
+  }
   if (method === 'POST' && path === '/api/rooms') {
     return createRoomRoute(request, env, user, origin);
   }
@@ -448,6 +504,243 @@ function dummyHash(iterations: number): Promise<string> {
   return dummy;
 }
 
+/* ---- servers and channels ------------------------------------------------ */
+
+async function serverWithPresence(env: Env, row: Awaited<ReturnType<typeof serverById>>, userId: string) {
+  if (!row) return null;
+  const view = await serverView(env.DB, row, userId);
+  const presence = await presenceFor(env, userId);
+  return { ...view, members: patchPresence(view.members, presence) };
+}
+
+function decoded(raw: string): string | null {
+  try {
+    const value = decodeURIComponent(raw);
+    return value && value.length <= 64 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function createServerRoute(
+  request: Request,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const body = await readJson<CreateServerBody>(request);
+  const name = String(body?.name ?? '').trim().slice(0, 60);
+  if (!name) return fail('Server needs a name', 400, origin, 'invalid_input');
+
+  let inviteCode = makeInviteCode();
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    if (!(await serverByInvite(env.DB, inviteCode))) break;
+    inviteCode = makeInviteCode();
+  }
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  await createServer(env.DB, {
+    id,
+    name,
+    inviteCode,
+    textChannelId: crypto.randomUUID(),
+    voiceChannelId: crypto.randomUUID(),
+    ownerId: user.id,
+    now,
+  });
+  const view = await serverWithPresence(env, await serverById(env.DB, id), user.id);
+  return json(view, 201, origin);
+}
+
+async function joinServerRoute(
+  request: Request,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const body = await readJson<{ code?: string }>(request);
+  const code = String(body?.code ?? '').trim().toUpperCase();
+  if (!code) return fail('Enter an invite code', 400, origin, 'invalid_input');
+  const row = await serverByInvite(env.DB, code);
+  if (!row) return fail('No server matches that code', 404, origin, 'not_found');
+
+  const result = await addServerMember(env.DB, row.id, user.id);
+  const view = await serverWithPresence(env, row, user.id);
+  if (!view) return fail('Server could not be joined', 500, origin, 'server_error');
+  if (result === 'joined') {
+    const members = view.members;
+    for (const memberId of await serverAudience(env.DB, row.id)) {
+      if (memberId === user.id) continue;
+      await notify(env, memberId, { t: 'server.members', serverId: row.id, members });
+    }
+  }
+  return json(view, 200, origin);
+}
+
+async function leaveServerRoute(
+  rawId: string,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const id = decoded(rawId);
+  if (!id) return fail('Unknown server', 400, origin, 'invalid_input');
+  const row = await serverById(env.DB, id);
+  if (!row) return fail('This server no longer exists', 404, origin, 'not_found');
+  if (!(await isServerMember(env.DB, id, user.id))) {
+    return fail('You are not a member of this server', 403, origin, 'forbidden');
+  }
+  if (row.owner_id === user.id) {
+    return fail('The owner must delete the server instead of leaving', 403, origin, 'forbidden');
+  }
+  for (const channelId of await serverVoiceChannels(env.DB, id)) {
+    await roomHub(env, channelId)
+      .fetch('https://room/member-left', {
+        method: 'POST',
+        body: JSON.stringify({ userId: user.id }),
+      })
+      .catch(() => undefined);
+  }
+  await leaveServer(env.DB, id, user.id);
+  const presence = await presenceFor(env, user.id);
+  const members = patchPresence(await serverMembers(env.DB, id), presence);
+  for (const memberId of await serverAudience(env.DB, id)) {
+    await notify(env, memberId, { t: 'server.members', serverId: id, members });
+  }
+  return json({ ok: true }, 200, origin);
+}
+
+async function deleteServerRoute(
+  rawId: string,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const id = decoded(rawId);
+  if (!id) return fail('Unknown server', 400, origin, 'invalid_input');
+  const row = await serverById(env.DB, id);
+  if (!row) return fail('This server has already been deleted', 404, origin, 'not_found');
+  if (row.owner_id !== user.id) {
+    return fail('Only the server owner can delete it', 403, origin, 'forbidden');
+  }
+  const members = await serverAudience(env.DB, id);
+  const voiceChannels = await serverVoiceChannels(env.DB, id);
+  await deleteServer(env.DB, id);
+  for (const channelId of voiceChannels) {
+    await roomHub(env, channelId)
+      .fetch('https://room/voice-scope-deleted', {
+        method: 'POST',
+        body: '{}',
+      })
+      .catch(() => undefined);
+  }
+  for (const memberId of members) {
+    await notify(env, memberId, {
+      t: 'server.deleted',
+      serverId: id,
+      name: row.name,
+      actorId: user.id,
+    });
+  }
+  return json({ ok: true }, 200, origin);
+}
+
+async function createChannelRoute(
+  request: Request,
+  rawServerId: string,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const serverId = decoded(rawServerId);
+  if (!serverId) return fail('Unknown server', 400, origin, 'invalid_input');
+  const server = await serverById(env.DB, serverId);
+  if (!server) return fail('This server no longer exists', 404, origin, 'not_found');
+  if (!(await isServerOwner(env.DB, serverId, user.id))) {
+    return fail('Only the owner can create channels', 403, origin, 'forbidden');
+  }
+  const body = await readJson<CreateChannelBody>(request);
+  const kind = body?.kind === 'voice' ? 'voice' : 'text';
+  const name = channelName(body?.name, kind);
+  if (!name) {
+    return fail('Channel names use letters, numbers, spaces, - or _', 400, origin, 'invalid_input');
+  }
+  if (await channelNameTaken(env.DB, serverId, name)) {
+    return fail('That channel already exists', 409, origin, 'conflict');
+  }
+  const row: ChannelRow = {
+    id: crypto.randomUUID(),
+    server_id: serverId,
+    name,
+    kind,
+    position: await nextChannelPosition(env.DB, serverId),
+    created_at: Date.now(),
+  };
+  await createChannel(env.DB, row);
+  const channel = (await serverChannels(env.DB, serverId, user.id)).find(
+    (entry) => entry.id === row.id,
+  );
+  if (!channel) return fail('Channel could not be created', 500, origin, 'server_error');
+  for (const memberId of await serverAudience(env.DB, serverId)) {
+    await notify(env, memberId, { t: 'channel.created', serverId, channel });
+  }
+  return json(channel, 201, origin);
+}
+
+async function deleteChannelRoute(
+  rawServerId: string,
+  rawChannelId: string,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const serverId = decoded(rawServerId);
+  const channelId = decoded(rawChannelId);
+  if (!serverId || !channelId) return fail('Unknown channel', 400, origin, 'invalid_input');
+  const server = await serverById(env.DB, serverId);
+  if (!server) return fail('This server no longer exists', 404, origin, 'not_found');
+  if (!(await isServerOwner(env.DB, serverId, user.id))) {
+    return fail('Only the owner can delete channels', 403, origin, 'forbidden');
+  }
+  const channel = await channelById(env.DB, channelId);
+  if (!channel || channel.server_id !== serverId) {
+    return fail('Unknown channel', 404, origin, 'not_found');
+  }
+  if (channel.kind === 'text' && (await textChannelCount(env.DB, serverId)) <= 1) {
+    return fail('A server needs at least one text channel', 409, origin, 'conflict');
+  }
+  await deleteChannel(env.DB, serverId, channelId);
+  await roomHub(env, channelId)
+    .fetch('https://room/voice-scope-deleted', { method: 'POST', body: '{}' })
+    .catch(() => undefined);
+  for (const memberId of await serverAudience(env.DB, serverId)) {
+    await notify(env, memberId, {
+      t: 'channel.deleted',
+      serverId,
+      channelId,
+      name: channel.name,
+      actorId: user.id,
+    });
+  }
+  return json({ ok: true }, 200, origin);
+}
+
+async function markChannelReadRoute(
+  rawId: string,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const channelId = decoded(rawId);
+  if (!channelId) return fail('Unknown channel', 400, origin, 'invalid_input');
+  if (!(await isChannelMember(env.DB, channelId, user.id))) {
+    return fail('No access to this channel', 403, origin, 'forbidden');
+  }
+  const now = Date.now();
+  await markChannelRead(env.DB, channelId, user.id, now);
+  return json({ ok: true, lastReadAt: now }, 200, origin);
+}
+
 /* ---- rooms --------------------------------------------------------------- */
 
 async function createRoomRoute(
@@ -563,7 +856,7 @@ async function messagesRoute(
   // `limit=abc` must not reach SQL as NaN and turn a read into a 500.
   const requested = Math.trunc(Number(url.searchParams.get('limit') ?? 100));
   const limit = Number.isFinite(requested) ? Math.min(200, Math.max(1, requested)) : 100;
-  if (scopeType !== 'room' && scopeType !== 'dm') {
+  if (scopeType !== 'room' && scopeType !== 'dm' && scopeType !== 'channel') {
     return fail('Unknown message scope', 400, origin, 'invalid_input');
   }
   if (!scopeId) return fail('Missing scope', 400, origin, 'invalid_input');
@@ -571,7 +864,9 @@ async function messagesRoute(
   const allowed =
     scopeType === 'room'
       ? await isRoomMember(env.DB, scopeId, user.id)
-      : await isConversationMember(env.DB, scopeId, user.id);
+      : scopeType === 'channel'
+        ? await isChannelMember(env.DB, scopeId, user.id)
+        : await isConversationMember(env.DB, scopeId, user.id);
   if (!allowed) return fail('No access to this conversation', 403, origin, 'forbidden');
 
   return json(await listMessages(env.DB, scopeType, scopeId, limit), 200, origin);

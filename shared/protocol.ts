@@ -8,7 +8,7 @@ export const PROTOCOL_VERSION = 1;
 
 export type Presence = 'online' | 'idle' | 'offline';
 export type RoomKind = 'game' | 'voice';
-export type MessageScope = 'room' | 'dm';
+export type MessageScope = 'room' | 'dm' | 'channel';
 
 export interface PublicUser {
   id: string;
@@ -41,6 +41,43 @@ export interface RoomView {
   createdAt: number;
   lastActiveAt: number;
   members: RoomMemberView[];
+}
+
+/* ---- Servers and channels (M5d) ---------------------------------------- */
+
+export type ServerRole = 'owner' | 'member';
+export type ChannelKind = 'text' | 'voice';
+
+export interface ServerMemberView {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  role: ServerRole;
+  presence: Presence;
+  joinedAt: number;
+}
+
+export interface ChannelView {
+  id: string;
+  serverId: string;
+  name: string;
+  kind: ChannelKind;
+  position: number;
+  createdAt: number;
+  /** Messages after this user's last read marker. */
+  unreadCount: number;
+  lastMessageAt: number | null;
+}
+
+export interface ServerView {
+  id: string;
+  name: string;
+  ownerId: string;
+  inviteCode: string;
+  createdAt: number;
+  members: ServerMemberView[];
+  channels: ChannelView[];
 }
 
 export interface FriendView {
@@ -85,6 +122,7 @@ export interface BootstrapView {
   friends: FriendView[];
   requests: FriendRequestView[];
   conversations: ConversationView[];
+  servers: ServerView[];
 }
 
 export interface RegisterBody {
@@ -103,6 +141,15 @@ export interface CreateRoomBody {
   name: string;
   kind: RoomKind;
   gameTitle?: string | null;
+}
+
+export interface CreateServerBody {
+  name: string;
+}
+
+export interface CreateChannelBody {
+  name: string;
+  kind: ChannelKind;
 }
 
 export type ClientEvent =
@@ -131,6 +178,10 @@ export type ServerEvent =
   | { t: 'room.members'; roomId: string; members: RoomMemberView[] }
   /** Sent to every member after the host deleted the room on the server. */
   | { t: 'room.deleted'; roomId: string; name: string; actorId: string }
+  | { t: 'server.members'; serverId: string; members: ServerMemberView[] }
+  | { t: 'server.deleted'; serverId: string; name: string; actorId: string }
+  | { t: 'channel.created'; serverId: string; channel: ChannelView }
+  | { t: 'channel.deleted'; serverId: string; channelId: string; name: string; actorId: string }
   | { t: 'friend.update'; friend: FriendView }
   | { t: 'friend.request'; request: FriendRequestView }
   | { t: 'pong'; ts: number }

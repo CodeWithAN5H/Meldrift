@@ -3,6 +3,10 @@ import { Database } from 'bun:sqlite';
 /* --------------------------------------------------------------------------
    Server persistence. One SQLite file, WAL enabled, prepared statements cached
    by bun:sqlite. All timestamps are Unix milliseconds.
+
+   M5d adds account-backed Servers and Channels. They are separate from rooms:
+   no server is a room, and no channel is a room. The only change to an
+   existing table is the message scope constraint, which gains 'channel'.
    -------------------------------------------------------------------------- */
 
 export interface UserRow {
@@ -34,7 +38,26 @@ export interface MessageRow {
   created_at: number;
 }
 
+export interface ServerRow {
+  id: string;
+  name: string;
+  owner_id: string;
+  invite_code: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ChannelRow {
+  id: string;
+  server_id: string;
+  name: string;
+  kind: string;
+  position: number;
+  created_at: number;
+}
+
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const SCHEMA_VERSION_M5D = 1;
 
 export function makeInviteCode(): string {
   const bytes = new Uint8Array(7);
@@ -56,11 +79,28 @@ export function openDatabase(path: string): Database {
   db.exec('PRAGMA synchronous = NORMAL;');
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 3000;');
-  migrate(db);
+  migrate(db, path);
   return db;
 }
 
-export function migrate(db: Database): void {
+export function schemaVersion(db: Database): number {
+  const row = db.query('PRAGMA user_version').get() as { user_version: number };
+  return row.user_version;
+}
+
+/**
+ * VACUUM INTO produces a consistent copy even while WAL contains committed
+ * pages. It is the backup taken before the only migration that changes an
+ * existing table. A backup failure aborts the migration: starting up with a
+ * half-migrated database would be worse than refusing to start.
+ */
+function backupBeforeM5d(db: Database, path: string): void {
+  if (path === ':memory:' || schemaVersion(db) >= SCHEMA_VERSION_M5D) return;
+  const target = `${path}.pre-m5d-${Date.now()}.bak`;
+  db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+}
+
+export function migrate(db: Database, path = ':memory:'): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id            TEXT PRIMARY KEY,
@@ -126,6 +166,133 @@ export function migrate(db: Database): void {
       PRIMARY KEY (user_a, user_b)
     );
   `);
+
+  if (schemaVersion(db) >= SCHEMA_VERSION_M5D) return;
+  backupBeforeM5d(db, path);
+  migrateToM5d(db);
+}
+
+/**
+ * Up migration. SQLite cannot alter a CHECK constraint, so the messages table
+ * is rebuilt and every existing row is copied. Existing room and DM rows are
+ * preserved exactly; channel messages are only possible after this succeeds.
+ */
+export function migrateToM5d(db: Database): void {
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS servers (
+        id          TEXT PRIMARY KEY,
+        name        TEXT NOT NULL,
+        owner_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        invite_code TEXT NOT NULL UNIQUE,
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_servers_owner ON servers (owner_id);
+
+      CREATE TABLE IF NOT EXISTS server_members (
+        server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role      TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner','member')),
+        joined_at INTEGER NOT NULL,
+        PRIMARY KEY (server_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_server_members_user ON server_members (user_id);
+
+      CREATE TABLE IF NOT EXISTS channels (
+        id         TEXT PRIMARY KEY,
+        server_id  TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        name       TEXT NOT NULL COLLATE NOCASE,
+        kind       TEXT NOT NULL CHECK (kind IN ('text','voice')),
+        position   INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (server_id, name)
+      );
+      CREATE INDEX IF NOT EXISTS idx_channels_server ON channels (server_id, position);
+
+      CREATE TABLE IF NOT EXISTS channel_reads (
+        user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        channel_id   TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        last_read_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, channel_id)
+      );
+    `);
+
+    const definition = db
+      .query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'")
+      .get() as { sql: string } | null;
+    if (!definition?.sql.includes("'channel'")) {
+      db.exec(`
+        CREATE TABLE messages_m5d (
+          id         TEXT PRIMARY KEY,
+          scope_type TEXT NOT NULL CHECK (scope_type IN ('room','dm','channel')),
+          scope_id   TEXT NOT NULL,
+          author_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          body       TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO messages_m5d (id, scope_type, scope_id, author_id, body, created_at)
+          SELECT id, scope_type, scope_id, author_id, body, created_at FROM messages;
+        DROP TABLE messages;
+        ALTER TABLE messages_m5d RENAME TO messages;
+        CREATE INDEX IF NOT EXISTS idx_messages_scope
+          ON messages (scope_type, scope_id, created_at);
+      `);
+    }
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION_M5D};`);
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
+  }
+}
+
+/**
+ * Down migration for rollback verification. Channel data belongs to M5d and is
+ * deleted first; every Room and DM row is copied back unchanged. This is only
+ * safe when the caller has already stopped the service and backed up the DB.
+ */
+export function migrateDownFromM5d(db: Database): void {
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.exec(`
+      DELETE FROM messages WHERE scope_type = 'channel';
+      DROP TABLE IF EXISTS channel_reads;
+      DROP TABLE IF EXISTS channels;
+      DROP TABLE IF EXISTS server_members;
+      DROP TABLE IF EXISTS servers;
+    `);
+    const definition = db
+      .query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'")
+      .get() as { sql: string } | null;
+    if (definition?.sql.includes("'channel'")) {
+      db.exec(`
+        CREATE TABLE messages_pre_m5d (
+          id         TEXT PRIMARY KEY,
+          scope_type TEXT NOT NULL CHECK (scope_type IN ('room','dm')),
+          scope_id   TEXT NOT NULL,
+          author_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          body       TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO messages_pre_m5d (id, scope_type, scope_id, author_id, body, created_at)
+          SELECT id, scope_type, scope_id, author_id, body, created_at FROM messages;
+        DROP TABLE messages;
+        ALTER TABLE messages_pre_m5d RENAME TO messages;
+        CREATE INDEX IF NOT EXISTS idx_messages_scope
+          ON messages (scope_type, scope_id, created_at);
+      `);
+    }
+    db.exec('PRAGMA user_version = 0;');
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
 }
 
 /** Friend links are stored once per pair, ordered, so both directions agree. */

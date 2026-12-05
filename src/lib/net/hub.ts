@@ -1,4 +1,4 @@
-import type { Message, MessageScope, Room } from '@/lib/model';
+import type { Channel, ChannelKind, MeldriftServer, Message, MessageScope, Room } from '@/lib/model';
 
 /* --------------------------------------------------------------------------
    The seam between the workspace store and the network store.
@@ -17,6 +17,13 @@ export interface RemoteAdapter {
   joinRoom(code: string): Promise<Room>;
   deleteRoom(roomId: string): Promise<void>;
   removeFriend(userId: string): Promise<void>;
+  createServer(name: string): Promise<MeldriftServer>;
+  joinServer(code: string): Promise<MeldriftServer>;
+  leaveServer(serverId: string): Promise<void>;
+  deleteServer(serverId: string): Promise<void>;
+  createChannel(serverId: string, input: { name: string; kind: ChannelKind }): Promise<Channel>;
+  deleteChannel(serverId: string, channelId: string): Promise<void>;
+  markChannelRead(channelId: string): Promise<void>;
 }
 
 let adapter: RemoteAdapter | null = null;

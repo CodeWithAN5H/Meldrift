@@ -6,6 +6,7 @@ import {
   Gamepad2,
   MessageSquare,
   Moon,
+  Server as ServerIcon,
   UserPlus,
 } from 'lucide-react';
 import { useNotifications, type AppNotification } from '@/state/notifications';
@@ -16,19 +17,21 @@ import { Avatar, Button, EmptyState } from '@/components/ui';
 import { relativeTime } from '@/lib/format';
 import './notifications.css';
 
-type InboxFilter = 'all' | 'messages' | 'requests' | 'rooms';
+type InboxFilter = 'all' | 'messages' | 'requests' | 'rooms' | 'servers';
 
 const FILTERS: Array<{ id: InboxFilter; label: string; icon: typeof Bell }> = [
   { id: 'all', label: 'All', icon: Bell },
   { id: 'messages', label: 'Messages', icon: MessageSquare },
   { id: 'requests', label: 'Friend requests', icon: UserPlus },
   { id: 'rooms', label: 'Rooms', icon: Gamepad2 },
+  { id: 'servers', label: 'Servers', icon: ServerIcon },
 ];
 
 function filterMatches(item: AppNotification, filter: InboxFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'messages') return item.kind === 'message';
   if (filter === 'requests') return item.kind === 'request';
+  if (filter === 'servers') return item.kind === 'server';
   return item.kind === 'room';
 }
 
@@ -67,6 +70,7 @@ export function NotificationsView() {
       messages: items.filter((item) => item.kind === 'message').length,
       requests: items.filter((item) => item.kind === 'request').length,
       rooms: items.filter((item) => item.kind === 'room').length,
+      servers: items.filter((item) => item.kind === 'server').length,
     }),
     [items],
   );

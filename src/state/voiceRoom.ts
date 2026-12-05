@@ -44,7 +44,7 @@ interface VoiceRoomState {
   deafened: boolean;
   speaking: boolean;
   participants: Record<string, VoicePeer>;
-  join: (roomId: string) => Promise<void>;
+  join: (roomId: string, name?: string) => Promise<void>;
   leave: (reason?: string) => void;
   toggleMuted: () => void;
   toggleDeafened: () => void;
@@ -241,26 +241,30 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
   speaking: false,
   participants: {},
 
-  join: async (roomId) => {
+  join: async (roomId, channelName) => {
     const current = get();
     if (current.roomId === roomId && (current.joining || joined)) return;
     if (current.roomId) get().leave();
 
     const transport = getVoiceTransport();
     const room = useWorkspace.getState().rooms.find((item) => item.id === roomId);
+    const channel = useWorkspace
+      .getState()
+      .servers.flatMap((server) => server.channels)
+      .find((item) => item.id === roomId && item.kind === 'voice');
     if (!transport) {
       useUi.getState().pushToast('Sign in and open a server room to use voice.', 'info');
       return;
     }
-    if (!room) {
-      useUi.getState().pushToast('That room is not available on this server.', 'error');
+    if (!room && !channel) {
+      useUi.getState().pushToast('That voice channel is not available on this server.', 'error');
       return;
     }
 
     const generation = (voiceGeneration += 1);
     set({
       roomId,
-      roomName: room.name,
+      roomName: channelName ?? channel?.name ?? room?.name ?? 'Voice',
       selfId: transport.selfId,
       status: 'joining',
       joining: true,

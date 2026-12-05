@@ -175,7 +175,10 @@ interface RoomJoinRow extends RoomRow {
 }
 
 /** One query per collection; rooms and their members share a single scan. */
-export async function bootstrapFor(db: D1Database, userId: string): Promise<Omit<BootstrapView, 'protocol' | 'user'>> {
+export async function bootstrapFor(
+  db: D1Database,
+  userId: string,
+): Promise<Omit<BootstrapView, 'protocol' | 'user' | 'servers'>> {
   const roomsQuery = db
     .prepare(
       `SELECT rooms.*, room_members.user_id, room_members.role, room_members.joined_at,
@@ -659,6 +662,11 @@ export async function presenceAudience(db: D1Database, userId: string): Promise<
          SELECT other.user_id AS id
            FROM room_members mine
            JOIN room_members other ON other.room_id = mine.room_id
+           WHERE mine.user_id = ?1
+         UNION
+         SELECT other.user_id AS id
+           FROM server_members mine
+           JOIN server_members other ON other.server_id = mine.server_id
            WHERE mine.user_id = ?1
        )`,
     )

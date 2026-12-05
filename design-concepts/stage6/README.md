@@ -87,6 +87,10 @@ session, and nothing marks itself connected to a server.
   M9 and the proposed extras) and need approval.
 - Search here is presentation only; the in-memory index is M5a and the FTS5
   index is M5b.
+- The server workspace, overview and text channel captures were fixture-backed.
+  The product Server surface is now backed by the approved M5d schema and API;
+  see `stage8/M5D-SERVERS-AMENDMENT.md`. Replies shown in the text
+  reference remain deferred, and no reply storage exists.
 - The camera screen uses generated media; no real capture is shown.
 - Every capture was inspected for layout on the fixed screens; Stage 7 then
   inspected the five remaining 1280 screens (Create, Leave, Add friend, Block and

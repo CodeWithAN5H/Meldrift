@@ -43,6 +43,7 @@ export function SearchOverlay() {
   const setOpen = useUi((state) => state.setSearchOpen);
   const navigate = useUi((state) => state.navigate);
   const rooms = useWorkspace((state) => state.rooms);
+  const servers = useWorkspace((state) => state.servers);
   const friends = useWorkspace((state) => state.friends);
   const messages = useWorkspace((state) => state.messages);
   const profile = useWorkspace((state) => state.profile);
@@ -98,6 +99,13 @@ export function SearchOverlay() {
           message.scopeType === 'room'
             ? rooms.find((item) => item.id === message.scopeId)
             : undefined;
+        const server =
+          message.scopeType === 'channel'
+            ? servers.find((item) =>
+                item.channels.some((channel) => channel.id === message.scopeId),
+              )
+            : undefined;
+        const channel = server?.channels.find((item) => item.id === message.scopeId);
         return {
           id: `message-${message.id}`,
           tab: 'messages',
@@ -105,13 +113,24 @@ export function SearchOverlay() {
           detail:
             message.scopeType === 'dm'
               ? `${message.authorName} · Direct message with ${friend?.displayName ?? 'a friend'}`
-              : `${message.authorName} in ${room?.name ?? 'a room'}`,
+              : message.scopeType === 'channel'
+                ? `${message.authorName} in #${channel?.name ?? 'a channel'} · ${server?.name ?? 'Server'}`
+                : `${message.authorName} in ${room?.name ?? 'a room'}`,
           meta: relativeTime(message.createdAt),
           icon: MessageSquare,
-          run: () =>
-            message.scopeType === 'dm'
-              ? navigate({ kind: 'messages', friendId: message.scopeId })
-              : navigate({ kind: 'room', roomId: message.scopeId }),
+          run: () => {
+            if (message.scopeType === 'dm') {
+              navigate({ kind: 'messages', friendId: message.scopeId });
+            } else if (message.scopeType === 'channel' && server) {
+              navigate({
+                kind: 'server',
+                serverId: server.id,
+                channelId: message.scopeId,
+              });
+            } else if (message.scopeType === 'room') {
+              navigate({ kind: 'room', roomId: message.scopeId });
+            }
+          },
         };
       });
 
@@ -149,7 +168,7 @@ export function SearchOverlay() {
       }));
 
     return [...messageResults, ...peopleResults, ...roomResults];
-  }, [friends, messages, navigate, query, rooms]);
+  }, [friends, messages, navigate, query, rooms, servers]);
 
   const counts = useMemo(
     () => ({

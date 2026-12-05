@@ -31,7 +31,7 @@ screens, or a proposal.
 | # | Approved decision | Evidence | What the approval covers — and does not cover |
 | --- | --- | --- | --- |
 | A1 | **Concept A — Obsidian Quiet** is the visual direction (near-black ground, hairlines, one ice-blue accent, status colours only for status). | Stage 2–3 exploration in `concept-a/`, `concept-b/`, `concept-c/`, `final/`; `stage4/` and `stage5/` are designated the approved screens in `00-README.md`. | Covers colour, typography and density direction. Does not approve starting implementation. |
-| A2 | The **approved Stage 4/5 screens are the visual source of truth**: Home, Server Workspace, Friends, Messages, Voice, Streaming, Settings, Notifications and the interaction-states board, at 1920×1080 and 1280×720. | `stage4/`, `stage5/`, `00-README.md` §1. | Covers layout and visual language at those sizes. Does not mean the screens exist in the application. |
+| A2 | The **approved Stage 4/5 screens are the visual source of truth**: Home, Server Workspace, Friends, Messages, Voice, Streaming, Settings, Notifications and the interaction-states board, at 1920×1080 and 1280×720. | `stage4/`, `stage5/`, `00-README.md` §1. | Covers layout and visual language at those sizes. Does not mean the screens exist in the application. Server screens are now backed by the M5d amendment. |
 | A3 | **1920×1080 is the primary layout and 1280×720 is a real compact layout** (not a scaled frame), with the sidebar collapse, context/members widths and the minimum-window rules as designed. | `05-RESPONSIVE.md`; Stage 7 fluid-shell fix and measurements in `stage7/VALIDATION.md` §3. | Covers the responsive design contract. Does not approve an implementation order or estimate. |
 | A4 | The **Planning-PDF non-negotiables are requirements the design must reflect**, not optional styling. | `00-README.md` §3; audit in `08-QA-CHECKLIST.md` §8. | The design reflects them. Only the implementation can enforce them; M10 is where that is checked. |
 
@@ -100,8 +100,8 @@ the files or systems it touches.
 | --- | --- | --- | --- |
 | **Frontend / UI** | Token values and aliases, locally bundled fonts, shell metrics, component primitives, every screen and state, 1280 layout and panel collapse, focus styles. | `src/design/tokens.css`, `base.css`, font assets, `src/app/`, `src/features/`, feature CSS. | M1–M6, M8. No schema, media or Rust change. |
 | **Rust / Tauri** | The window minimum stays 940×620; title-bar drag regions and window controls are unchanged; **M9 adds** `WTSRegisterSessionNotification` and `WM_WTSSESSION_CHANGE`. | `src-tauri/tauri.conf.json`, `src-tauri/src/control.rs`, `src-tauri/src/lib.rs`. | M9 only for lock handling; no Rust change for the visual milestones. |
-| **Backend / signalling** | No change for the restyle. Groups (C5) needs protocol routes, membership checks and invite expiry; search Stage B (C6) needs an index writer; nothing else. | `shared/protocol.ts`, `server/src`, `cloudflare/`, `docs/SERVER_CONTRACT.md`. | M5c, M5b; each gated. |
-| **SQLite / database migrations** | Only two additive changes: `messages_fts` (M5b) and the group tables (M5c), each with a down migration and a backup. UI preferences use existing local settings. | `src-tauri` database layer, migrations. | M5b, M5c; **no other schema change is permitted by the design.** |
+| **Backend / signalling** | No change for the visual restyle. M5d adds server/channel routes and realtime events (approved amendment). Groups (C5) still needs protocol routes, membership checks and invite expiry; search Stage B (C6) still needs an index writer. | `shared/protocol.ts`, `server/src`, `cloudflare/`, `docs/SERVER_CONTRACT.md`. | M5d approved; M5c/M5b still gated. |
+| **SQLite / database migrations** | `messages_fts` (M5b), the group tables (M5c), and the approved M5d server/channel tables plus `channel` message scope. Each has a down migration and a backup; Room/DM rows are preserved. UI preferences use existing local settings. | `server/src/db.ts`, `cloudflare/migrations`, `cloudflare/rollbacks`. | M5d approved; M5b/M5c still gated. |
 | **WebRTC / media plane** | Camera video on voice peers (M7); stop capture on lock (M9); pause/resume via the existing capture track (`track.enabled`); no recorder and no SFU are added. | `src/lib/voice`, `src/lib/voice/session.ts`, stream stage components. | M7, M9. |
 | **Windows-specific APIs** | `SendInput` already exists; session/lock notification is missing (M9); `getDisplayMedia` and the Windows picker already exist; DPI and multi-monitor behaviour must be measured. | `src-tauri/src/control.rs`, capture code. | M9 for lock; M10 for DPI/monitor verification. |
 | **Font assets** | One Manrope variable WOFF2 plus IBM Plex Mono 400/500 WOFF2, with OFL notices, local `@font-face`, preload, `font-display: swap`, **total ≤ 150 KB**. | Font files under `src/design/`, `base.css`. | M1. |
@@ -213,6 +213,19 @@ Per milestone:
   keyboard path; manual smoke.
 - **Rollback:** presentation revert; no table created.
 - **Status:** ready after approval; not approved.
+
+### M5d — Servers and Channels — **approved amendment**
+- **Scope:** persistent account-backed Servers, memberships, Text/Voice
+  channels, channel messages, unread and realtime events; the M5 Server UI.
+- **Depends on:** M3, M4.
+- **Authority:** `M5D-SERVERS-AMENDMENT.md` supersedes only the schema-limited
+  sentence and the false “Existing servers/channels” claim. FTS5 and Groups
+  remain gated. Replies and ownership transfer are deferred.
+- **Tests:** Bun server lifecycle/permissions/unread/voice/migration tests,
+  frontend typecheck/tests/build, Cloudflare typecheck and D1 migration SQL.
+- **Rollback:** Bun down migration and the manual D1 rollback preserve Room/DM
+  rows and remove only channel/server data.
+- **Status:** implemented; Cloudflare behaviour not deployed in this slice.
 
 ### M5a — Search, in-memory session index — **gated**
 - **Scope:** index loaded messages, people and rooms for the session; no

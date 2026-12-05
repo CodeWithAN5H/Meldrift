@@ -9,14 +9,18 @@ import {
   sanitizeMessageBody,
   sanitizeSettings,
   type AppInfo,
+  type Channel,
+  type ChannelKind,
   type Friend,
   type Game,
+  type MeldriftServer,
   type Message,
   type MessageScope,
   type Presence,
   type Profile,
   type Room,
   type RoomKind,
+  type ServerMember,
   type Settings,
 } from '@/lib/model';
 import { useUi } from './ui';
@@ -34,6 +38,7 @@ interface WorkspaceState {
   profile: Profile | null;
   settings: Settings;
   rooms: Room[];
+  servers: MeldriftServer[];
   friends: Friend[];
   games: Game[];
   info: AppInfo | null;
@@ -43,9 +48,25 @@ interface WorkspaceState {
   epoch: number;
   init: () => Promise<void>;
   joinRoom: (code: string) => Promise<Room | null>;
-  applyRemoteWorkspace: (input: { profile: Profile; rooms: Room[]; friends: Friend[] }) => void;
+  applyRemoteWorkspace: (input: {
+    profile: Profile;
+    rooms: Room[];
+    servers: MeldriftServer[];
+    friends: Friend[];
+  }) => void;
   /** Drops a room the server reported deleted, without another round trip. */
   removeRemoteRoom: (roomId: string) => void;
+  removeRemoteServer: (serverId: string) => void;
+  applyServerMembers: (serverId: string, members: ServerMember[]) => void;
+  applyRemoteChannel: (serverId: string, channel: Channel) => void;
+  removeRemoteChannel: (serverId: string, channelId: string) => void;
+  createServer: (name: string) => Promise<MeldriftServer | null>;
+  joinServer: (code: string) => Promise<MeldriftServer | null>;
+  leaveServer: (serverId: string) => Promise<boolean>;
+  deleteServer: (serverId: string) => Promise<boolean>;
+  createChannel: (serverId: string, input: { name: string; kind: ChannelKind }) => Promise<Channel | null>;
+  deleteChannel: (serverId: string, channelId: string) => Promise<boolean>;
+  markChannelRead: (channelId: string) => Promise<void>;
   appendRemoteMessage: (message: Message) => void;
   applyPresence: (presence: Record<string, Presence>) => void;
   upsertFriend: (friend: Friend) => void;
@@ -84,6 +105,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   profile: null,
   settings: defaultSettings(),
   rooms: [],
+  servers: [],
   friends: [],
   games: [],
   info: null,
@@ -109,6 +131,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           : {
               profile: data.profile,
               rooms: sortRooms(data.rooms),
+              servers: [],
               friends: data.friends,
               messages: groupMessages(data.messages),
             }),
@@ -154,6 +177,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     set((state) => ({
       profile: input.profile,
       rooms: sortRooms(input.rooms),
+      servers: input.servers,
       friends: [...input.friends].sort((a, b) => a.displayName.localeCompare(b.displayName)),
       messages: {},
       loadingScopes: {},
@@ -170,6 +194,184 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         ),
       ),
     }));
+  },
+
+  removeRemoteServer: (serverId) => {
+    set((state) => {
+      const server = state.servers.find((item) => item.id === serverId);
+      const removed = new Set(
+        (server?.channels ?? []).map((channel) => scopeKey('channel', channel.id)),
+      );
+      return {
+        servers: state.servers.filter((item) => item.id !== serverId),
+        messages: Object.fromEntries(
+          Object.entries(state.messages).filter(([key]) => !removed.has(key)),
+        ),
+      };
+    });
+  },
+
+  applyServerMembers: (serverId, members) => {
+    set((state) => ({
+      servers: state.servers.map((server) =>
+        server.id === serverId ? { ...server, members } : server,
+      ),
+    }));
+  },
+
+  applyRemoteChannel: (serverId, channel) => {
+    set((state) => ({
+      servers: state.servers.map((server) => {
+        if (server.id !== serverId) return server;
+        const exists = server.channels.some((item) => item.id === channel.id);
+        return {
+          ...server,
+          channels: exists
+            ? server.channels.map((item) => (item.id === channel.id ? channel : item))
+            : [...server.channels, channel],
+        };
+      }),
+    }));
+  },
+
+  removeRemoteChannel: (serverId, channelId) => {
+    set((state) => ({
+      servers: state.servers.map((server) =>
+        server.id === serverId
+          ? { ...server, channels: server.channels.filter((item) => item.id !== channelId) }
+          : server,
+      ),
+      messages: Object.fromEntries(
+        Object.entries(state.messages).filter(
+          ([key]) => key !== scopeKey('channel', channelId),
+        ),
+      ),
+    }));
+  },
+
+  createServer: async (name) => {
+    const remote = getRemoteAdapter();
+    const clean = name.trim().slice(0, 60);
+    if (!remote || !clean) return null;
+    try {
+      const server = await remote.createServer(clean);
+      set((state) => ({ servers: [server, ...state.servers] }));
+      return server;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'Server could not be created.',
+        'error',
+      );
+      return null;
+    }
+  },
+
+  joinServer: async (code) => {
+    const remote = getRemoteAdapter();
+    if (!remote) {
+      useUi.getState().pushToast('Sign in to join a server.', 'info');
+      return null;
+    }
+    const clean = normalizeInviteCode(code);
+    if (clean.length !== 7) {
+      useUi.getState().pushToast('Invite codes are seven characters.', 'error');
+      return null;
+    }
+    try {
+      const server = await remote.joinServer(clean);
+      set((state) => ({
+        servers: [server, ...state.servers.filter((item) => item.id !== server.id)],
+      }));
+      return server;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'That server could not be joined.',
+        'error',
+      );
+      return null;
+    }
+  },
+
+  leaveServer: async (serverId) => {
+    const remote = getRemoteAdapter();
+    if (!remote) return false;
+    try {
+      await remote.leaveServer(serverId);
+      get().removeRemoteServer(serverId);
+      return true;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'Server could not be left.',
+        'error',
+      );
+      return false;
+    }
+  },
+
+  deleteServer: async (serverId) => {
+    const remote = getRemoteAdapter();
+    if (!remote) return false;
+    try {
+      await remote.deleteServer(serverId);
+      get().removeRemoteServer(serverId);
+      return true;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'Server could not be deleted.',
+        'error',
+      );
+      return false;
+    }
+  },
+
+  createChannel: async (serverId, input) => {
+    const remote = getRemoteAdapter();
+    if (!remote) return null;
+    try {
+      const channel = await remote.createChannel(serverId, input);
+      get().applyRemoteChannel(serverId, channel);
+      return channel;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'Channel could not be created.',
+        'error',
+      );
+      return null;
+    }
+  },
+
+  deleteChannel: async (serverId, channelId) => {
+    const remote = getRemoteAdapter();
+    if (!remote) return false;
+    try {
+      await remote.deleteChannel(serverId, channelId);
+      get().removeRemoteChannel(serverId, channelId);
+      return true;
+    } catch (error) {
+      useUi.getState().pushToast(
+        error instanceof Error ? error.message : 'Channel could not be deleted.',
+        'error',
+      );
+      return false;
+    }
+  },
+
+  markChannelRead: async (channelId) => {
+    set((state) => ({
+      servers: state.servers.map((server) => ({
+        ...server,
+        channels: server.channels.map((channel) =>
+          channel.id === channelId ? { ...channel, unreadCount: 0 } : channel,
+        ),
+      })),
+    }));
+    const remote = getRemoteAdapter();
+    if (!remote) return;
+    try {
+      await remote.markChannelRead(channelId);
+    } catch {
+      // Unread is a convenience; a failed marker must not break the screen.
+    }
   },
 
   appendRemoteMessage: (message) => {
@@ -189,6 +391,21 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
               ),
             )
           : state.rooms,
+      servers:
+        message.scopeType === 'channel'
+          ? state.servers.map((server) => ({
+              ...server,
+              channels: server.channels.map((channel) =>
+                channel.id === message.scopeId
+                  ? {
+                      ...channel,
+                      unreadCount: channel.unreadCount + 1,
+                      lastMessageAt: message.createdAt,
+                    }
+                  : channel,
+              ),
+            }))
+          : state.servers,
     }));
   },
 
@@ -197,6 +414,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       friends: state.friends.map((friend) =>
         presence[friend.id] ? { ...friend, presence: presence[friend.id] } : friend,
       ),
+      servers: state.servers.map((server) => ({
+        ...server,
+        members: server.members.map((member) =>
+          presence[member.userId] ? { ...member, presence: presence[member.userId] } : member,
+        ),
+      })),
     }));
   },
 
@@ -361,6 +584,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
                 ),
               )
             : state.rooms,
+        servers:
+          scopeType === 'channel'
+            ? state.servers.map((server) => ({
+                ...server,
+                channels: server.channels.map((channel) =>
+                  channel.id === scopeId ? { ...channel, lastMessageAt: message.createdAt } : channel,
+                ),
+              }))
+            : state.servers,
       }));
       return true;
     } catch (error) {
@@ -477,6 +709,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         profile: null,
         settings: defaultSettings(),
         rooms: [],
+        servers: [],
         friends: [],
         games: [],
         messages: {},
@@ -500,9 +733,27 @@ function applyPreferences(settings: Settings): void {
 /* ---- Selectors used by screens (kept outside components to stay stable) --- */
 
 export const selectRooms = (state: WorkspaceState) => state.rooms;
+export const selectServers = (state: WorkspaceState) => state.servers;
 export const selectFriends = (state: WorkspaceState) => state.friends;
 export const selectSettings = (state: WorkspaceState) => state.settings;
 export const selectProfile = (state: WorkspaceState) => state.profile;
+
+export function useServer(serverId: string | null): MeldriftServer | null {
+  return useWorkspace((state) =>
+    serverId ? state.servers.find((server) => server.id === serverId) ?? null : null,
+  );
+}
+
+export function useChannel(serverId: string | null, channelId: string | null): Channel | null {
+  return useWorkspace((state) => {
+    if (!serverId || !channelId) return null;
+    return (
+      state.servers
+        .find((server) => server.id === serverId)
+        ?.channels.find((channel) => channel.id === channelId) ?? null
+    );
+  });
+}
 
 export function useRoom(roomId: string | null): Room | null {
   return useWorkspace((state) =>

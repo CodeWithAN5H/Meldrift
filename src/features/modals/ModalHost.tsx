@@ -6,6 +6,14 @@ import { useWorkspace } from '@/state/workspace';
 import { Button, Field, Modal } from '@/components/ui';
 import { MicTestModal } from './MicTestModal';
 import { StreamModal } from './StreamModal';
+import {
+  CreateChannelModal,
+  CreateServerModal,
+  DeleteChannelModal,
+  DeleteServerModal,
+  JoinServerModal,
+  ServerSettingsModal,
+} from './ServerModals';
 import './modals.css';
 
 export function ModalHost() {
@@ -30,6 +38,30 @@ export function ModalHost() {
       return <RemoveFriendModal friendId={payload?.friendId ?? ''} onClose={closeModal} />;
     case 'clear-data':
       return <ClearDataModal onClose={closeModal} />;
+    case 'create-server':
+      return <CreateServerModal onClose={closeModal} />;
+    case 'join-server':
+      return <JoinServerModal onClose={closeModal} />;
+    case 'create-channel':
+      return (
+        <CreateChannelModal
+          serverId={payload?.serverId ?? ''}
+          initialKind={payload?.kind === 'voice' ? 'voice' : 'text'}
+          onClose={closeModal}
+        />
+      );
+    case 'delete-server':
+      return <DeleteServerModal serverId={payload?.serverId ?? ''} onClose={closeModal} />;
+    case 'delete-channel':
+      return (
+        <DeleteChannelModal
+          serverId={payload?.serverId ?? ''}
+          channelId={payload?.channelId ?? ''}
+          onClose={closeModal}
+        />
+      );
+    case 'server-settings':
+      return <ServerSettingsModal serverId={payload?.serverId ?? ''} onClose={closeModal} />;
     case 'stream':
       return (
         <StreamModal

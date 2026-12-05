@@ -1,5 +1,22 @@
-import type { FriendView, MessageView, PublicUser, RoomMemberView, RoomView } from '@shared/protocol';
-import type { Friend, Message, Profile, Room } from '@/lib/model';
+import type {
+  ChannelView,
+  FriendView,
+  MessageView,
+  PublicUser,
+  RoomMemberView,
+  RoomView,
+  ServerMemberView,
+  ServerView,
+} from '@shared/protocol';
+import type {
+  Channel,
+  Friend,
+  MeldriftServer,
+  Message,
+  Profile,
+  Room,
+  ServerMember,
+} from '@/lib/model';
 
 /* Pure translations between the wire protocol and the UI model. Keeping them
    pure makes the mapping testable and keeps stores free of shape juggling. */
@@ -25,6 +42,44 @@ export function toRoom(view: RoomView, viewerId: string): Room {
     isOwned: view.ownerId === viewerId,
     createdAt: view.createdAt,
     lastActiveAt: view.lastActiveAt,
+  };
+}
+
+export function toChannel(view: ChannelView): Channel {
+  return {
+    id: view.id,
+    serverId: view.serverId,
+    name: view.name,
+    kind: view.kind,
+    position: view.position,
+    createdAt: view.createdAt,
+    unreadCount: view.unreadCount,
+    lastMessageAt: view.lastMessageAt,
+  };
+}
+
+export function toServerMember(view: ServerMemberView): ServerMember {
+  return {
+    userId: view.userId,
+    username: view.username,
+    displayName: view.displayName,
+    avatarColor: view.avatarColor,
+    role: view.role,
+    presence: view.presence,
+    joinedAt: view.joinedAt,
+  };
+}
+
+export function toServer(view: ServerView, viewerId: string): MeldriftServer {
+  return {
+    id: view.id,
+    name: view.name,
+    ownerId: view.ownerId,
+    inviteCode: view.inviteCode,
+    createdAt: view.createdAt,
+    isOwner: view.ownerId === viewerId,
+    members: view.members.map(toServerMember),
+    channels: view.channels.map(toChannel),
   };
 }
 

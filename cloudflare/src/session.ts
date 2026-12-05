@@ -23,6 +23,7 @@ import {
   roomsOfUser,
   type MessageRow,
 } from './db';
+import { isChannelMember, serverAudience, serverVoiceChannelsOfUser } from './servers';
 import {
   ROOM_SCOPED_EVENTS,
   roomIdOf,
@@ -171,7 +172,10 @@ export class SessionHub implements DurableObject {
    */
   private async releaseRoomState(attachment: Attachment): Promise<void> {
     const rooms = await roomsOfUser(this.env.DB, attachment.userId).catch(() => [] as string[]);
-    for (const roomId of rooms) {
+    const channels = await serverVoiceChannelsOfUser(this.env.DB, attachment.userId).catch(
+      () => [] as string[],
+    );
+    for (const roomId of [...rooms, ...channels]) {
       await roomStub(this.env, roomId)
         .fetch('https://room/socket-closed', {
           method: 'POST',
@@ -210,6 +214,10 @@ export class SessionHub implements DurableObject {
       case 'message.send':
         if (event.scopeType === 'room') {
           await this.forward(ws, attachment, event, 'message', MESSAGE_BURST, MESSAGE_WINDOW_MS);
+          return;
+        }
+        if (event.scopeType === 'channel') {
+          await this.handleChannelMessage(ws, attachment, event);
           return;
         }
         await this.handleDirectMessage(ws, attachment, event);
@@ -307,6 +315,58 @@ export class SessionHub implements DurableObject {
   }
 
   /* ---- direct messages ------------------------------------------------- */
+
+  private async handleChannelMessage(
+    ws: WebSocket,
+    attachment: Attachment,
+    event: Extract<ClientEvent, { t: 'message.send' }>,
+  ): Promise<void> {
+    const clientId = String(event.clientId ?? '');
+    if (this.rateLimited('message', attachment.socketId, MESSAGE_BURST, MESSAGE_WINDOW_MS)) {
+      this.send(ws, { t: 'message.error', clientId, error: 'Slow down a moment' });
+      return;
+    }
+    const body = String(event.body ?? '').trim().slice(0, MAX_MESSAGE_LENGTH);
+    if (!body) {
+      this.send(ws, { t: 'message.error', clientId, error: 'Message is empty' });
+      return;
+    }
+    const scopeId = String(event.scopeId ?? '');
+    if (!scopeId || !(await isChannelMember(this.env.DB, scopeId, attachment.userId))) {
+      this.send(ws, { t: 'message.error', clientId, error: 'No access to this conversation' });
+      return;
+    }
+
+    const row: MessageRow = {
+      id: crypto.randomUUID(),
+      scope_type: 'channel',
+      scope_id: scopeId,
+      author_id: attachment.userId,
+      body,
+      created_at: Date.now(),
+    };
+    await insertMessage(this.env.DB, row, false);
+    const message: MessageView = {
+      id: row.id,
+      scopeType: 'channel',
+      scopeId,
+      authorId: attachment.userId,
+      authorName: attachment.displayName,
+      authorAvatarColor: attachment.avatarColor,
+      body,
+      createdAt: row.created_at,
+    };
+    this.send(ws, { t: 'message.ack', clientId, message });
+
+    const channel = await this.env.DB.prepare('SELECT server_id FROM channels WHERE id = ?')
+      .bind(scopeId)
+      .first<{ server_id: string }>();
+    if (!channel) return;
+    for (const userId of await serverAudience(this.env.DB, channel.server_id)) {
+      if (userId === attachment.userId) continue;
+      await sendToSession(this.env, userId, { t: 'message.new', message });
+    }
+  }
 
   private async handleDirectMessage(
     ws: WebSocket,

@@ -52,10 +52,10 @@
    | DMs | Messages, typing, calls | Existing messaging + voice | Yes |
    | Groups | Member lists, invite, ownership | **No group model exists** | Not present. Needs approval: data-model/API plan with tests and rollback (`06` §6.1, `09` M5c), gated; not part of the restyle |
    | Rooms browser | Capacity, filters, join | Existing rooms | Yes |
-   | Server workspace | Channels, members, pins, events | Existing servers/channels | Yes |
-   | Server overview | Activity, events, counts | Existing | Yes |
-   | Text channels | Messages, threads, mentions | Existing | Yes |
-   | Voice channels | Participants, states | Existing voice membership | Yes |
+   | Server workspace | Channels, members, presence | **No server/channel schema existed** | Amendment approved: M5d adds servers, members, channels and reads (`stage8/M5D-SERVERS-AMENDMENT.md`) |
+   | Server overview | Channels, members, counts | M5d tables | Yes, after M5d |
+   | Text channels | Messages, unread, mentions | M5d tables + `messages.scope_type = channel` | Yes, after M5d; replies deferred |
+   | Voice channels | Participants, states | Existing voice plane + M5d channel membership | Yes, after M5d; streaming stays Room-only |
    | Voice + camera | Camera tiles ≤3 | **Audio-only today** | Not present. A real media-plane change: new video transceiver on voice peers, ≤3, own gated milestone M7 with tests and rollback (`06` §6.3); needs approval |
    | Streaming host / pop-out | LIVE, stats, viewers | Existing M4 | Yes; "paused" is new UI over the same track |
    | Remote control | Requests, grants, keys | Existing M5 | Yes; countdown and key chips are client-side |
@@ -73,8 +73,11 @@
    1. **Tauri desktop architecture.** The design assumes a native window with
       Windows integration (drag regions, `SendInput`, capture picker). An Electron or
       browser-only rewrite would invalidate the remote-control and capture decisions.
-   2. **SQLite data and schema.** The redesign adds only UI preferences; it does not
-      migrate, merge or rename existing tables.
+   2. **SQLite data and schema.** The redesign adds only UI preferences by default.
+      M5b (FTS5) and M5c (Groups) remain gated, and the approved M5d server
+      amendment adds servers, members, channels and reads plus `channel` as a
+      message scope. No Room or DM row is migrated, merged or renamed; see
+      `stage8/M5D-SERVERS-AMENDMENT.md`.
    3. **Server contract.** The WebSocket protocol, provider flexibility (Bun,
       Cloudflare) and the in-memory voice/stream/control membership model stay as
       they are. The design is not a reason to add a database of streams or grants.

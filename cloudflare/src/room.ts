@@ -27,6 +27,7 @@ import {
   roomById,
   type MessageRow,
 } from './db';
+import { isServerMember, voiceChannelFor } from './servers';
 import {
   emptyRoom,
   randomToken,
@@ -139,6 +140,34 @@ export class RoomHub implements DurableObject {
       } | null;
       if (body?.userId && typeof body.socketId === 'number') {
         await this.socketClosed(body.userId, body.socketId);
+      }
+      return Response.json({ ok: true });
+    }
+
+    if (url.pathname === '/voice-scope-deleted') {
+      const live = this.live ?? emptyRoom();
+      const roster = live.voice.map((member) => member.participant.userId);
+      live.voice = [];
+      for (const userId of roster) {
+        await this.sendTo(userId, { t: 'voice.left', roomId: this.roomId() });
+      }
+      await this.persist();
+      return Response.json({ ok: true });
+    }
+
+    if (url.pathname === '/member-left') {
+      const body = (await request.json().catch(() => null)) as { userId?: string } | null;
+      const live = this.live;
+      if (body?.userId && live) {
+        const before = live.voice.length;
+        live.voice = live.voice.filter((member) => member.participant.userId !== body.userId);
+        if (live.voice.length !== before) {
+          await this.sendTo(body.userId, { t: 'voice.left', roomId: this.roomId() });
+          await this.broadcast(
+            { t: 'voice.participant.left', roomId: this.roomId(), userId: body.userId },
+          );
+          await this.persist();
+        }
       }
       return Response.json({ ok: true });
     }
@@ -409,13 +438,21 @@ export class RoomHub implements DurableObject {
   private async handleVoiceJoin(actor: Actor, roomId: string, reply: Reply): Promise<void> {
     const limits = limitsFor(this.env);
     const room = await roomById(this.env.DB, roomId);
-    if (!room) {
-      reply.set({ t: 'voice.error', roomId, error: 'Room not found' });
-      return;
-    }
-    if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
-      reply.set({ t: 'voice.error', roomId, error: 'You are not a member of this room' });
-      return;
+    if (room) {
+      if (!(await isRoomMember(this.env.DB, roomId, actor.userId))) {
+        reply.set({ t: 'voice.error', roomId, error: 'You are not a member of this room' });
+        return;
+      }
+    } else {
+      const channel = await voiceChannelFor(this.env.DB, roomId);
+      if (!channel || !(await isServerMember(this.env.DB, channel.server_id, actor.userId))) {
+        reply.set({
+          t: 'voice.error',
+          roomId,
+          error: 'You are not a member of this voice channel',
+        });
+        return;
+      }
     }
     const live = (this.live ??= emptyRoom());
 

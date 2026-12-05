@@ -146,12 +146,16 @@ real behaviour (future ones show a disabled state).
 **Goal:** remaining screens and global surfaces, including server overview, text
 channels, context menus, search index and command palette.
 
-- Server workspace + overview, text channel (mentions, unread, replies), rooms
-  browser + filters, notifications list + filters/DND.
+- Server workspace + overview, text channel (mentions, unread), rooms browser +
+  filters, notifications list + filters/DND.
 - Search overlay UI only: the in-memory index is M5a, the persistent FTS5 index
   is M5b. The command palette, context menus and destructive dialogs.
 - Groups UI is **not** in M5; the data model is gated M5c. No table is created
   in M5.
+- **M5d (approved amendment):** the real persistent Server/Channel backend and
+  the completed Server UI. This is the only schema exception beyond M5b/M5c;
+  see `stage8/M5D-SERVERS-AMENDMENT.md`. Replies remain deferred, and the
+  FTS5/Groups gates are unchanged.
 
 **Files:** `src/features/room`, `notifications`, `search`, `palette`;
 `src/state/ui.ts`.

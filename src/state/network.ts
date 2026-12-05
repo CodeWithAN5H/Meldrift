@@ -25,7 +25,7 @@ import {
 import { resolveSessionServer } from '@/lib/signaling';
 import { useSignaling } from './signaling';
 import { RealtimeConnection, type SocketStatus } from '@/lib/net/realtime';
-import { toFriend, toMessage, toProfile, toRoom } from '@/lib/net/map';
+import { toChannel, toFriend, toMessage, toProfile, toRoom, toServer, toServerMember } from '@/lib/net/map';
 import { setRemoteAdapter, type RemoteAdapter } from '@/lib/net/hub';
 import { setVoiceTransport } from '@/lib/voice/transport';
 import { useVoiceRoom } from '@/state/voiceRoom';
@@ -443,10 +443,17 @@ function handleEvent(event: ServerEvent): void {
     }
     case 'message.new': {
       const isDm = event.message.scopeType === 'dm';
+      const isChannel = event.message.scopeType === 'channel';
       const scopeId = isDm ? peersByConversation.get(event.message.scopeId) : event.message.scopeId;
       if (!scopeId) return;
       useWorkspace.getState().appendRemoteMessage(toMessage(event.message, scopeId));
-      recordMessage(event.message, scopeId, isDm);
+      if (isChannel) {
+        const view = useUi.getState().view;
+        if (view.kind === 'server' && view.channelId === scopeId) {
+          void useWorkspace.getState().markChannelRead(scopeId);
+        }
+      }
+      recordMessage(event.message, scopeId, isDm, isChannel);
       return;
     }
     case 'presence.update': {
@@ -460,6 +467,51 @@ function handleEvent(event: ServerEvent): void {
       useNetwork.setState((state) => ({
         members: { ...state.members, [event.roomId]: event.members },
       }));
+      return;
+    }
+    case 'server.members': {
+      const members = event.members.map(toServerMember);
+      useWorkspace.getState().applyServerMembers(event.serverId, members);
+      const presence: Record<string, Presence> = {};
+      for (const member of event.members) presence[member.userId] = member.presence;
+      useWorkspace.getState().applyPresence(presence);
+      useNetwork.setState((state) => ({ presence: { ...state.presence, ...presence } }));
+      return;
+    }
+    case 'channel.created': {
+      useWorkspace.getState().applyRemoteChannel(event.serverId, toChannel(event.channel));
+      return;
+    }
+    case 'channel.deleted': {
+      useWorkspace.getState().removeRemoteChannel(event.serverId, event.channelId);
+      const voice = useVoiceRoom.getState();
+      if (voice.roomId === event.channelId) voice.leave('The channel was deleted.');
+      const view = useUi.getState().view;
+      if (view.kind === 'server' && view.channelId === event.channelId) {
+        useUi.getState().navigate({ kind: 'server', serverId: event.serverId });
+      }
+      return;
+    }
+    case 'server.deleted': {
+      useWorkspace.getState().removeRemoteServer(event.serverId);
+      const voice = useVoiceRoom.getState();
+      if (voice.roomId) voice.leave('The server was deleted.');
+      const view = useUi.getState().view;
+      if (view.kind === 'server' && view.serverId === event.serverId) {
+        useUi.getState().navigate({ kind: 'home' });
+      }
+      if (event.actorId !== useNetwork.getState().user?.id) {
+        useNotifications.getState().push({
+          id: `server-deleted:${event.serverId}`,
+          kind: 'server',
+          title: `Server “${event.name}” was deleted`,
+          body: 'The owner deleted this server and its channels.',
+          createdAt: Date.now(),
+          actorName: 'Meldrift',
+          actorColor: '#84a9b8',
+          route: { kind: 'home' },
+        });
+      }
       return;
     }
     case 'room.deleted': {
@@ -537,13 +589,19 @@ function handleEvent(event: ServerEvent): void {
   }
 }
 
-function recordMessage(message: MessageView, scopeId: string, isDm: boolean): void {
+function recordMessage(
+  message: MessageView,
+  scopeId: string,
+  isDm: boolean,
+  isChannel = false,
+): void {
   const selfId = useNetwork.getState().user?.id;
   if (message.authorId === selfId) return;
 
   const view = useUi.getState().view;
   if (isDm && view.kind === 'messages' && view.friendId === scopeId) return;
-  if (!isDm && view.kind === 'room' && view.roomId === scopeId) return;
+  if (!isDm && !isChannel && view.kind === 'room' && view.roomId === scopeId) return;
+  if (isChannel && view.kind === 'server' && view.channelId === scopeId) return;
 
   const friend = isDm
     ? useWorkspace.getState().friends.find((item) => item.id === scopeId)
@@ -551,22 +609,32 @@ function recordMessage(message: MessageView, scopeId: string, isDm: boolean): vo
   const room = isDm
     ? null
     : useWorkspace.getState().rooms.find((item) => item.id === scopeId);
+  const server = isChannel
+    ? useWorkspace.getState().servers.find((item) =>
+        item.channels.some((channel) => channel.id === scopeId),
+      )
+    : null;
+  const channel = server?.channels.find((item) => item.id === scopeId);
 
   const title = isDm
     ? `${message.authorName} sent you a message`
-    : `${message.authorName} in ${room?.name ?? 'a room'}`;
+    : isChannel
+      ? `${message.authorName} in #${channel?.name ?? 'a channel'}`
+      : `${message.authorName} in ${room?.name ?? 'a room'}`;
 
   useNotifications.getState().push({
     id: `message:${message.id}`,
-    kind: isDm ? 'message' : 'room',
+    kind: isDm ? 'message' : isChannel ? 'server' : 'room',
     title,
     body: message.body,
     createdAt: message.createdAt,
     actorName: message.authorName,
     actorColor: message.authorAvatarColor,
-    route: isDm
-      ? { kind: 'messages', friendId: friend?.id ?? scopeId }
-      : { kind: 'room', roomId: scopeId },
+    route: isChannel
+      ? { kind: 'server', serverId: server?.id ?? '', channelId: scopeId }
+      : isDm
+        ? { kind: 'messages', friendId: friend?.id ?? scopeId }
+        : { kind: 'room', roomId: scopeId },
   });
 
   const settings = useWorkspace.getState().settings;
@@ -591,6 +659,9 @@ function applyBootstrap(data: BootstrapView): void {
     members[room.id] = room.members;
     for (const member of room.members) presence[member.userId] = member.presence;
   }
+  for (const server of data.servers ?? []) {
+    for (const member of server.members) presence[member.userId] = member.presence;
+  }
 
   useNetwork.setState({
     user: data.user,
@@ -604,6 +675,7 @@ function applyBootstrap(data: BootstrapView): void {
   useWorkspace.getState().applyRemoteWorkspace({
     profile: toProfile(data.user),
     rooms: data.rooms.map((room) => toRoom(room, data.user.id)),
+    servers: (data.servers ?? []).map((server) => toServer(server, data.user.id)),
     friends: data.friends.map(toFriend),
   });
 }
@@ -646,7 +718,7 @@ function makeAdapter(serverUrl: string, userId: string): RemoteAdapter {
         const list = await signalingApi.listMessages(serverUrl, requireToken(), 'dm', conversationId);
         return list.map((message) => toMessage(message, scopeId));
       }
-      const list = await signalingApi.listMessages(serverUrl, requireToken(), 'room', scopeId);
+      const list = await signalingApi.listMessages(serverUrl, requireToken(), scopeType, scopeId);
       return list.map((message) => toMessage(message));
     },
 
@@ -659,6 +731,31 @@ function makeAdapter(serverUrl: string, userId: string): RemoteAdapter {
 
     removeFriend: async (peerId) => {
       await signalingApi.removeFriend(serverUrl, requireToken(), peerId);
+    },
+
+    createServer: async (name) =>
+      toServer(await signalingApi.createServer(serverUrl, requireToken(), name), userId),
+
+    joinServer: async (code) =>
+      toServer(await signalingApi.joinServer(serverUrl, requireToken(), code), userId),
+
+    leaveServer: async (serverId) => {
+      await signalingApi.leaveServer(serverUrl, requireToken(), serverId);
+    },
+
+    deleteServer: async (serverId) => {
+      await signalingApi.deleteServer(serverUrl, requireToken(), serverId);
+    },
+
+    createChannel: async (serverId, input) =>
+      toChannel(await signalingApi.createChannel(serverUrl, requireToken(), serverId, input)),
+
+    deleteChannel: async (serverId, channelId) => {
+      await signalingApi.deleteChannel(serverUrl, requireToken(), serverId, channelId);
+    },
+
+    markChannelRead: async (channelId) => {
+      await signalingApi.markChannelRead(serverUrl, requireToken(), channelId);
     },
   };
 }

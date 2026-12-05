@@ -4,6 +4,7 @@ import {
   House,
   Library,
   MessageSquare,
+  Server as ServerIcon,
   Settings as SettingsIcon,
   Users,
 } from 'lucide-react';
@@ -45,6 +46,13 @@ const ENTRIES: NavEntry[] = [
     icon: Gamepad2,
     view: { kind: 'rooms' },
     match: ['rooms', 'room'],
+  },
+  {
+    id: 'servers',
+    label: 'Servers',
+    icon: ServerIcon,
+    view: { kind: 'servers' },
+    match: ['servers', 'server'],
   },
   {
     id: 'notifications',

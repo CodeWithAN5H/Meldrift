@@ -5,9 +5,11 @@ export type View =
   | { kind: 'friends'; friendId?: string }
   | { kind: 'messages'; friendId?: string }
   | { kind: 'rooms' }
+  | { kind: 'servers' }
   | { kind: 'notifications' }
   | { kind: 'games' }
   | { kind: 'settings'; section?: string }
+  | { kind: 'server'; serverId: string; channelId?: string }
   | { kind: 'room'; roomId: string };
 
 export type ModalKind =
@@ -19,7 +21,13 @@ export type ModalKind =
   | 'delete-room'
   | 'remove-friend'
   | 'clear-data'
-  | 'stream';
+  | 'stream'
+  | 'create-server'
+  | 'join-server'
+  | 'create-channel'
+  | 'delete-server'
+  | 'delete-channel'
+  | 'server-settings';
 
 export type ToastTone = 'info' | 'success' | 'error';
 
@@ -104,6 +112,8 @@ export function viewKey(view: View): string {
   switch (view.kind) {
     case 'room':
       return `room:${view.roomId}`;
+    case 'server':
+      return `server:${view.serverId}:${view.channelId ?? ''}`;
     case 'friends':
       return `friends:${view.friendId ?? ''}`;
     case 'settings':

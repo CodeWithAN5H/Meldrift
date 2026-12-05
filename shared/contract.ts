@@ -37,6 +37,13 @@ import { PROTOCOL_VERSION } from './protocol';
      POST /api/friends/accept         200 {friend} | 404.
      DELETE /api/friends/:id          200 {ok}. Idempotent.
      GET  /api/dm/:peerId             200 {conversationId} | 403.
+     POST /api/servers                201 ServerView | 400/401.
+     POST /api/servers/join           200 ServerView | 404/401.
+     POST /api/servers/:id/leave      200 {ok} | 403/404. Owner cannot leave.
+     DELETE /api/servers/:id          200 {ok} | 403/404. Owner only.
+     POST /api/servers/:id/channels   201 ChannelView | 403/404/409.
+     DELETE /api/servers/:id/channels/:channelId 200 {ok} | 403/404.
+     POST /api/channels/:id/read      200 {ok} | 403/404.
 
    WebSocket
      GET /ws?token=…           Upgrade. 401 before upgrade when unauthenticated.
@@ -48,12 +55,17 @@ import { PROTOCOL_VERSION } from './protocol';
      - Authorization is server-side: membership for room reads/writes,
        accepted friendship for DMs, current voice/stream/control role for
        every signal, and the socket that owns a membership for its state.
-     - Presence is visible only to friends and people sharing a room.
+     - Presence is visible only to friends, people sharing a room, and
+       members of the same server. Server voice channels require current server
+       membership and `channels.kind = 'voice'`; streaming stays Room-only.
      - Room membership is capped by `limits.maxRoomMembers` (default 3,
        including the host) and that cap also bounds voice, spectators and
        control participants.
      - Message history is persisted; live delivery only reaches connected
        sockets, and the client re-fetches history when a conversation opens.
+     - Servers and channels are account-backed only. Owners manage the server
+       and its channels; members may read/send and join voice. Their rows are
+       separate from Rooms.
      - Media and remote input never pass through the server.
      - Errors are `{ error: string, code?: ErrorCode }` with the statuses above.
 
@@ -117,6 +129,7 @@ export interface ServerFeaturesView {
   voice: boolean;
   streaming: boolean;
   remoteControl: boolean;
+  servers: boolean;
 }
 
 export type TurnMode = 'none' | 'static' | 'short-lived';

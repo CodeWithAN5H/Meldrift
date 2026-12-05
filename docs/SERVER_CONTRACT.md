@@ -51,6 +51,35 @@ room cap server-side (`MELDRIFT_MAX_ROOM_MEMBERS`), and voice, spectators and
 control are bounded by it because all three require membership. A client that
 ignores the UI still cannot create a fourth seat.
 
+### Servers and channels (M5d)
+
+Servers are account-backed persistent communities, separate from Rooms. They
+are not temporary Rooms and DMs are not channels. Both adapters implement:
+
+| Operation | Authorization |
+| --- | --- |
+| `POST /api/servers` | signed in; creator becomes owner |
+| `POST /api/servers/join` | signed in; valid invite code |
+| `POST /api/servers/:id/leave` | member, not owner |
+| `DELETE /api/servers/:id` | owner only |
+| `POST /api/servers/:id/channels` | owner only |
+| `DELETE /api/servers/:id/channels/:channelId` | owner only; one text channel remains |
+| `POST /api/channels/:id/read` | current server member |
+
+Bootstrap carries `servers` with members, channels and unread counts. Channel
+messages use `messages.scope_type = 'channel'`; reading and writing them
+requires current server membership. New realtime events are `server.members`,
+`server.deleted`, `channel.created`, and `channel.deleted`. Server voice
+channels reuse the voice plane keyed by channel id, but join requires
+`channels.kind = 'voice'` and current server membership. Streaming and remote
+control remain Room-only.
+
+The detailed schema and migration/rollback rules are in
+`design-concepts/stage8/M5D-SERVERS-AMENDMENT.md`.
+
+Presence visibility now includes friends, shared Room members, and members of
+the same server.
+
 ## Compliance tests
 
 `server/test/contract.test.ts` is written against the contract, not against Bun.

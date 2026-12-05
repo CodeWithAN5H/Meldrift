@@ -10,7 +10,7 @@ import type { View } from './ui';
    schema for notifications.
    -------------------------------------------------------------------------- */
 
-export type NotificationKind = 'message' | 'request' | 'room';
+export type NotificationKind = 'message' | 'request' | 'room' | 'server';
 
 export interface AppNotification {
   id: string;
@@ -56,6 +56,7 @@ function isRoute(value: unknown): value is View {
     kind === 'rooms' ||
     kind === 'games' ||
     kind === 'settings' ||
+    kind === 'server' ||
     kind === 'room'
   );
 }
@@ -73,7 +74,10 @@ function load(): AppNotification[] {
         const row = item as Partial<AppNotification>;
         return (
           typeof row.id === 'string' &&
-          (row.kind === 'message' || row.kind === 'request' || row.kind === 'room') &&
+          (row.kind === 'message' ||
+            row.kind === 'request' ||
+            row.kind === 'room' ||
+            row.kind === 'server') &&
           typeof row.title === 'string' &&
           typeof row.body === 'string' &&
           typeof row.createdAt === 'number' &&

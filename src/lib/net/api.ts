@@ -11,6 +11,9 @@ import type {
   PublicUser,
   RegisterBody,
   RoomView,
+  ChannelView,
+  ChannelKind,
+  ServerView,
   VoiceConfigView,
 } from '@shared/protocol';
 
@@ -189,6 +192,54 @@ export const signalingApi = {
     token: string,
     body: { name: string; kind: 'game' | 'voice'; gameTitle?: string | null },
   ) => request<RoomView>(serverUrl, '/api/rooms', { method: 'POST', token, body }),
+
+  createServer: (serverUrl: string, token: string, name: string) =>
+    request<ServerView>(serverUrl, '/api/servers', { method: 'POST', token, body: { name } }),
+
+  joinServer: (serverUrl: string, token: string, code: string) =>
+    request<ServerView>(serverUrl, '/api/servers/join', {
+      method: 'POST',
+      token,
+      body: { code },
+    }),
+
+  leaveServer: (serverUrl: string, token: string, serverId: string) =>
+    request<{ ok: boolean }>(serverUrl, `/api/servers/${encodeURIComponent(serverId)}/leave`, {
+      method: 'POST',
+      token,
+    }),
+
+  deleteServer: (serverUrl: string, token: string, serverId: string) =>
+    request<{ ok: boolean }>(serverUrl, `/api/servers/${encodeURIComponent(serverId)}`, {
+      method: 'DELETE',
+      token,
+    }),
+
+  createChannel: (
+    serverUrl: string,
+    token: string,
+    serverId: string,
+    body: { name: string; kind: ChannelKind },
+  ) =>
+    request<ChannelView>(serverUrl, `/api/servers/${encodeURIComponent(serverId)}/channels`, {
+      method: 'POST',
+      token,
+      body,
+    }),
+
+  deleteChannel: (serverUrl: string, token: string, serverId: string, channelId: string) =>
+    request<{ ok: boolean }>(
+      serverUrl,
+      `/api/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`,
+      { method: 'DELETE', token },
+    ),
+
+  markChannelRead: (serverUrl: string, token: string, channelId: string) =>
+    request<{ ok: boolean; lastReadAt: number }>(
+      serverUrl,
+      `/api/channels/${encodeURIComponent(channelId)}/read`,
+      { method: 'POST', token },
+    ),
 
   joinRoom: (serverUrl: string, token: string, code: string) =>
     request<RoomView>(serverUrl, '/api/rooms/join', { method: 'POST', token, body: { code } }),

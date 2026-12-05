@@ -28,7 +28,12 @@ import {
   type ControlGrantView,
   type ControlSessionView,
   type ConversationView,
+  type CreateChannelBody,
   type CreateRoomBody,
+  type CreateServerBody,
+  type ChannelView,
+  type ServerMemberView,
+  type ServerView,
   type FriendRequestView,
   type FriendView,
   type LoginBody,
@@ -55,7 +60,7 @@ import {
   type TurnStatusView,
 } from '../../shared/contract';
 import { AuthError, createSession, hashPassword, revokeSession, toPublicUser, tokenFromRequest, userForToken, validateCredentials, verifyPassword } from './auth';
-import { makeInviteCode, openDatabase, orderedPair, type MessageRow, type RoomRow, type UserRow } from './db';
+import { makeInviteCode, openDatabase, orderedPair, type ChannelRow, type MessageRow, type RoomRow, type ServerRow, type UserRow } from './db';
 import { clampTurnTtl, shortLivedTurnCredential } from './turn';
 
 export interface SocketData {
@@ -335,6 +340,28 @@ export class SignalingService {
     if (method === 'GET' && path === '/api/voice/ice') {
       return this.json(this.voiceConfig(user.id), 200, origin);
     }
+    if (method === 'POST' && path === '/api/servers') {
+      return this.createServer(request, user, origin);
+    }
+    if (method === 'POST' && path === '/api/servers/join') {
+      return this.joinServer(request, user, origin);
+    }
+    if (method === 'POST' && /^\/api\/servers\/[^/]+\/leave$/.test(path)) {
+      return this.leaveServer(path.split('/')[3] ?? '', user, origin);
+    }
+    if (method === 'DELETE' && /^\/api\/servers\/[^/]+$/.test(path)) {
+      return this.deleteServer(path.slice('/api/servers/'.length), user, origin);
+    }
+    if (method === 'POST' && /^\/api\/servers\/[^/]+\/channels$/.test(path)) {
+      return this.createChannel(request, path.split('/')[3] ?? '', user, origin);
+    }
+    if (method === 'DELETE' && /^\/api\/servers\/[^/]+\/channels\/[^/]+$/.test(path)) {
+      const parts = path.split('/');
+      return this.deleteChannel(parts[3] ?? '', parts[5] ?? '', user, origin);
+    }
+    if (method === 'POST' && /^\/api\/channels\/[^/]+\/read$/.test(path)) {
+      return this.markChannelRead(path.split('/')[3] ?? '', user, origin);
+    }
     if (method === 'POST' && path === '/api/rooms') {
       return this.createRoom(request, user, origin);
     }
@@ -470,6 +497,7 @@ export class SignalingService {
       protocol: PROTOCOL_VERSION,
       user,
       rooms: this.roomsFor(user.id),
+      servers: this.serversFor(user.id),
       friends: this.friendsFor(user.id),
       requests: this.requestsFor(user.id),
       conversations: this.conversationsFor(user.id),
@@ -640,6 +668,403 @@ export class SignalingService {
     });
   }
 
+  /* ---- Servers and channels ------------------------------------------ */
+
+  private channelName(input: unknown, kind: string): string {
+    const raw = String(input ?? '').trim().replace(/^#/, '').slice(0, 32);
+    const normalized = kind === 'text' ? raw.toLowerCase().replace(/\s+/g, '-') : raw;
+    if (!/^[a-z0-9][a-z0-9 _-]*$/i.test(normalized)) return '';
+    return normalized;
+  }
+
+  private serverRow(serverId: string): ServerRow | null {
+    return this.db.query('SELECT * FROM servers WHERE id = ?').get(serverId) as ServerRow | null;
+  }
+
+  private channelRow(channelId: string): ChannelRow | null {
+    return this.db.query('SELECT * FROM channels WHERE id = ?').get(channelId) as ChannelRow | null;
+  }
+
+  private isServerMember(userId: string, serverId: string): boolean {
+    return Boolean(
+      this.db
+        .query('SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?')
+        .get(serverId, userId),
+    );
+  }
+
+  private isServerOwner(userId: string, serverId: string): boolean {
+    const row = this.db
+      .query('SELECT role FROM server_members WHERE server_id = ? AND user_id = ?')
+      .get(serverId, userId) as { role: string } | null;
+    return row?.role === 'owner';
+  }
+
+  private channelMember(userId: string, channelId: string): ChannelRow | null {
+    return this.db
+      .query(
+        `SELECT channels.* FROM channels
+         JOIN server_members ON server_members.server_id = channels.server_id
+         WHERE channels.id = ? AND server_members.user_id = ?`,
+      )
+      .get(channelId, userId) as ChannelRow | null;
+  }
+
+  private serverAudience(serverId: string): string[] {
+    return (
+      this.db.query('SELECT user_id FROM server_members WHERE server_id = ?').all(serverId) as Array<{
+        user_id: string;
+      }>
+    ).map((row) => row.user_id);
+  }
+
+  serverMembers(serverId: string): ServerMemberView[] {
+    const rows = this.db
+      .query(
+        `SELECT server_members.user_id, server_members.role, server_members.joined_at,
+                users.username, users.display_name, users.avatar_color
+         FROM server_members JOIN users ON users.id = server_members.user_id
+         WHERE server_members.server_id = ?
+         ORDER BY CASE server_members.role WHEN 'owner' THEN 0 ELSE 1 END,
+                  server_members.joined_at ASC`,
+      )
+      .all(serverId) as Array<{
+      user_id: string;
+      role: string;
+      joined_at: number;
+      username: string;
+      display_name: string;
+      avatar_color: string;
+    }>;
+    return rows.map((row) => ({
+      userId: row.user_id,
+      username: row.username,
+      displayName: row.display_name,
+      avatarColor: row.avatar_color,
+      role: row.role === 'owner' ? 'owner' : 'member',
+      presence: this.presenceOf(row.user_id),
+      joinedAt: row.joined_at,
+    }));
+  }
+
+  private serverChannels(serverId: string, userId: string): ChannelView[] {
+    const rows = this.db
+      .query(
+        `SELECT channels.*, COALESCE(channel_reads.last_read_at, 0) AS last_read_at,
+                (SELECT MAX(created_at) FROM messages
+                  WHERE messages.scope_type = 'channel' AND messages.scope_id = channels.id) AS last_message_at,
+                (SELECT COUNT(*) FROM messages
+                  WHERE messages.scope_type = 'channel' AND messages.scope_id = channels.id
+                    AND messages.created_at > COALESCE(channel_reads.last_read_at, 0)) AS unread_count
+         FROM channels
+         LEFT JOIN channel_reads
+           ON channel_reads.channel_id = channels.id AND channel_reads.user_id = ?
+         WHERE channels.server_id = ?
+         ORDER BY CASE channels.kind WHEN 'text' THEN 0 ELSE 1 END, channels.position, channels.created_at`,
+      )
+      .all(userId, serverId) as Array<
+      ChannelRow & { last_message_at: number | null; unread_count: number }
+    >;
+    return rows.map((row) => ({
+      id: row.id,
+      serverId: row.server_id,
+      name: row.name,
+      kind: row.kind === 'voice' ? 'voice' : 'text',
+      position: row.position,
+      createdAt: row.created_at,
+      unreadCount: row.unread_count,
+      lastMessageAt: row.last_message_at,
+    }));
+  }
+
+  private serverView(row: ServerRow, userId: string): ServerView {
+    return {
+      id: row.id,
+      name: row.name,
+      ownerId: row.owner_id,
+      inviteCode: row.invite_code,
+      createdAt: row.created_at,
+      members: this.serverMembers(row.id),
+      channels: this.serverChannels(row.id, userId),
+    };
+  }
+
+  private serversFor(userId: string): ServerView[] {
+    const rows = this.db
+      .query(
+        `SELECT servers.* FROM servers
+         JOIN server_members ON server_members.server_id = servers.id
+         WHERE server_members.user_id = ?
+         ORDER BY servers.updated_at DESC, servers.created_at ASC`,
+      )
+      .all(userId) as ServerRow[];
+    return rows.map((row) => this.serverView(row, userId));
+  }
+
+  private async createServer(
+    request: Request,
+    user: PublicUser,
+    origin: string | null,
+  ): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as CreateServerBody | null;
+    const name = String(body?.name ?? '').trim().slice(0, 60);
+    if (!name) return this.fail('Server needs a name', 400, origin);
+
+    let inviteCode = makeInviteCode();
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      if (!this.db.query('SELECT 1 FROM servers WHERE invite_code = ?').get(inviteCode)) break;
+      inviteCode = makeInviteCode();
+    }
+
+    const now = Date.now();
+    const serverId = crypto.randomUUID();
+    const textId = crypto.randomUUID();
+    const voiceId = crypto.randomUUID();
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db
+        .query(
+          `INSERT INTO servers (id, name, owner_id, invite_code, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(serverId, name, user.id, inviteCode, now, now);
+      this.db
+        .query('INSERT INTO server_members (server_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)')
+        .run(serverId, user.id, 'owner', now);
+      this.db
+        .query(
+          `INSERT INTO channels (id, server_id, name, kind, position, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(textId, serverId, 'general', 'text', 0, now);
+      this.db
+        .query(
+          `INSERT INTO channels (id, server_id, name, kind, position, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(voiceId, serverId, 'Lounge', 'voice', 0, now);
+      this.db.exec('COMMIT;');
+    } catch (error) {
+      this.db.exec('ROLLBACK;');
+      throw error;
+    }
+
+    const row = this.serverRow(serverId);
+    if (!row) return this.fail('Server could not be created', 500, origin);
+    return this.json(this.serverView(row, user.id), 201, origin);
+  }
+
+  private async joinServer(
+    request: Request,
+    user: PublicUser,
+    origin: string | null,
+  ): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as { code?: string } | null;
+    const code = String(body?.code ?? '').trim().toUpperCase();
+    if (!code) return this.fail('Enter an invite code', 400, origin);
+    const row = this.db.query('SELECT * FROM servers WHERE invite_code = ?').get(code) as ServerRow | null;
+    if (!row) return this.fail('No server matches that code', 404, origin);
+
+    if (!this.isServerMember(user.id, row.id)) {
+      this.db
+        .query('INSERT INTO server_members (server_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)')
+        .run(row.id, user.id, 'member', Date.now());
+      this.db.query('UPDATE servers SET updated_at = ? WHERE id = ?').run(Date.now(), row.id);
+      const members = this.serverMembers(row.id);
+      for (const memberId of this.serverAudience(row.id)) {
+        if (memberId === user.id) continue;
+        this.sendTo(memberId, { t: 'server.members', serverId: row.id, members });
+      }
+    }
+    return this.json(this.serverView(row, user.id), 200, origin);
+  }
+
+  /** Members can leave; the owner must delete the server instead. */
+  private leaveServer(serverId: string, user: PublicUser, origin: string | null): Response {
+    const id = this.decodeId(serverId);
+    if (!id) return this.fail('Unknown server', 400, origin);
+    const row = this.serverRow(id);
+    if (!row) return this.fail('This server no longer exists', 404, origin);
+    if (!this.isServerMember(user.id, id)) return this.fail('You are not a member of this server', 403, origin);
+    if (row.owner_id === user.id) return this.fail('The owner must delete the server instead of leaving', 403, origin);
+
+    const channelIds = (
+      this.db.query("SELECT id FROM channels WHERE server_id = ? AND kind = 'voice'").all(id) as Array<{
+        id: string;
+      }>
+    ).map((channel) => channel.id);
+    for (const channelId of channelIds) this.removeVoiceMember(channelId, user.id);
+
+    this.db
+      .query('DELETE FROM channel_reads WHERE user_id = ? AND channel_id IN (SELECT id FROM channels WHERE server_id = ?)')
+      .run(user.id, id);
+    this.db.query('DELETE FROM server_members WHERE server_id = ? AND user_id = ?').run(id, user.id);
+    this.db.query('UPDATE servers SET updated_at = ? WHERE id = ?').run(Date.now(), id);
+    const members = this.serverMembers(id);
+    for (const memberId of this.serverAudience(id)) {
+      this.sendTo(memberId, { t: 'server.members', serverId: id, members });
+    }
+    return this.json({ ok: true }, 200, origin);
+  }
+
+  private deleteServer(serverId: string, user: PublicUser, origin: string | null): Response {
+    const id = this.decodeId(serverId);
+    if (!id) return this.fail('Unknown server', 400, origin);
+    const row = this.serverRow(id);
+    if (!row) return this.fail('This server has already been deleted', 404, origin);
+    if (row.owner_id !== user.id) return this.fail('Only the server owner can delete it', 403, origin);
+
+    const members = this.serverAudience(id);
+    const channels = this.db.query('SELECT id FROM channels WHERE server_id = ?').all(id) as Array<{
+      id: string;
+    }>;
+    for (const channel of channels) {
+      const voice = this.voiceRooms.get(channel.id);
+      if (voice) {
+        for (const userId of voice.keys()) this.sendTo(userId, { t: 'voice.left', roomId: channel.id });
+        this.voiceRooms.delete(channel.id);
+      }
+    }
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db
+        .query(
+          "DELETE FROM messages WHERE scope_type = 'channel' AND scope_id IN (SELECT id FROM channels WHERE server_id = ?)",
+        )
+        .run(id);
+      this.db.query('DELETE FROM servers WHERE id = ?').run(id);
+      this.db.exec('COMMIT;');
+    } catch (error) {
+      this.db.exec('ROLLBACK;');
+      throw error;
+    }
+
+    for (const memberId of members) {
+      this.sendTo(memberId, {
+        t: 'server.deleted',
+        serverId: id,
+        name: row.name,
+        actorId: user.id,
+      });
+    }
+    return this.json({ ok: true }, 200, origin);
+  }
+
+  private async createChannel(
+    request: Request,
+    serverId: string,
+    user: PublicUser,
+    origin: string | null,
+  ): Promise<Response> {
+    const id = this.decodeId(serverId);
+    if (!id) return this.fail('Unknown server', 400, origin);
+    const server = this.serverRow(id);
+    if (!server) return this.fail('This server no longer exists', 404, origin);
+    if (!this.isServerOwner(user.id, id)) return this.fail('Only the owner can create channels', 403, origin);
+    const body = (await request.json().catch(() => null)) as CreateChannelBody | null;
+    const kind = body?.kind === 'voice' ? 'voice' : 'text';
+    const name = this.channelName(body?.name, kind);
+    if (!name) return this.fail('Channel names use letters, numbers, spaces, - or _', 400, origin);
+    const existing = this.db
+      .query('SELECT 1 FROM channels WHERE server_id = ? AND name = ? COLLATE NOCASE')
+      .get(id, name);
+    if (existing) return this.fail('That channel already exists', 409, origin);
+    const max = this.db
+      .query('SELECT COALESCE(MAX(position), -1) AS n FROM channels WHERE server_id = ?')
+      .get(id) as { n: number };
+    const row: ChannelRow = {
+      id: crypto.randomUUID(),
+      server_id: id,
+      name,
+      kind,
+      position: max.n + 1,
+      created_at: Date.now(),
+    };
+    this.db
+      .query(
+        'INSERT INTO channels (id, server_id, name, kind, position, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(row.id, row.server_id, row.name, row.kind, row.position, row.created_at);
+    this.db.query('UPDATE servers SET updated_at = ? WHERE id = ?').run(Date.now(), id);
+    const channel = this.serverChannels(id, user.id).find((entry) => entry.id === row.id)!;
+    const audience = this.serverAudience(id);
+    const event: ServerEvent = { t: 'channel.created', serverId: id, channel };
+    for (const memberId of audience) this.sendTo(memberId, event);
+    return this.json(channel, 201, origin);
+  }
+
+  private deleteChannel(
+    serverId: string,
+    channelId: string,
+    user: PublicUser,
+    origin: string | null,
+  ): Response {
+    const sid = this.decodeId(serverId);
+    const cid = this.decodeId(channelId);
+    if (!sid || !cid) return this.fail('Unknown channel', 400, origin);
+    const server = this.serverRow(sid);
+    if (!server) return this.fail('This server no longer exists', 404, origin);
+    if (!this.isServerOwner(user.id, sid)) return this.fail('Only the owner can delete channels', 403, origin);
+    const channel = this.channelRow(cid);
+    if (!channel || channel.server_id !== sid) return this.fail('Unknown channel', 404, origin);
+    const textChannels = this.db
+      .query("SELECT COUNT(*) AS n FROM channels WHERE server_id = ? AND kind = 'text'")
+      .get(sid) as { n: number };
+    if (channel.kind === 'text' && textChannels.n <= 1) {
+      return this.fail('A server needs at least one text channel', 409, origin);
+    }
+
+    const voice = this.voiceRooms.get(cid);
+    if (voice) {
+      for (const userId of voice.keys()) this.sendTo(userId, { t: 'voice.left', roomId: cid });
+      this.voiceRooms.delete(cid);
+    }
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db.query("DELETE FROM messages WHERE scope_type = 'channel' AND scope_id = ?").run(cid);
+      this.db.query('DELETE FROM channels WHERE id = ?').run(cid);
+      this.db.exec('COMMIT;');
+    } catch (error) {
+      this.db.exec('ROLLBACK;');
+      throw error;
+    }
+    this.db.query('UPDATE servers SET updated_at = ? WHERE id = ?').run(Date.now(), sid);
+    const event: ServerEvent = {
+      t: 'channel.deleted',
+      serverId: sid,
+      channelId: cid,
+      name: channel.name,
+      actorId: user.id,
+    };
+    for (const memberId of this.serverAudience(sid)) this.sendTo(memberId, event);
+    return this.json({ ok: true }, 200, origin);
+  }
+
+  private markChannelRead(channelId: string, user: PublicUser, origin: string | null): Response {
+    const id = this.decodeId(channelId);
+    if (!id) return this.fail('Unknown channel', 400, origin);
+    const channel = this.channelMember(user.id, id);
+    if (!channel) return this.fail('No access to this channel', 403, origin);
+    const now = Date.now();
+    this.db
+      .query(
+        `INSERT INTO channel_reads (user_id, channel_id, last_read_at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id, channel_id) DO UPDATE SET last_read_at = excluded.last_read_at`,
+      )
+      .run(user.id, id, now);
+    return this.json({ ok: true, lastReadAt: now }, 200, origin);
+  }
+
+  private decodeId(raw: string): string | null {
+    try {
+      const id = decodeURIComponent(raw);
+      return id && id.length <= 64 ? id : null;
+    } catch {
+      return null;
+    }
+  }
+
   /* ---- Rooms ----------------------------------------------------------- */
 
   private async createRoom(request: Request, user: PublicUser, origin: string | null): Promise<Response> {
@@ -761,7 +1186,9 @@ export class SignalingService {
     const scopeType = url.searchParams.get('scopeType') as MessageScope | null;
     const scopeId = url.searchParams.get('scopeId') ?? '';
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 100)));
-    if (scopeType !== 'room' && scopeType !== 'dm') return this.fail('Unknown message scope', 400, origin);
+    if (scopeType !== 'room' && scopeType !== 'dm' && scopeType !== 'channel') {
+      return this.fail('Unknown message scope', 400, origin);
+    }
     if (!this.canRead(user.id, scopeType, scopeId)) return this.fail('No access to this conversation', 403, origin);
 
     const rows = this.db
@@ -806,7 +1233,9 @@ export class SignalingService {
   }
 
   private canRead(userId: string, scopeType: MessageScope, scopeId: string): boolean {
-    return scopeType === 'room' ? this.isRoomMember(userId, scopeId) : this.isConversationMember(userId, scopeId);
+    if (scopeType === 'room') return this.isRoomMember(userId, scopeId);
+    if (scopeType === 'channel') return Boolean(this.channelMember(userId, scopeId));
+    return this.isConversationMember(userId, scopeId);
   }
 
   /* ---- Friends --------------------------------------------------------- */
@@ -962,6 +1391,7 @@ export class SignalingService {
         voice: true,
         streaming: true,
         remoteControl: true,
+        servers: true,
       },
       limits: {
         maxRoomMembers: this.maxRoomMembers,
@@ -1023,14 +1453,34 @@ export class SignalingService {
       this.send(socket, { t: 'voice.error', error: 'Unknown room' });
       return;
     }
+    // A voice scope is either a temporary Room or a Server Voice channel. The
+    // wire field stays `roomId` so Room voice is unchanged; the database row
+    // decides which membership rule applies.
     const room = this.db.query('SELECT id FROM rooms WHERE id = ?').get(roomId);
-    if (!room) {
-      this.send(socket, { t: 'voice.error', roomId, error: 'Room not found' });
-      return;
-    }
-    if (!this.isRoomMember(userId, roomId)) {
-      this.send(socket, { t: 'voice.error', roomId, error: 'You are not a member of this room' });
-      return;
+    if (room) {
+      if (!this.isRoomMember(userId, roomId)) {
+        this.send(socket, { t: 'voice.error', roomId, error: 'You are not a member of this room' });
+        return;
+      }
+    } else {
+      const channel = this.db
+        .query(
+          `SELECT id, server_id FROM channels
+           WHERE id = ? AND kind = 'voice'`,
+        )
+        .get(roomId) as { id: string; server_id: string } | null;
+      if (!channel) {
+        this.send(socket, { t: 'voice.error', roomId, error: 'Room not found' });
+        return;
+      }
+      if (!this.isServerMember(userId, channel.server_id)) {
+        this.send(socket, {
+          t: 'voice.error',
+          roomId,
+          error: 'You are not a member of this voice channel',
+        });
+        return;
+      }
     }
 
     for (const [otherRoom, members] of this.voiceRooms) {
@@ -1077,7 +1527,7 @@ export class SignalingService {
     this.send(socket, { t: 'voice.joined', roomId, selfId: userId, participants: roster });
 
     if (!existing) {
-      this.broadcastToRoom(
+      this.broadcastToVoiceScope(
         roomId,
         { t: 'voice.participant.joined', roomId, participant },
         userId,
@@ -1101,7 +1551,7 @@ export class SignalingService {
     members.delete(userId);
     if (members.size === 0) this.voiceRooms.delete(roomId);
     if (origin) this.send(origin, { t: 'voice.left', roomId });
-    this.broadcastToRoom(roomId, { t: 'voice.participant.left', roomId, userId }, userId);
+    this.broadcastToVoiceScope(roomId, { t: 'voice.participant.left', roomId, userId }, userId);
     return member.participant;
   }
 
@@ -1123,7 +1573,7 @@ export class SignalingService {
       speaking: event.speaking === true,
     };
     member.participant = participant;
-    this.broadcastToRoom(
+    this.broadcastToVoiceScope(
       roomId,
       {
         t: 'voice.participant.state',
@@ -2008,6 +2458,16 @@ export class SignalingService {
       )
       .all(userId) as Array<{ id: string }>;
     for (const row of mates) ids.add(row.id);
+
+    const serverMates = this.db
+      .query(
+        `SELECT DISTINCT other.user_id AS id
+         FROM server_members mine
+         JOIN server_members other ON other.server_id = mine.server_id
+         WHERE mine.user_id = ?`,
+      )
+      .all(userId) as Array<{ id: string }>;
+    for (const row of serverMates) ids.add(row.id);
     return ids;
   }
 
@@ -2197,7 +2657,7 @@ export class SignalingService {
       this.send(socket, { t: 'message.error', clientId: event.clientId, error: 'Message is empty' });
       return;
     }
-    if (event.scopeType !== 'room' && event.scopeType !== 'dm') {
+    if (event.scopeType !== 'room' && event.scopeType !== 'dm' && event.scopeType !== 'channel') {
       this.send(socket, { t: 'message.error', clientId: event.clientId, error: 'Unknown scope' });
       return;
     }
@@ -2238,7 +2698,11 @@ export class SignalingService {
     this.send(socket, { t: 'message.ack', clientId: event.clientId, message: view });
 
     const audience =
-      event.scopeType === 'room' ? this.roomAudience(event.scopeId) : this.conversationAudience(event.scopeId);
+      event.scopeType === 'room'
+        ? this.roomAudience(event.scopeId)
+        : event.scopeType === 'channel'
+          ? this.serverAudience(this.channelRow(event.scopeId)?.server_id ?? '')
+          : this.conversationAudience(event.scopeId);
     for (const userId of audience) {
       if (userId === socket.data.userId) continue;
       this.sendTo(userId, { t: 'message.new', message: view });
@@ -2271,6 +2735,29 @@ export class SignalingService {
 
   private broadcastToRoom(roomId: string, event: ServerEvent, excludeUserId?: string): void {
     for (const userId of this.roomAudience(roomId)) {
+      if (userId === excludeUserId) continue;
+      this.sendTo(userId, event);
+    }
+  }
+
+  /**
+   * Voice is shared by temporary Rooms and persistent Server voice channels.
+   * The audience is the Room roster or the whole server, chosen by the row
+   * that owns the id; nothing about Room broadcasting changes.
+   */
+  private broadcastToVoiceScope(
+    scopeId: string,
+    event: ServerEvent,
+    excludeUserId?: string,
+  ): void {
+    const channel = this.db
+      .query("SELECT server_id FROM channels WHERE id = ? AND kind = 'voice'")
+      .get(scopeId) as { server_id: string } | null;
+    if (!channel) {
+      this.broadcastToRoom(scopeId, event, excludeUserId);
+      return;
+    }
+    for (const userId of this.serverAudience(channel.server_id)) {
       if (userId === excludeUserId) continue;
       this.sendTo(userId, event);
     }

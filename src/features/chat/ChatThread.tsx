@@ -13,6 +13,8 @@ interface ChatThreadProps {
   placeholder: string;
   emptyTitle?: string;
   emptyText?: string;
+  /** Display names that receive an @mention treatment in message bodies. */
+  mentionNames?: string[];
 }
 
 const EMOJI = [
@@ -27,6 +29,7 @@ export function ChatThread({
   placeholder,
   emptyTitle = 'No messages yet',
   emptyText = 'Send the first message to get this room talking.',
+  mentionNames = [],
 }: ChatThreadProps) {
   const messages = useScopeMessages(scopeType, scopeId);
   const loading = useWorkspace(
@@ -116,6 +119,7 @@ export function ChatThread({
                     message={message}
                     grouped={grouped}
                     color={message.authorId === profile?.id ? profile?.avatarColor : undefined}
+                    mentionNames={mentionNames}
                   />
                 );
               })}
@@ -187,10 +191,12 @@ function MessageRow({
   message,
   grouped,
   color,
+  mentionNames,
 }: {
   message: Message;
   grouped: boolean;
   color?: string;
+  mentionNames: string[];
 }) {
   return (
     <article className="md-msg" data-grouped={grouped}>
@@ -206,7 +212,9 @@ function MessageRow({
             </time>
           </header>
         )}
-        <p className="md-msg__body">{message.body}</p>
+        <p className="md-msg__body">
+          <MessageBody body={message.body} names={mentionNames} />
+        </p>
       </div>
     </article>
   );
@@ -224,4 +232,27 @@ function groupByDay(messages: Message[]): Array<{ label: string; items: Message[
     }
   }
   return groups;
+}
+
+function MessageBody({ body, names }: { body: string; names: string[] }) {
+  const unique = [...new Set(names.filter((name) => name.trim().length > 1))].sort(
+    (a, b) => b.length - a.length,
+  );
+  if (unique.length === 0 || !body.includes('@')) return <>{body}</>;
+  const escaped = unique.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(`@(${escaped.join('|')})`, 'gi');
+  const parts = body.split(pattern);
+  return (
+    <>
+      {parts.map((part, index) =>
+        index % 2 === 1 ? (
+          <mark key={`${part}-${index}`} className="md-msg__mention">
+            @{part}
+          </mark>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
 }
