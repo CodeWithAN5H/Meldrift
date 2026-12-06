@@ -777,6 +777,24 @@ function makeAdapter(serverUrl: string, userId: string): RemoteAdapter {
       return list.map((message) => toMessage(message));
     },
 
+    loadSearchMessages: async (scopeType, scopeId) => {
+      if (scopeType === 'dm') {
+        // Bootstrap already knows this peer's conversation. Looking one up would
+        // create an empty conversation, which a search must never do.
+        const conversationId = conversations.get(scopeId);
+        if (!conversationId) return [];
+        const list = await signalingApi.listMessages(
+          serverUrl,
+          requireToken(),
+          'dm',
+          conversationId,
+        );
+        return list.map((message) => toMessage(message, scopeId));
+      }
+      const list = await signalingApi.listMessages(serverUrl, requireToken(), scopeType, scopeId);
+      return list.map((message) => toMessage(message));
+    },
+
     sendMessage: async (scopeType, scopeId, body) => {
       if (!socket) throw new Error('Not connected to the server');
       const conversationId = scopeType === 'dm' ? await ensureConversation(scopeId) : scopeId;

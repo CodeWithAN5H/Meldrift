@@ -21,6 +21,8 @@ export interface RemoteAdapter {
   userId: string;
   createRoom(input: { name: string; kind: 'game' | 'voice'; gameTitle: string | null }): Promise<Room>;
   loadMessages(scopeType: MessageScope, scopeId: string): Promise<Message[]>;
+  /** Read-only warm-up for search; never creates a DM conversation. */
+  loadSearchMessages(scopeType: MessageScope, scopeId: string): Promise<Message[]>;
   sendMessage(scopeType: MessageScope, scopeId: string, body: string): Promise<Message>;
   joinRoom(code: string): Promise<Room>;
   deleteRoom(roomId: string): Promise<void>;

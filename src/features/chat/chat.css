@@ -75,6 +75,23 @@
   contain-intrinsic-size: auto 44px;
 }
 
+.md-msg[data-search-hit="true"] {
+  border-radius: var(--r-md);
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 1px var(--line-accent);
+  animation: md-search-hit 2.2s var(--ease-out) both;
+}
+
+@keyframes md-search-hit {
+  0%,
+  100% {
+    background: var(--accent-wash);
+  }
+  35% {
+    background: var(--accent-wash-strong);
+  }
+}
+
 .md-msg[data-grouped="true"] {
   padding-top: 1px;
 }

@@ -61,7 +61,7 @@
    | Remote control | Requests, grants, keys | Existing M5 | Yes; countdown and key chips are client-side |
    | Notifications | All kinds, filters | Existing notification events (client-side) | Yes |
    | Settings | Every category | Existing settings; appearance/voice/mic test exist or are scoped | Feasible with work |
-   | Search | Messages, people, rooms | **No index exists** | Not present. Stage A in-memory session index (no migration, M5a) first; Stage B SQLite FTS5 persistent index separately gated with migration and rollback (M5b, `06` §6.2); needs approval |
+   | Search | Messages, people, rooms | **No index existed before M5a** | Stage A in-memory conversation index is implemented as M5a (`stage8/M5A-SEARCH-AMENDMENT.md`); Stage B SQLite FTS5 remains separately gated with migration and rollback (M5b, `06` §6.2) |
    | Command palette | Commands | Client-side | Yes |
    | Context menus / dialogs | — | Client-side | Yes |
    | States board / shortcuts sheet | — | Design-only | Yes |
@@ -128,7 +128,7 @@
    | 5 | Camera video during voice | Add a video transceiver on voice peers for ≤3 cameras; separate gated milestone M7 with tests and rollback (§6.3) | The voice plane is audio-only today; this is a real media-plane addition, not presentation |
    | 6 | Rejoin-voice prompt after restore | Restore the channel as text, offer a one-click “Rejoin voice” banner, never auto-join | Matches the PDF's strongest rule; the UI must not hide the channel |
    | 7 | Sidebar width persistence | Persist width per window state in local settings | Adds a local preference; harmless but new |
-   | 8 | Search indexing | Stage A in-memory session index (no migration; 200 rendered rows cap, M5a); Stage B SQLite FTS5 persistent index with schema migration, rebuild and rollback (M5b) — see §6.2 | Stage B changes the database and needs approval |
+   | 8 | Search indexing | Stage A in-memory conversation index is approved and implemented as M5a (no migration; 200-result cap); Stage B SQLite FTS5 persistent index with schema migration, rebuild and rollback (M5b) remains gated — see §6.2 | Stage B changes the database and needs approval |
    | 9 | Viewer cap: two or four | **Two viewers, host not counted** (one host + two viewers). Code already does this: `STREAM_MAX_VIEWERS = ROOM_MAX_MEMBERS - 1 = 2`, `maxStreamViewers = min(2, members - 1)`. `docs/STREAMING.md`'s “four-viewer cap” is stale and contradicts the PDF, README and code | A product cap must be one number; docs-only fix in M0 |
    | 10 | Who owns "Games" data | Existing game library remains the source; the Home card reads it | No new data, but confirm the library stays |
 
@@ -180,9 +180,12 @@
 
    ### 6.2 Search — index plan (two gated stages)
 
-   - **Stage A (M5a, no migration):** in-memory per-session index over loaded
-     messages, people and rooms; 200-row render cap; no persistence; tests for
-     query/no-results/truncation; rollback is a flag.
+   - **Stage A (M5a, no migration) — approved and implemented:** bounded
+     in-memory per-session index over authorized DMs, Groups, Server text
+     channels and Rooms; read-only warm-up yields between conversations; 200
+     returned rows; no persistence. Permissions are checked when indexing and
+     on every query. See `stage8/M5A-SEARCH-AMENDMENT.md`; rollback is reverting
+     the client-only files.
    - **Stage B (M5b, needs approval):** SQLite FTS5 table (`messages_fts`) with
      triggers or explicit upserts, a rebuild command, migration and down
      migration; measure startup and database growth. Tests: index/rebuild/delete/

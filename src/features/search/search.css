@@ -109,6 +109,30 @@
   color: var(--accent-bright);
 }
 
+.md-searchoverlay__notice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  flex: none;
+  border-bottom: 1px solid var(--line-hairline);
+  font-size: var(--fs-micro);
+  color: var(--text-tertiary);
+}
+
+.md-searchoverlay__notice[data-tone="error"] {
+  justify-content: space-between;
+  color: var(--text-secondary);
+  background: var(--surface-raised);
+}
+
+.md-searchoverlay__notice button {
+  flex: none;
+  font-size: var(--fs-micro);
+  font-weight: 650;
+  color: var(--accent-bright);
+}
+
 .md-searchoverlay__list {
   flex: 1;
   min-height: 88px;
@@ -171,6 +195,12 @@
   flex-direction: column;
   min-width: 0;
   flex: 1;
+}
+
+.md-searchoverlay__rowlabel mark {
+  border-radius: 2px;
+  background: var(--accent-wash-strong);
+  color: var(--accent-bright);
 }
 
 .md-searchoverlay__rowlabel {

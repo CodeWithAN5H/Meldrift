@@ -1,4 +1,11 @@
 import { create } from 'zustand';
+import type { MessageScope } from '@/lib/model';
+
+export interface SearchTarget {
+  messageId: string;
+  scopeType: MessageScope;
+  scopeId: string;
+}
 
 export type View =
   | { kind: 'home' }
@@ -49,6 +56,7 @@ interface UiState {
   modal: ModalKind | null;
   modalPayload: Record<string, string> | null;
   searchQuery: string;
+  searchTarget: SearchTarget | null;
   toasts: Toast[];
   navigate: (view: View) => void;
   goBack: () => boolean;
@@ -57,6 +65,7 @@ interface UiState {
   setPaletteOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
   setSearchQuery: (query: string) => void;
+  focusSearchTarget: (target: SearchTarget | null) => void;
   openModal: (modal: ModalKind, payload?: Record<string, string>) => void;
   closeModal: () => void;
   pushToast: (message: string, tone?: ToastTone) => void;
@@ -74,6 +83,7 @@ export const useUi = create<UiState>((set, get) => ({
   modal: null,
   modalPayload: null,
   searchQuery: '',
+  searchTarget: null,
   toasts: [],
 
   navigate: (view) => {
@@ -95,6 +105,7 @@ export const useUi = create<UiState>((set, get) => ({
   setPaletteOpen: (open) => set({ paletteOpen: open }),
   setSearchOpen: (open) => set({ searchOpen: open }),
   setSearchQuery: (query) => set({ searchQuery: query, paletteOpen: query.length > 0 }),
+  focusSearchTarget: (target) => set({ searchTarget: target }),
   openModal: (modal, payload) => set({ modal, modalPayload: payload ?? null }),
   closeModal: () => set({ modal: null, modalPayload: null }),
 

@@ -15,7 +15,7 @@ change:
 | Class | Milestones | What changes |
 | --- | --- | --- |
 | Presentation | M1–M4, M5 (UI), M6 (UI), M8, M10 | Tokens, layout, components, states |
-| Backend / database / index | M0 (docs), M5a, M5b, M5c, M5d | Protocol, API, schema, migration; M5c/M5d approved, FTS gated |
+| Backend / database / index | M0 (docs), M5a, M5b, M5c, M5d | Protocol, API, schema, query; M5a/M5c/M5d approved, FTS (M5b) gated |
 | Media plane / Rust | M7 (camera), M9 (Windows lock) | WebRTC video, Windows session handling; each gated and measured |
 
 ## Rules for every milestone
@@ -166,14 +166,17 @@ destructive test.
 missed from `03-INTERACTIONS.md` §2.
 **Risk:** the local search index could slow startup; measure per `07-…` §5.
 
-### M5a — Search, in-memory session index (gated, no migration)
+### M5a — Search, in-memory conversation index (approved, no migration)
 
-**Goal:** search loaded messages, people and rooms without touching the schema.
-**Files:** `src/features/search`, a client index module.
-**Tests:** query, no-results, 200-row render cap.
-**Exit:** search works for the session; no persistence claim.
-**Rollback:** disable the flag; the palette still works.
-**Needs approval:** yes (included in the M0 decision record).
+**Goal:** search authorized DMs, Groups, Server text channels and Rooms without
+touching the schema.
+**Files:** `src/lib/search`, `src/features/search`, workspace indexing hooks.
+**Tests:** all four scopes, duplicates, incoming updates, permission removal,
+snippets, bounds, route mapping and 200-row cap.
+**Exit:** search works for the session; no persistence claim. Implemented per
+`stage8/M5A-SEARCH-AMENDMENT.md`.
+**Rollback:** revert the client-only files; the prior overlay still works.
+**Approval:** granted for M5a; FTS5 remains M5b and gated.
 
 ### M5b — Search, SQLite FTS5 (gated, migration)
 
@@ -270,7 +273,7 @@ known limitation (never claimed).
   from the prototype.
 - Repeat the manual cross-PC checklist in `docs/M6_VERIFICATION.md` on the
   redesigned UI (or state clearly that it was not repeated).
-- Re-run the gated milestones' tests (M5a, M5b, M7, M9) or state clearly that
+- Re-run the gated milestones' tests (M5b, M7, M9) or state clearly that
   they were not run because they are not approved.
 - Update `00-README.md` statuses and add the verification record.
 
@@ -292,7 +295,7 @@ either within budget or the deviation is documented.
 | 4 | M3 components | Presentation | M1, M2 | — |
 | 5 | M4 conversation screens | Presentation | M3 | Sidebar resize |
 | 6 | M5 server/rooms/notifications/palette | Presentation | M3, M4 | Games placement |
-| 7 | M5a search in-memory | Client index | M5 | Search Stage A |
+| 7 | M5a search in-memory | Client index | M5 | Approved amendment; implemented |
 | 8 | M5b search FTS5 | Database | M5a | Search Stage B, migration |
 | 9 | M5c Groups | Backend | M3, M4 | Approved amendment; implemented |
 | 10 | M6 voice/stream/remote UI | Presentation | M3, M5 | PiP |

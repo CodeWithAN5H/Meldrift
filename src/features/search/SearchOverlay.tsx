@@ -1,16 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Gamepad2,
+  Hash,
   MessageSquare,
   Search,
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { scopeKey, useWorkspace } from '@/state/workspace';
+import { selectSearchStatus, useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
-import { Kbd } from '@/components/ui';
+import { Kbd, Spinner } from '@/components/ui';
 import { relativeTime } from '@/lib/format';
+import { allowedSearchScopes } from '@/lib/search/access';
+import {
+  SEARCH_RESULT_LIMIT,
+  destinationForScope,
+  messageSearch,
+} from '@/lib/search/messageIndex';
 import './search.css';
 
 type SearchTab = 'all' | 'messages' | 'people' | 'rooms';
@@ -22,6 +29,7 @@ interface SearchResult {
   detail: string;
   meta: string;
   icon: LucideIcon;
+  highlight?: boolean;
   run: () => void;
 }
 
@@ -42,17 +50,30 @@ export function SearchOverlay() {
   const open = useUi((state) => state.searchOpen);
   const setOpen = useUi((state) => state.setSearchOpen);
   const navigate = useUi((state) => state.navigate);
+  const focusSearchTarget = useUi((state) => state.focusSearchTarget);
   const rooms = useWorkspace((state) => state.rooms);
   const servers = useWorkspace((state) => state.servers);
+  const groups = useWorkspace((state) => state.groups);
   const friends = useWorkspace((state) => state.friends);
-  const messages = useWorkspace((state) => state.messages);
   const profile = useWorkspace((state) => state.profile);
+  const warmSearchIndex = useWorkspace((state) => state.warmSearchIndex);
+  const searchStatus = useWorkspace(selectSearchStatus);
+  const indexVersion = useSyncExternalStore(
+    messageSearch.subscribe,
+    messageSearch.getVersion,
+  );
 
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<SearchTab>('all');
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const deferredQuery = useDeferredValue(query);
+
+  const allowed = useMemo(
+    () => allowedSearchScopes({ rooms, groups, friends, servers }),
+    [friends, groups, rooms, servers],
+  );
 
   const close = () => {
     setOpen(false);
@@ -64,9 +85,14 @@ export function SearchOverlay() {
     setQuery('');
     setTab('all');
     setActive(0);
+    void warmSearchIndex();
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [open]);
+  }, [open, warmSearchIndex]);
+
+  useEffect(() => {
+    if (open) messageSearch.retainScopes(allowed);
+  }, [allowed, open]);
 
   useEffect(() => {
     setActive(0);
@@ -78,26 +104,26 @@ export function SearchOverlay() {
   }, [active]);
 
   const allResults = useMemo<SearchResult[]>(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
+    if (!deferredQuery.trim()) return [];
+    const needle = deferredQuery.trim().toLowerCase();
     const matches = (value: string) => value.toLowerCase().includes(needle);
 
-    const messageResults: SearchResult[] = Object.entries(messages)
-      .flatMap(([, list]) =>
-        list
-          .filter((message) => matches(message.body) || matches(message.authorName))
-          .map((message) => ({ message, key: scopeKey(message.scopeType, message.scopeId) })),
+    const messageResults: SearchResult[] = messageSearch
+      .query(
+        deferredQuery,
+        allowed,
       )
-      .sort((a, b) => b.message.createdAt - a.message.createdAt)
-      .slice(0, 8)
-      .map(({ message }) => {
+      .flatMap((hit) => {
+        const { message } = hit;
+        const destination = destinationForScope(message.scopeType, message.scopeId, servers);
+        if (!destination) return [];
         const friend =
           message.scopeType === 'dm'
             ? friends.find((item) => item.id === message.scopeId)
             : undefined;
-        const room =
-          message.scopeType === 'room'
-            ? rooms.find((item) => item.id === message.scopeId)
+        const group =
+          message.scopeType === 'group'
+            ? groups.find((item) => item.id === message.scopeId)
             : undefined;
         const server =
           message.scopeType === 'channel'
@@ -106,33 +132,44 @@ export function SearchOverlay() {
               )
             : undefined;
         const channel = server?.channels.find((item) => item.id === message.scopeId);
-        return {
-          id: `message-${message.id}`,
-          tab: 'messages',
-          label: message.body,
-          detail:
-            message.scopeType === 'dm'
-              ? `${message.authorName} · Direct message with ${friend?.displayName ?? 'a friend'}`
+        const room =
+          message.scopeType === 'room'
+            ? rooms.find((item) => item.id === message.scopeId)
+            : undefined;
+        const where =
+          message.scopeType === 'dm'
+            ? `Direct message with ${friend?.displayName ?? 'a friend'}`
+            : message.scopeType === 'group'
+              ? `Group “${group?.name ?? 'a group'}”`
               : message.scopeType === 'channel'
-                ? `${message.authorName} in #${channel?.name ?? 'a channel'} · ${server?.name ?? 'Server'}`
-                : `${message.authorName} in ${room?.name ?? 'a room'}`,
-          meta: relativeTime(message.createdAt),
-          icon: MessageSquare,
-          run: () => {
-            if (message.scopeType === 'dm') {
-              navigate({ kind: 'messages', friendId: message.scopeId });
-            } else if (message.scopeType === 'channel' && server) {
-              navigate({
-                kind: 'server',
-                serverId: server.id,
-                channelId: message.scopeId,
+                ? `#${channel?.name ?? 'channel'} · ${server?.name ?? 'Server'}`
+                : `Room “${room?.name ?? 'a room'}”`;
+        return [
+          {
+            id: `message-${message.id}`,
+            tab: 'messages' as const,
+            label: hit.snippet,
+            detail: `${message.authorName} · ${where}`,
+            meta: relativeTime(message.createdAt),
+            icon:
+              message.scopeType === 'channel'
+                ? Hash
+                : message.scopeType === 'group'
+                  ? Users
+                  : MessageSquare,
+            highlight: true,
+            run: () => {
+              navigate(destination);
+              focusSearchTarget({
+                messageId: message.id,
+                scopeType: message.scopeType,
+                scopeId: message.scopeId,
               });
-            } else if (message.scopeType === 'room') {
-              navigate({ kind: 'room', roomId: message.scopeId });
-            }
+            },
           },
-        };
-      });
+        ];
+      })
+      .slice(0, SEARCH_RESULT_LIMIT);
 
     const peopleResults: SearchResult[] = friends
       .filter((friend) => matches(friend.displayName) || matches(friend.handle))
@@ -168,7 +205,17 @@ export function SearchOverlay() {
       }));
 
     return [...messageResults, ...peopleResults, ...roomResults];
-  }, [friends, messages, navigate, query, rooms, servers]);
+  }, [
+    allowed,
+    deferredQuery,
+    focusSearchTarget,
+    friends,
+    groups,
+    indexVersion,
+    navigate,
+    rooms,
+    servers,
+  ]);
 
   const counts = useMemo(
     () => ({
@@ -184,7 +231,7 @@ export function SearchOverlay() {
     () =>
       (tab === 'all' ? allResults : allResults.filter((result) => result.tab === tab)).slice(
         0,
-        12,
+        SEARCH_RESULT_LIMIT,
       ),
     [allResults, tab],
   );
@@ -194,7 +241,9 @@ export function SearchOverlay() {
   const choose = (result: SearchResult | undefined) => {
     if (!result) return;
     result.run();
-    close();
+    // Choosing a result keeps its highlight target, so ChatThread can reveal it.
+    setOpen(false);
+    setQuery('');
   };
 
   return createPortal(
@@ -221,7 +270,9 @@ export function SearchOverlay() {
             onKeyDown={(event) => {
               if (event.key === 'ArrowDown') {
                 event.preventDefault();
-                setActive((value) => Math.min(Math.max(0, results.length - 1), value + 1));
+                if (results.length > 0) {
+                  setActive((value) => Math.min(results.length - 1, value + 1));
+                }
               } else if (event.key === 'ArrowUp') {
                 event.preventDefault();
                 setActive((value) => Math.max(0, value - 1));
@@ -264,6 +315,20 @@ export function SearchOverlay() {
           ))}
         </div>
 
+        {searchStatus.phase === 'error' ? (
+          <div className="md-searchoverlay__notice" data-tone="error" role="status">
+            <span>{searchStatus.error ?? 'Some conversations could not be indexed.'}</span>
+            <button type="button" onClick={() => void warmSearchIndex()}>
+              Retry
+            </button>
+          </div>
+        ) : searchStatus.phase === 'indexing' ? (
+          <div className="md-searchoverlay__notice" role="status">
+            <Spinner size={11} />
+            <span>Indexing conversations…</span>
+          </div>
+        ) : null}
+
         <div className="md-searchoverlay__list" ref={listRef}>
           {!query.trim() ? (
             <div className="md-searchoverlay__hint">
@@ -271,13 +336,19 @@ export function SearchOverlay() {
               <p>
                 Search messages, people and rooms.
                 <span>
-                  {profile ? `${profile.displayName}, results stay on this PC.` : 'Results stay on this PC.'}
+                  {profile
+                    ? `${profile.displayName}, results stay on this PC.`
+                    : 'Results stay on this PC.'}
                 </span>
               </p>
             </div>
           ) : results.length === 0 ? (
-            <p className="md-searchoverlay__empty">
-              No matches for “{query.trim()}” in {tab === 'all' ? 'Meldrift' : GROUP_LABEL[tab]}.
+            <p className="md-searchoverlay__empty" aria-live="polite">
+              {searchStatus.phase === 'indexing'
+                ? `No matches yet for “${query.trim()}”. Older conversations are still being indexed.`
+                : `No matches for “${query.trim()}” in ${
+                    tab === 'all' ? 'Meldrift' : GROUP_LABEL[tab]
+                  }.`}
             </p>
           ) : (
             results.map((result, index) => {
@@ -302,7 +373,13 @@ export function SearchOverlay() {
                       <Icon size={14} />
                     </span>
                     <span className="md-searchoverlay__rowtext">
-                      <span className="md-searchoverlay__rowlabel">{result.label}</span>
+                      <span className="md-searchoverlay__rowlabel">
+                        {result.highlight ? (
+                          <Highlight text={result.label} query={deferredQuery} />
+                        ) : (
+                          result.label
+                        )}
+                      </span>
                       <span className="md-searchoverlay__rowdetail">{result.detail}</span>
                     </span>
                     {result.meta ? (
@@ -326,10 +403,34 @@ export function SearchOverlay() {
           <span>
             <Kbd>Esc</Kbd> to close
           </span>
-          {query ? <span className="md-searchoverlay__count">{counts.all} results</span> : null}
+          {query ? (
+            <span className="md-searchoverlay__count">
+              {counts.all}
+              {counts.all === SEARCH_RESULT_LIMIT ? '+' : ''}{' '}
+              {counts.all === 1 ? 'result' : 'results'}
+            </span>
+          ) : null}
         </footer>
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** Marks query terms in a result snippet without trusting message HTML. */
+function Highlight({ text, query }: { text: string; query: string }) {
+  const tokens = [...new Set(query.trim().split(/\s+/).filter(Boolean))].slice(0, 8);
+  if (tokens.length === 0) return <>{text}</>;
+  const escaped = tokens
+    .sort((a, b) => b.length - a.length)
+    .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const lower = new Set(tokens.map((token) => token.toLowerCase()));
+  return (
+    <>
+      {text.split(pattern).map((part, index) =>
+        lower.has(part.toLowerCase()) ? <mark key={`${part}-${index}`}>{part}</mark> : part,
+      )}
+    </>
   );
 }

@@ -36,6 +36,7 @@ specification or a prototype: **no production code has been changed.**
 | `stage7/VALIDATION.md` | Stage 7 final prototype validation: inspected screens, interaction tests, fixes, remaining gaps and pending approvals | Evidence; prototype only |
 | `stage8/FINAL-REVIEW.md` | Stage 8 consolidated final design review: approved/provisional/unresolved decisions, implementation dependencies, gated roadmap, risks and project-sharing record | Evidence; M5c/M5d implementation recorded in their amendments |
 | `stage8/M5C-GROUPS-AMENDMENT.md` | M5c Groups amendment: ownership/membership, hashed single-use invites, the shared message store, Group Voice, screenshare and remote-control reuse | Approved amendment; implemented on `deepseek/redesign` |
+| `stage8/M5A-SEARCH-AMENDMENT.md` | M5a in-memory conversation search: indexing/update rules, live authorization, bounded memory, snippets, navigation and states | Approved amendment; implemented on `deepseek/redesign` |
 
 **Status vocabulary.** Nothing in this package is production-verified. Captures
 were made and visually inspected; prototype interactions were exercised; none of
@@ -43,11 +44,10 @@ that proves a feature works in the real application. Stage 7 completed the final
 prototype pass and recorded it in `stage7/VALIDATION.md`. Stage 8 consolidated
 the final design review, implementation dependencies and project-sharing
 preparation in `stage8/FINAL-REVIEW.md` and `CONTRIBUTING.md`. Production work
-is now limited to the approved M5c and M5d amendments on `deepseek/redesign`;
+is now limited to the approved M5a, M5c and M5d amendments on `deepseek/redesign`;
 the pre-existing M8 work remains untouched. The gated
-milestones (M5a–M5c, M7, M9 in
-`09-ROADMAP.md`) are not implemented, and M10 is the only step that can mark
-production verification.
+milestones (M5b, M7, M9 in `09-ROADMAP.md`) are not implemented, and M10 is the
+only step that can mark production verification.
 
 `concept-a/`, `concept-b/`, `concept-c/`, `final/` hold the earlier Stage 2–3
 exploration that led to Concept A. They are kept for traceability, not for

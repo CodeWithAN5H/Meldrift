@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { MessageSquare, Send, Smile } from 'lucide-react';
 import { useScopeMessages, scopeKey, useWorkspace } from '@/state/workspace';
+import { useUi } from '@/state/ui';
 import { useDismiss } from '@/lib/model';
 import { clockTime, dayLabel } from '@/lib/format';
 import { Avatar, EmptyState, Spinner } from '@/components/ui';
@@ -39,6 +40,8 @@ export function ChatThread({
   const sendMessage = useWorkspace((state) => state.sendMessage);
   const profile = useWorkspace((state) => state.profile);
   const epoch = useWorkspace((state) => state.epoch);
+  const searchTarget = useUi((state) => state.searchTarget);
+  const focusSearchTarget = useUi((state) => state.focusSearchTarget);
 
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,6 +60,27 @@ export function ChatThread({
       node.scrollTop = node.scrollHeight;
     }
   }, [messages.length]);
+
+  useEffect(() => {
+    if (!searchTarget) return;
+    if (searchTarget.scopeType !== scopeType || searchTarget.scopeId !== scopeId) return;
+    if (loading) return;
+    const nodes = listRef.current?.querySelectorAll<HTMLElement>('[data-message-id]');
+    const node = nodes
+      ? [...nodes].find((item) => item.dataset.messageId === searchTarget.messageId)
+      : undefined;
+    if (!node) {
+      const absent = window.setTimeout(() => focusSearchTarget(null), 1200);
+      return () => window.clearTimeout(absent);
+    }
+    node.scrollIntoView({ block: 'center' });
+    node.dataset.searchHit = 'true';
+    const highlight = window.setTimeout(() => {
+      delete node.dataset.searchHit;
+      focusSearchTarget(null);
+    }, 2400);
+    return () => window.clearTimeout(highlight);
+  }, [searchTarget, scopeType, scopeId, loading, messages.length, focusSearchTarget]);
 
   const groups = useMemo(() => groupByDay(messages), [messages]);
 
@@ -199,7 +223,7 @@ function MessageRow({
   mentionNames: string[];
 }) {
   return (
-    <article className="md-msg" data-grouped={grouped}>
+    <article className="md-msg" data-grouped={grouped} data-message-id={message.id}>
       <div className="md-msg__avatar">
         {grouped ? null : <Avatar name={message.authorName} color={color} size={32} />}
       </div>

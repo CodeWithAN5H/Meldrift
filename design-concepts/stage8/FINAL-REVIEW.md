@@ -44,7 +44,7 @@ They are listed separately so they are never mistaken for approvals.
 | --- | --- | --- |
 | The stream viewer cap is **one host + two viewers, host not counted**. | `STREAM_MAX_VIEWERS = ROOM_MAX_MEMBERS - 1 = 2`, `maxStreamViewers = min(2, members - 1)`; `stage6/AUDIT.md` §5. | `docs/ARCHITECTURE.md` "capped at four", `docs/STREAMING.md` and `docs/STATUS.md` are stale; M0 fixes **documentation only**. No server constant changes. |
 | A group is **3 people including the host**, enforced on membership. | `README.md` "What works today"; server enforcement. | Voice, spectators and control inherit the same limit. |
-| **No group model, search index, tab state, second window, transfer code or Windows lock handler exists today.** | `06-FEASIBILITY.md` §§5–6; `stage7/VALIDATION.md` §6. | Those items are proposed or gated, never described as shipped. |
+| **Groups, the M5a session search index, tab state, a second window, transfer code and a Windows lock handler were absent from the audited baseline.** | `06-FEASIBILITY.md` §§5–6; `stage7/VALIDATION.md` §6; M5a/M5c amendments. | Groups and M5a search are now implemented; the rest remain proposed or gated, never described as shipped. |
 | **No font file is tracked or present under `src/design/`**. | `06-FEASIBILITY.md` §4; `01-DESIGN-SYSTEM.md` §3.1. | Local WOFF2 bundling is M1 work, not an existing capability. |
 | Voice is **audio-only** today; camera is not implemented. | `README.md`; `docs/VOICE.md`; `06-FEASIBILITY.md` §2. | Camera screens in the prototype are presentation only. |
 | The prototype is **static fixture data with simulated actions**. | `stage6/README.md` §3; `stage7/VALIDATION.md` §9. | No screen, state or interaction in the package is production-verified. |
@@ -76,7 +76,7 @@ design does not choose on the user's behalf.
 | C3 | **File-transfer scope** | Attachment cards with real size/speed, pause/resume, failure reasons; **no application-level size cap**. | No transfer code exists; needs peer protocol, disk handling and failure UX; the PDF forbids an arbitrary app cap (`06` §6.5). | Gate: product. If rejected, attachments remain proposed-only and the initial release has no transfer surface. |
 | C4 | **Message editing and the `Up` shortcut** | `Up` in an empty composer edits the last sent message; edited messages show "(edited)". | No edit support is evidenced; the shortcut is deliberately unbound until the backend supports edit (`04-KEYBOARD-SHORTCUTS.md`; `08-QA-CHECKLIST.md` §10 #7). | Gate: backend + product. If rejected, `Up` stays unassigned and the prototype keeps the edit affordance disabled. |
 | C5 | **Groups backend model** | Approved as M5c: invitation-only groups inside Messages with `groups`, `group_members`, hashed `group_invites`, group messages and Group Voice. | The amendment records ownership, single-use invites and the shared message store. | Implemented on `deepseek/redesign`; see `M5C-GROUPS-AMENDMENT.md`. |
-| C6 | **Search persistence: in-memory (Stage A) vs SQLite FTS5 (Stage B)** | Stage A: per-session in-memory index, 200 rendered rows, no migration (M5a). Stage B: persistent `messages_fts` with rebuild and down migration (M5b). | No index exists; Stage B changes the database and needs its own migration and rollback (`06` §6.2). | Gate: product + engineering. If Stage B is rejected, Stage A remains and no migration is written. |
+| C6 | **Search persistence: in-memory (Stage A) vs SQLite FTS5 (Stage B)** | Stage A is approved and implemented as M5a: a bounded per-session index over DMs, Groups, Server text channels and Rooms, with 200 returned rows and no migration. Stage B remains gated: persistent `messages_fts` with rebuild and down migration (M5b). | Stage B changes the database and needs its own migration and rollback (`06` §6.2). | Implemented: `M5A-SEARCH-AMENDMENT.md`. If Stage B is rejected, Stage A remains and no migration is written. |
 | C7 | **Camera in voice** | A video transceiver per voice peer, capture only on an explicit toggle, at most 3 cameras, 4th toggle shows "Camera calls support up to three people"; gated M7. | The voice plane is audio-only; this is real media-plane work, not presentation (`06` §6.3). | Gate: engineering + product. If rejected, voice stays audio-only and the UI shows audio-only tiles; the gap is documented. |
 | C8 | **Windows lock handling** | Register `WTSRegisterSessionNotification`, handle `WM_WTSSESSION_CHANGE`; on lock revoke the control grant, release held input and stop camera capture, while audio continues; gated M9. | No lock/session notification is registered today, so the PDF's lock rule is **not implemented and unverified** (`06` §6.4). | Gate: engineering + product (audio behaviour on lock needs a decision). If rejected, the rule stays documented as a known limitation and is never claimed. |
 | C9 | **Games placement: rail destination vs Rooms filter** | Games becomes a filter inside Rooms plus a Home card that reads the existing game library; no separate rail item. | Changes current navigation and needs confirmation that the existing library stays the source (`06` §5.4). | Gate: product. If rejected, Games returns as a rail destination; the data source is unchanged either way. |
@@ -130,7 +130,7 @@ Order and dependencies:
 | 4 | M3 | Presentation | M1, M2 | Ready after package approval; not approved |
 | 5 | M4 | Presentation | M3 | Ready after package approval; not approved |
 | 6 | M5 | Presentation | M3, M4 | Ready after package approval; not approved |
-| 7 | M5a | Client index | M5 | **Gated** — Search Stage A |
+| 7 | M5a | Client index | M5 | **Implemented** — approved search amendment |
 | 8 | M5b | Database | M5a | **Gated** — Search Stage B + migration |
 | 9 | M5c | Backend | M3, M4 | **Implemented** — approved Groups amendment |
 | 10 | M6 | Presentation | M3, M5 | Ready after package approval; high risk; PiP decision |
@@ -228,15 +228,20 @@ Per milestone:
   rows and remove only channel/server data.
 - **Status:** implemented; Cloudflare behaviour not deployed in this slice.
 
-### M5a — Search, in-memory session index — **gated**
-- **Scope:** index loaded messages, people and rooms for the session; no
-  persistence and no migration.
-- **Depends on:** M5; Search Stage A approval.
-- **Deliverables:** client index module, query/no-results, 200-row cap.
-- **Tests:** query, no-results, truncation; flag off restores the palette-only
-  path.
-- **Rollback:** disable the flag; no schema was touched.
-- **Status:** gated.
+### M5a — Search, in-memory conversation index — **approved amendment**
+- **Scope:** bounded session index over DMs, Groups, Server text channels and
+  Rooms; no persistence and no migration.
+- **Depends on:** M5.
+- **Authority:** `M5A-SEARCH-AMENDMENT.md` records indexing, permission,
+  warm-up, bound and navigation decisions.
+- **Deliverables:** client index module, live authorization filtering,
+  snippets/sender/timestamps, navigation with message focus, loading/error
+  states and the 200-row cap.
+- **Tests:** all four scopes, duplicate prevention, incoming updates, stale
+  permission removal, snippets, bounds and route mapping; typecheck, build and
+  full frontend regression.
+- **Rollback:** revert the client-only files; no schema or protocol changed.
+- **Status:** implemented on `deepseek/redesign`; FTS5 remains M5b and gated.
 
 ### M5b — Search, SQLite FTS5 — **gated, migration**
 - **Scope:** persistent `messages_fts` with triggers or explicit upserts, a
@@ -465,9 +470,9 @@ idle.
    rejected) and M0 records it. Until then, no implementation milestone starts.
 2. **Gate 2 — implementation start:** explicit approval of the roadmap. This
    review does **not** grant it.
-3. **Gate 3 — gated milestones:** M5a, M5b, M7 and M9 each need their own
-   approval before code, with tests and rollback. M5c and M5d are approved by
-   their amendments.
+3. **Gate 3 — gated milestones:** M5b, M7 and M9 each need their own approval
+   before code, with tests and rollback. M5a, M5c and M5d are approved by their
+   amendments.
 4. **Gate 4 — M10:** only measured, repeated verification can mark production
    behaviour; no prototype evidence substitutes for it.
 

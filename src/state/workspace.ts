@@ -25,6 +25,8 @@ import {
   type ServerMember,
   type Settings,
 } from '@/lib/model';
+import { SEARCH_WARM_SCOPE_LIMIT, messageSearch } from '@/lib/search/messageIndex';
+import { allowedSearchScopes } from '@/lib/search/access';
 import { useUi } from './ui';
 import { useNotifications } from './notifications';
 
@@ -32,6 +34,34 @@ type ScopeKey = string;
 
 export function scopeKey(scopeType: MessageScope, scopeId: string): ScopeKey {
   return `${scopeType}:${scopeId}`;
+}
+
+export interface SearchIndexStatus {
+  phase: 'idle' | 'indexing' | 'ready' | 'error';
+  error: string | null;
+  failedScopes: number;
+  visitedScopes: number;
+  indexedMessages: number;
+}
+
+const IDLE_SEARCH_STATUS: SearchIndexStatus = {
+  phase: 'idle',
+  error: null,
+  failedScopes: 0,
+  visitedScopes: 0,
+  indexedMessages: 0,
+};
+
+let searchWarmPromise: Promise<void> | null = null;
+let searchWarmGeneration = 0;
+
+function resetSearchWarmup(): void {
+  searchWarmGeneration += 1;
+  searchWarmPromise = null;
+}
+
+function setSearchStatus(patch: Partial<SearchIndexStatus>): void {
+  useWorkspace.setState((state) => ({ searchStatus: { ...state.searchStatus, ...patch } }));
 }
 
 interface WorkspaceState {
@@ -47,6 +77,7 @@ interface WorkspaceState {
   info: AppInfo | null;
   messages: Record<ScopeKey, Message[]>;
   loadingScopes: Record<ScopeKey, boolean>;
+  searchStatus: SearchIndexStatus;
   /** Bumped when the data source changes so open chats reload. */
   epoch: number;
   init: () => Promise<void>;
@@ -79,6 +110,7 @@ interface WorkspaceState {
   deleteChannel: (serverId: string, channelId: string) => Promise<boolean>;
   markChannelRead: (channelId: string) => Promise<void>;
   appendRemoteMessage: (message: Message) => void;
+  warmSearchIndex: () => Promise<void>;
   applyPresence: (presence: Record<string, Presence>) => void;
   upsertFriend: (friend: Friend) => void;
   completeOnboarding: (name: string, color: string) => Promise<void>;
@@ -123,6 +155,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   info: null,
   messages: {},
   loadingScopes: {},
+  searchStatus: IDLE_SEARCH_STATUS,
   epoch: 0,
 
   init: async () => {
@@ -150,6 +183,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
             }),
       });
       applyPreferences(settings);
+      if (!remote) {
+        messageSearch.replaceAll(
+          data.messages,
+          allowedSearchScopes({ rooms: data.rooms, groups: [], servers: [], friends: data.friends }),
+        );
+      }
+      setSearchStatus({ phase: messageSearch.stats().messages > 0 ? 'ready' : 'idle' });
     } catch (error) {
       set({
         ready: true,
@@ -176,6 +216,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set((state) => ({
         rooms: sortRooms([room, ...state.rooms.filter((item) => item.id !== room.id)]),
       }));
+      setSearchStatus({ phase: 'idle', error: null });
       return room;
     } catch (error) {
       useUi.getState().pushToast(
@@ -187,6 +228,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 
   applyRemoteWorkspace: (input) => {
+    resetSearchWarmup();
+    messageSearch.clear();
     set((state) => ({
       profile: input.profile,
       rooms: sortRooms(input.rooms),
@@ -195,11 +238,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       friends: [...input.friends].sort((a, b) => a.displayName.localeCompare(b.displayName)),
       messages: {},
       loadingScopes: {},
+      searchStatus: IDLE_SEARCH_STATUS,
       epoch: state.epoch + 1,
     }));
   },
 
   removeRemoteRoom: (roomId) => {
+    messageSearch.removeScope('room', roomId);
     set((state) => ({
       rooms: state.rooms.filter((room) => room.id !== roomId),
       messages: Object.fromEntries(
@@ -211,8 +256,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 
   removeRemoteServer: (serverId) => {
+    const server = get().servers.find((item) => item.id === serverId);
+    for (const channel of server?.channels ?? []) {
+      messageSearch.removeScope('channel', channel.id);
+    }
     set((state) => {
-      const server = state.servers.find((item) => item.id === serverId);
       const removed = new Set(
         (server?.channels ?? []).map((channel) => scopeKey('channel', channel.id)),
       );
@@ -226,6 +274,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 
   applyServerMembers: (serverId, members) => {
+    if (get().profile && !members.some((member) => member.userId === get().profile?.id)) {
+      get().removeRemoteServer(serverId);
+      return;
+    }
     set((state) => ({
       servers: state.servers.map((server) =>
         server.id === serverId ? { ...server, members } : server,
@@ -234,6 +286,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 
   removeRemoteGroup: (groupId) => {
+    messageSearch.removeScope('group', groupId);
     set((state) => ({
       groups: state.groups.filter((group) => group.id !== groupId),
       messages: Object.fromEntries(
@@ -243,6 +296,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 
   applyGroupMembers: (groupId, members) => {
+    if (get().profile && !members.some((member) => member.userId === get().profile?.id)) {
+      get().removeRemoteGroup(groupId);
+      return;
+    }
     set((state) => ({
       groups: state.groups.map((group) => (group.id === groupId ? { ...group, members } : group)),
     }));
@@ -281,6 +338,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set((state) => ({
         groups: [group, ...state.groups.filter((item) => item.id !== group.id)],
       }));
+      setSearchStatus({ phase: 'idle', error: null });
       return group;
     } catch (error) {
       useUi.getState().pushToast(
@@ -353,6 +411,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 
   removeRemoteChannel: (serverId, channelId) => {
+    messageSearch.removeScope('channel', channelId);
     set((state) => ({
       servers: state.servers.map((server) =>
         server.id === serverId
@@ -400,6 +459,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set((state) => ({
         servers: [server, ...state.servers.filter((item) => item.id !== server.id)],
       }));
+      setSearchStatus({ phase: 'idle', error: null });
       return server;
     } catch (error) {
       useUi.getState().pushToast(
@@ -533,6 +593,91 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
             }))
           : state.servers,
     }));
+    syncSearchScope(message.scopeType, message.scopeId, [message]);
+  },
+
+  warmSearchIndex: async () => {
+    if (searchWarmPromise) return searchWarmPromise;
+    if (get().searchStatus.phase === 'ready') return;
+    const generation = searchWarmGeneration;
+    const state = get();
+    const allowed = allowedSearchScopes(state);
+    messageSearch.retainScopes(allowed);
+    for (const list of Object.values(state.messages)) {
+      messageSearch.sync(list, allowed);
+    }
+
+    const remote = getRemoteAdapter();
+    if (!remote) {
+      setSearchStatus({
+        phase: 'ready',
+        error: null,
+        failedScopes: 0,
+        visitedScopes: messageSearch.stats().scopes,
+        indexedMessages: messageSearch.stats().messages,
+      });
+      return;
+    }
+
+    const targets: Array<{ scopeType: MessageScope; scopeId: string }> = [];
+    for (const group of state.groups) targets.push({ scopeType: 'group', scopeId: group.id });
+    for (const server of state.servers) {
+      for (const channel of server.channels) {
+        if (channel.kind === 'text') {
+          targets.push({ scopeType: 'channel', scopeId: channel.id });
+        }
+      }
+    }
+    for (const room of state.rooms) targets.push({ scopeType: 'room', scopeId: room.id });
+    for (const friend of state.friends) targets.push({ scopeType: 'dm', scopeId: friend.id });
+    const selected = targets.slice(0, SEARCH_WARM_SCOPE_LIMIT);
+
+    setSearchStatus({
+      phase: 'indexing',
+      error: null,
+      failedScopes: 0,
+      visitedScopes: 0,
+      indexedMessages: messageSearch.stats().messages,
+    });
+
+    searchWarmPromise = (async () => {
+      let cursor = 0;
+      let failed = 0;
+      let visited = 0;
+      const worker = async () => {
+        while (cursor < selected.length) {
+          const target = selected[cursor];
+          cursor += 1;
+          try {
+            const list = await remote.loadSearchMessages(target.scopeType, target.scopeId);
+            if (generation !== searchWarmGeneration) return;
+            messageSearch.syncScope(target.scopeType, target.scopeId, list, allowed);
+            visited += 1;
+          } catch {
+            if (generation !== searchWarmGeneration) return;
+            failed += 1;
+          }
+          // Yield between conversations so opening search never blocks a frame.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+      };
+      await Promise.all(Array.from({ length: 3 }, () => worker()));
+      if (generation !== searchWarmGeneration) return;
+      const stats = messageSearch.stats();
+      setSearchStatus({
+        phase: failed > 0 ? 'error' : 'ready',
+        error:
+          failed > 0
+            ? `${failed} conversation${failed === 1 ? '' : 's'} could not be indexed. Results may be incomplete.`
+            : null,
+        failedScopes: failed,
+        visitedScopes: visited,
+        indexedMessages: stats.messages,
+      });
+    })().finally(() => {
+      if (generation === searchWarmGeneration) searchWarmPromise = null;
+    });
+    return searchWarmPromise;
   },
 
   applyPresence: (presence) => {
@@ -679,6 +824,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         messages: { ...state.messages, [key]: list },
         loadingScopes: { ...state.loadingScopes, [key]: false },
       }));
+      syncSearchScope(scopeType, scopeId, list);
     } catch (error) {
       set((state) => ({ loadingScopes: { ...state.loadingScopes, [key]: false } }));
       useUi.getState().pushToast(
@@ -726,6 +872,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
               }))
             : state.servers,
       }));
+      syncSearchScope(scopeType, scopeId, [message]);
       return true;
     } catch (error) {
       useUi.getState().pushToast(
@@ -766,7 +913,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       } else {
         await port.removeFriend(id);
       }
-      set((state) => ({ friends: state.friends.filter((friend) => friend.id !== id) }));
+      messageSearch.removeScope('dm', id);
+      set((state) => ({
+        friends: state.friends.filter((friend) => friend.id !== id),
+        messages: Object.fromEntries(
+          Object.entries(state.messages).filter(([key]) => key !== scopeKey('dm', id)),
+        ),
+      }));
     } catch (error) {
       useUi.getState().pushToast(
         error instanceof Error ? error.message : 'Friend could not be removed.',
@@ -836,6 +989,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
     try {
       await port.clearWorkspace();
+      resetSearchWarmup();
+      messageSearch.clear();
       useNotifications.getState().clear();
       set((state) => ({
         profile: null,
@@ -846,6 +1001,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         friends: [],
         games: [],
         messages: {},
+        searchStatus: IDLE_SEARCH_STATUS,
         epoch: state.epoch + 1,
       }));
       useUi.getState().navigate({ kind: 'home' });
@@ -857,6 +1013,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
   },
 }));
+
+function syncSearchScope(scopeType: MessageScope, scopeId: string, messages: Message[]): void {
+  const state = useWorkspace.getState();
+  const allowed = allowedSearchScopes(state);
+  if (!allowed.has(scopeKey(scopeType, scopeId))) {
+    messageSearch.removeScope(scopeType, scopeId);
+    return;
+  }
+  messageSearch.syncScope(scopeType, scopeId, messages, allowed);
+}
 
 function applyPreferences(settings: Settings): void {
   document.documentElement.dataset.motion = settings.reduceMotion ? 'reduced' : 'full';
@@ -870,6 +1036,7 @@ export const selectServers = (state: WorkspaceState) => state.servers;
 export const selectFriends = (state: WorkspaceState) => state.friends;
 export const selectSettings = (state: WorkspaceState) => state.settings;
 export const selectProfile = (state: WorkspaceState) => state.profile;
+export const selectSearchStatus = (state: WorkspaceState) => state.searchStatus;
 
 export function useServer(serverId: string | null): MeldriftServer | null {
   return useWorkspace((state) =>
