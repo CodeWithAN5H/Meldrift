@@ -4,9 +4,7 @@ import {
   Hash,
   Headphones,
   LogOut,
-  Mic,
   PanelRight,
-  PhoneOff,
   Settings,
   Trash2,
   UserPlus,
@@ -14,8 +12,8 @@ import {
 } from 'lucide-react';
 import { useChannel, useServer, useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
-import { useVoiceRoom } from '@/state/voiceRoom';
 import { useUi } from '@/state/ui';
+import { ServerVoiceSession } from '@/features/session/ServerVoiceSession';
 import { Avatar, Button, EmptyState, IconButton } from '@/components/ui';
 import { Menu } from '@/components/Menu';
 import { ChatThread } from '@/features/chat/ChatThread';
@@ -23,8 +21,6 @@ import { colorFor, vars } from '@/lib/model';
 import { copyText } from '@/lib/clipboard';
 import '../room/room.css';
 import './server.css';
-
-const EMPTY_PARTICIPANTS: Record<string, never> = {};
 
 export function ServerView({ serverId, channelId }: { serverId: string; channelId?: string }) {
   const server = useServer(serverId);
@@ -36,17 +32,6 @@ export function ServerView({ serverId, channelId }: { serverId: string; channelI
   const contextOpen = useUi((state) => state.contextOpen);
   const online = useNetwork((state) => state.status === 'online');
   const markChannelRead = useWorkspace((state) => state.markChannelRead);
-
-  const activeVoiceId = useVoiceRoom((state) => state.roomId);
-  const voiceStatus = useVoiceRoom((state) =>
-    state.roomId === channel?.id ? state.status : 'idle',
-  );
-  const inVoice = activeVoiceId === channel?.id;
-  const participants = useVoiceRoom((state) =>
-    state.roomId === channel?.id ? state.participants : EMPTY_PARTICIPANTS,
-  );
-  const joinVoice = useVoiceRoom((state) => state.join);
-  const leaveVoice = useVoiceRoom((state) => state.leave);
 
   useEffect(() => {
     if (channel?.kind === 'text') void markChannelRead(channel.id);
@@ -125,24 +110,6 @@ export function ServerView({ serverId, channelId }: { serverId: string; channelI
               <PanelRight size={16} />
             </IconButton>
           ) : null}
-          {channel?.kind === 'voice' ? (
-            <Button
-              size="sm"
-              variant={inVoice ? 'default' : 'primary'}
-              icon={inVoice ? <PhoneOff size={14} /> : <Mic size={14} />}
-              disabled={!inVoice && !online}
-              onClick={() => {
-                if (inVoice) leaveVoice();
-                else void joinVoice(channel.id, channel.name);
-              }}
-            >
-              {inVoice
-                ? voiceStatus === 'joining' || voiceStatus === 'reconnecting'
-                  ? 'Connecting…'
-                  : 'Leave voice'
-                : 'Join voice'}
-            </Button>
-          ) : null}
           <Button size="sm" icon={<UserPlus size={14} />} onClick={() => void invite()}>
             Invite
           </Button>
@@ -187,50 +154,13 @@ export function ServerView({ serverId, channelId }: { serverId: string; channelI
       {!channel ? (
         <ServerOverview serverId={server.id} />
       ) : channel.kind === 'voice' ? (
-        <section className="md-voice-stage" aria-label={`${channel.name} voice channel`}>
-          <div className="md-voice-stage__card">
-            <div className="md-voice-stage__glyph" data-live={inVoice}>
-              <Headphones size={28} />
-            </div>
-            <h2>{channel.name}</h2>
-            <p>
-              {inVoice
-                ? `Connected · ${Object.keys(participants).length + 1} in voice`
-                : 'Join to talk with everyone in this server.'}
-            </p>
-            <div className="md-voice-stage__roster">
-              {inVoice ? (
-                <span className="md-voice-stage__person">
-                  <span className="md-voice-stage__dot" /> You
-                </span>
-              ) : null}
-              {Object.values(participants).map((participant) => (
-                <span key={participant.userId} className="md-voice-stage__person">
-                  <Avatar
-                    name={participant.displayName}
-                    color={participant.avatarColor}
-                    size={22}
-                  />
-                  {participant.displayName}
-                </span>
-              ))}
-              {!inVoice && Object.keys(participants).length === 0 ? (
-                <p className="md-voice-stage__empty">No one is in this channel right now.</p>
-              ) : null}
-            </div>
-            <Button
-              variant={inVoice ? 'danger' : 'primary'}
-              icon={inVoice ? <PhoneOff size={14} /> : <Mic size={14} />}
-              disabled={!inVoice && !online}
-              onClick={() => {
-                if (inVoice) leaveVoice();
-                else void joinVoice(channel.id, channel.name);
-              }}
-            >
-              {inVoice ? 'Leave voice' : 'Join voice'}
-            </Button>
-          </div>
-        </section>
+        <ServerVoiceSession
+          channelId={channel.id}
+          channelName={channel.name}
+          serverName={server.name}
+          ownerId={server.members.find((member) => member.role === 'owner')?.userId}
+          online={online}
+        />
       ) : (
         <ChatThread
           scopeType="channel"

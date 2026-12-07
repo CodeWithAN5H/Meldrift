@@ -14,7 +14,7 @@ import { ToastHost } from './ToastHost';
 import { NavRail } from './NavRail';
 import { RoomSidebar } from '@/features/sidebar/RoomSidebar';
 import { ContextPanel } from '@/features/room/ContextPanel';
-import { VoiceDock } from '@/features/voice/VoiceDock';
+import { SessionDock } from '@/features/session/SessionDock';
 import { HomeView } from '@/features/home/HomeView';
 import { FriendsView } from '@/features/friends/FriendsView';
 import { MessagesView } from '@/features/messages/MessagesView';
@@ -136,7 +136,7 @@ function Shell() {
           <ServerContextPanel serverId={serverView.serverId} />
         ) : null}
       </div>
-      <VoiceDock />
+      <SessionDock view={view} />
       <ModalHost />
       <CommandPalette />
       <SearchOverlay />

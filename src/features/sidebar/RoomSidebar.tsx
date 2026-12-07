@@ -11,15 +11,13 @@ import { useNetwork } from '@/state/network';
 import { useUi } from '@/state/ui';
 import { Avatar, IconButton } from '@/components/ui';
 import { colorFor, vars, type Message, type Room } from '@/lib/model';
-import { clockTime, relativeTime } from '@/lib/format';
-import { VoiceCard } from '@/features/voice/VoiceCard';
+import { clockTime } from '@/lib/format';
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, clampSidebarWidth } from '@/lib/stream/presentation';
 import './sidebar.css';
 
 export function RoomSidebar({ compact = false }: { compact?: boolean }) {
   const rooms = useWorkspace((state) => state.rooms);
   const messages = useWorkspace((state) => state.messages);
-  const profile = useWorkspace((state) => state.profile);
   const settings = useWorkspace((state) => state.settings);
   const updateSettings = useWorkspace((state) => state.updateSettings);
   const view = useUi((state) => state.view);
@@ -200,10 +198,6 @@ export function RoomSidebar({ compact = false }: { compact?: boolean }) {
 
       <ConnectionBadge />
 
-      <VoiceCard
-        profile={profile}
-        lastActivity={rooms[0] ? relativeTime(rooms[0].lastActiveAt) : null}
-      />
 
       <span
         className="md-side__resizer"

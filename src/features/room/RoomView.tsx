@@ -1,12 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   Copy,
-  Eye,
   Gamepad2,
-  ListOrdered,
-  Mic,
   PanelRight,
-  PhoneOff,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -21,11 +17,9 @@ import { useUi } from '@/state/ui';
 import { Button, EmptyState, IconButton, Pill, Spinner } from '@/components/ui';
 import { Menu } from '@/components/Menu';
 import { ChatThread } from '@/features/chat/ChatThread';
-import { StreamStage } from '@/features/room/StreamStage';
 import { ControlQueueTab } from '@/features/room/ControlPanel';
+import { ActiveSession } from '@/features/session/ActiveSession';
 import { colorFor, vars } from '@/lib/model';
-import { modeLabel } from '@/lib/stream/model';
-import { STREAM_VIEWER_LIMIT } from '@/state/streamRoom';
 import { copyText } from '@/lib/clipboard';
 import { clockTime } from '@/lib/format';
 import './room.css';
@@ -46,54 +40,32 @@ export function RoomView({ roomId }: { roomId: string }) {
     (state) => state.messages[scopeKey('room', roomId)]?.length ?? 0,
   );
   const profile = useWorkspace((state) => state.profile);
-  const inVoice = useVoiceRoom((state) => state.roomId === roomId);
-  const voiceStatus = useVoiceRoom((state) => (state.roomId === roomId ? state.status : 'idle'));
   const voiceCount = useVoiceRoom((state) =>
     state.roomId === roomId ? Object.keys(state.participants).length + 1 : 0,
   );
-  const joinVoice = useVoiceRoom((state) => state.join);
-  const leaveVoice = useVoiceRoom((state) => state.leave);
   const enterStreamRoom = useStreamRoom((state) => state.enterRoom);
-  const leaveStreamRoom = useStreamRoom((state) => state.leaveRoom);
   const enterControlRoom = useControlRoom((state) => state.enterRoom);
-  const leaveControlRoom = useControlRoom((state) => state.leaveRoom);
-  const streamSession = useStreamRoom((state) => state.session);
-  const streamHosting = useStreamRoom((state) => state.hosting);
-  const streamWatching = useStreamRoom((state) => state.watching);
-  const streamViewers = useStreamRoom((state) => state.viewers);
-  const streamMode = useStreamRoom((state) => state.mode);
-  const watchStream = useStreamRoom((state) => state.watch);
-  const unwatchStream = useStreamRoom((state) => state.unwatch);
-  const controlSession = useControlRoom((state) => state.session);
-  const controlLocal = useControlRoom((state) => state.local);
-  const requestControl = useControlRoom((state) => state.request);
-  const cancelControl = useControlRoom((state) => state.cancel);
-  const releaseControl = useControlRoom((state) => state.release);
-  const startControlling = useControlRoom((state) => state.startControlling);
-  const queuedForControl = Boolean(
-    controlSession?.queue.some((player) => player.userId === profile?.id),
+  const controlSession = useControlRoom((state) =>
+    state.roomId === roomId ? state.session : null,
   );
-  const controlAction =
-    controlLocal === 'active' || controlLocal === 'connecting'
-      ? 'release'
-      : controlLocal === 'granted'
-        ? 'start'
-        : controlLocal === 'requesting' || queuedForControl
-          ? 'cancel'
-          : 'request';
+  const hostId =
+    serverMembers?.find((member) => member.role === 'host')?.userId ??
+    (room?.isOwned ? profile?.id : undefined);
 
   useEffect(() => {
     setTab('chat');
   }, [roomId]);
 
+  // Selecting a room joins its media scope. Navigating away intentionally does
+  // not tear the scope down: tabs and destinations do not own a live session.
   useEffect(() => {
-    enterStreamRoom(roomId);
-    enterControlRoom(roomId);
-    return () => {
-      leaveStreamRoom();
-      leaveControlRoom();
-    };
-  }, [roomId, enterStreamRoom, leaveStreamRoom, enterControlRoom, leaveControlRoom]);
+    const stream = useStreamRoom.getState();
+    const control = useControlRoom.getState();
+    const streamIdle = !stream.hosting && !stream.watching && !stream.session;
+    const controlIdle = !control.session && control.local === 'idle';
+    if (stream.roomId === roomId || streamIdle) enterStreamRoom(roomId);
+    if (control.roomId === roomId || controlIdle) enterControlRoom(roomId);
+  }, [roomId, enterStreamRoom, enterControlRoom]);
 
   if (!room) {
     return (
@@ -160,36 +132,6 @@ export function RoomView({ roomId }: { roomId: string }) {
               <PanelRight size={16} />
             </IconButton>
           ) : null}
-          <Button
-            size="sm"
-            variant={inVoice ? 'default' : 'primary'}
-            icon={inVoice ? <PhoneOff size={14} /> : <Mic size={14} />}
-            disabled={!inVoice && (!serverMembers || !online)}
-            title={
-              inVoice
-                ? 'Leave this room\u2019s voice channel'
-                : serverMembers
-                  ? online
-                    ? 'Join this room\u2019s voice channel'
-                    : 'Reconnect to your server to use voice'
-                  : 'Voice needs a server room — sign in and create or join one'
-            }
-            onClick={() => {
-              if (inVoice) {
-                leaveVoice();
-              } else {
-                void joinVoice(room.id);
-              }
-            }}
-          >
-            {inVoice
-              ? voiceStatus === 'reconnecting'
-                ? 'Reconnecting…'
-                : voiceStatus === 'joining'
-                  ? 'Connecting…'
-                  : 'Leave voice'
-              : 'Join voice'}
-          </Button>
           <Button variant="primary" size="sm" icon={<UserPlus size={14} />} onClick={() => void copyInvite()}>
             Invite
           </Button>
@@ -219,101 +161,17 @@ export function RoomView({ roomId }: { roomId: string }) {
         </div>
       </header>
 
-      <section className="md-stagecard" aria-label="Game session">
-        <StreamStage
-          scope={{ id: room.id, name: room.name, inviteCode: room.inviteCode, canHost: room.isOwned }}
-          online={online}
-        />
-
-        <div className="md-sessionbar">
-          <span
-            className="md-sessionbar__tile"
-            style={vars({ '--tile-a': colorFor(room.id) })}
-            aria-hidden="true"
-          >
-            <Gamepad2 size={18} />
-          </span>
-          <div className="md-sessionbar__info">
-            <p className="md-sessionbar__name">{room.gameTitle ?? 'No game selected'}</p>
-            <p className="md-sessionbar__meta">
-              {streamSession
-                ? `Streaming from ${streamSession.host.displayName}`
-                : room.isOwned
-                  ? 'Hosted by you'
-                  : 'Hosted by a friend'}
-              <span aria-hidden="true">·</span>
-              <span className="md-sessionbar__status">
-                {streamSession
-                  ? `${streamHosting ? 'You are sharing' : 'Live'} · ${modeLabel(streamHosting ? streamMode : streamSession.mode)} · ${streamHosting ? streamViewers.length : streamSession.viewers.length}/${STREAM_VIEWER_LIMIT} watching`
-                  : 'Idle'}
-              </span>
-            </p>
-          </div>
-          <div className="md-sessionbar__actions">
-            <Button
-              size="sm"
-              variant={controlAction === 'release' ? 'danger' : 'primary'}
-              icon={<Gamepad2 size={14} />}
-              disabled={!streamSession || !controlSession?.enabled || room.isOwned}
-              title={
-                room.isOwned
-                  ? 'You are the host — grant control from the remote control panel'
-                  : !streamSession
-                    ? 'The host has not started a stream'
-                    : !controlSession?.enabled
-                      ? 'The host has not enabled remote control'
-                      : controlAction === 'release'
-                        ? 'Release control and stay in the room'
-                        : controlAction === 'start'
-                          ? 'The host granted you control — start playing'
-                          : controlAction === 'cancel'
-                            ? 'Cancel your pending request'
-                            : 'Ask the host for a turn'
-              }
-              onClick={() => {
-                if (controlAction === 'release') releaseControl();
-                else if (controlAction === 'cancel') cancelControl();
-                else if (controlAction === 'start') {
-                  if (!streamWatching) watchStream();
-                  void startControlling();
-                } else requestControl();
-              }}
-            >
-              {controlAction === 'release'
-                ? 'Release control'
-                : controlAction === 'start'
-                  ? 'Start controlling'
-                  : controlAction === 'cancel'
-                    ? 'Cancel request'
-                    : 'Take control'}
-            </Button>
-            <Button
-              size="sm"
-              icon={<ListOrdered size={14} />}
-              onClick={() => setTab('queue')}
-              title="Open the player queue"
-            >
-              Queue{controlSession?.queue.length ? ` (${controlSession.queue.length})` : ''}
-            </Button>
-            <Button
-              size="sm"
-              variant={streamWatching ? 'danger' : 'default'}
-              icon={<Eye size={14} />}
-              disabled={!streamSession || (streamSession.host.userId === (profile?.id ?? ''))}
-              title={
-                !streamSession
-                  ? 'The host has not started a stream'
-                  : streamWatching
-                    ? 'Stop watching and leave the stream'
-                    : 'Watch the live stream'
-              }
-              onClick={() => (streamWatching ? unwatchStream() : watchStream())}
-            >
-              {streamWatching ? 'Leave stream' : 'Spectate'}
-            </Button>
-          </div>
-        </div>
-      </section>
+      <ActiveSession
+        kind="room"
+        online={online}
+        scope={{
+          id: room.id,
+          name: room.name,
+          inviteCode: room.inviteCode,
+          canHost: room.isOwned,
+          hostId,
+        }}
+      />
 
       <section className="md-room__panel">
         <div className="md-tabs md-room__tabs">

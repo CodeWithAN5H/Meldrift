@@ -1,6 +1,6 @@
 # Meldrift status
 
-Version: `0.7.1-alpha.1` · Updated: 2026-11-30
+Version: `0.7.1-alpha.1` · Updated: 2026-12-07
 
 ## Completed
 
@@ -135,6 +135,32 @@ Version: `0.7.1-alpha.1` · Updated: 2026-11-30
 - Installer built for the release version and exercised as an upgrade over the
   previous install; the recording is in `docs/M6_VERIFICATION.md` and the hash
   is below under Distribution.
+
+**M6 — Active-session UI redesign (unreleased)**
+- One shared `ActiveSession` shell now owns Room voice and Group Voice; a
+  separate `ServerVoiceSession` owns Server Voice and never mounts streaming or
+  remote control. Full microphone, deafen, leave and control actions live inside
+  those surfaces.
+- The legacy global bottom `VoiceDock`, the sidebar `VoiceCard` and their CSS
+  were removed from the render path and deleted, rather than hidden.
+- A routed `SessionDock` appears only when the user is away from the session’s
+  own destination. It resolves the destination from the same room/group/server
+  data as navigation, shows mute/deafen/Return/Leave, and collapses to a mini
+  restore pill on Hide. Hiding never leaves voice or stops a stream.
+- Navigation and tab changes no longer own session lifetime. Room/Group mounts
+  select a media scope only when no stream or control session is active
+  elsewhere, so visiting another room, Home, Messages or Settings preserves
+  voice, hosting, viewing and approved control grants. Group Voice now enters
+  its stream and control scope, enabling screenshare and consent-based control
+  that were previously unavailable there.
+- Stage-first layouts, real voice rosters, participant tiles and the colour
+  direction use the existing Obsidian Quiet tokens only. Responsive rules cover
+  1920×1080, 1280×720, 1024×768 and 940×620.
+- Automated and headless-browser evidence is recorded in
+  `docs/ACTIVE_SESSION_UI.md`; screenshots are under `verify-screens/m6-*`.
+- Native tabs and Picture-in-Picture are **not implemented**. The app is a single
+  Tauri window; the compact dock is a routed control bar, not a tab or PiP
+  surface. This dependency is documented rather than faked.
 
 **M7 — Signed-release pipeline**
 - Tag-driven release workflow: a `v<version>` tag is the only trigger that can
@@ -380,6 +406,33 @@ and was driven through WebView2 DevTools with real mouse and key events.
   and a Windows 10 clean install were not available. Those checks remain the
   manual checklist in `docs/M6_VERIFICATION.md`.
 
+### M6 active-session UI pass (2026-12-07)
+
+Changed tree, frontend only:
+
+- `bun run typecheck` — clean.
+- `bun run test` — **163 tests passing** across 17 files. This includes the new
+  `tests/session-routing.test.ts` (8 cases) for Room, Group and Server
+  destination ownership and the stale/empty scope cases.
+- `bun run build` — production build succeeds.
+- No Rust, Bun server or Cloudflare code changed, so those suites were not
+  required for this pass.
+
+Headless Chrome at 1920×1080, 1280×720, 1024×768 and 940×620 drove the running
+Vite app with the production stores. Room and Group were shown with voice,
+sharing/spectating and control state; Server Voice was shown with four tiles and
+no stream surface. The away-from-session run asserted that the compact dock was
+present while the full session and both legacy controls were absent, that Hide
+kept the same voice room and restored from the mini pill, that mute toggled and
+restored, and that Return restored the Room while keeping voice, stream room and
+hosting state. The video surface was a canvas `MediaStream`, so this verifies
+layout and route-state ownership, not WebRTC media.
+
+Screenshots: `verify-screens/m6-1920-room-stream.png`,
+`verify-screens/m6-1280-group-stream.png`,
+`verify-screens/m6-1024-server-voice.png` and
+`verify-screens/m6-940-compact-dock.png`.
+
 ### M4 native streaming run (same PC, separate WebView2 profiles)
 
 Three native release clients ran against one fresh signaling database:
@@ -487,6 +540,10 @@ separate app-data directories or two machines.
 
 ## In progress
 
+- The M6 active-session UI is implemented on the `deepseek/redesign` branch and
+  is not merged. Its screenshots use a synthetic canvas video surface; real
+  two-client media was not re-run for the UI-only pass. Native tabs and PiP
+  remain future work, as documented in `docs/ACTIVE_SESSION_UI.md`.
 - M7's unsigned path is complete and `v0.7.0-alpha.1` is published from it as
   an **unsigned GitHub prerelease** for cross-machine testing. Signing remains
   blocked on a certificate and repository secrets. Gamepad forwarding, multiple
@@ -621,6 +678,11 @@ separate app-data directories or two machines.
 - **CSP** allows `http:`/`https:`/`ws:`/`wss:` connections for self-hosted
   servers; scripts remain restricted to `'self'`.
 - **Installer is unsigned** unless a certificate is configured.
+- **No native tabs or Picture-in-Picture.** Meldrift remains a single Tauri
+  window. The compact session dock is a routed control bar that keeps a session
+  manageable while browsing; it is not a tab container and it does not create a
+  PiP window. A native implementation needs new window/overlay work and has not
+  been faked.
 - **Accessibility** covers focus, labels and reduced motion, but has not been
   audited with a screen reader.
 - **Idle resource numbers** are not profiled; nothing is claimed.

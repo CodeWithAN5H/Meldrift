@@ -17,13 +17,14 @@ import { useVoiceRoom } from '@/state/voiceRoom';
 import { useStreamRoom, STREAM_VIEWER_LIMIT } from '@/state/streamRoom';
 import { useControlRoom } from '@/state/controlRoom';
 import { ControlPanel } from '@/features/room/ControlPanel';
-import { Avatar, Button, IconButton } from '@/components/ui';
+import { Avatar, IconButton } from '@/components/ui';
 import { describeConnection } from '@/lib/voice/model';
 import { modeLabel, presetLabel } from '@/lib/stream/model';
 import { copyText } from '@/lib/clipboard';
 import './room.css';
 
 const EMPTY_PARTICIPANTS: Record<string, never> = {};
+const EMPTY_VIEWERS: never[] = [];
 
 export function ContextPanel({ roomId }: { roomId: string }) {
   const room = useRoom(roomId);
@@ -46,21 +47,22 @@ export function ContextPanel({ roomId }: { roomId: string }) {
   const voiceParticipants = useVoiceRoom((state) =>
     state.roomId === roomId ? state.participants : EMPTY_PARTICIPANTS,
   );
-  const joinVoice = useVoiceRoom((state) => state.join);
-  const leaveVoice = useVoiceRoom((state) => state.leave);
-
-  const streamSession = useStreamRoom((state) => state.session);
-  const streamHosting = useStreamRoom((state) => state.hosting);
-  const streamWatching = useStreamRoom((state) => state.watching);
-  const streamViewers = useStreamRoom((state) => state.viewers);
+  const streamSession = useStreamRoom((state) =>
+    state.roomId === roomId ? state.session : null,
+  );
+  const streamHosting = useStreamRoom((state) => state.roomId === roomId && state.hosting);
+  const streamWatching = useStreamRoom((state) => state.roomId === roomId && state.watching);
+  const streamViewers = useStreamRoom((state) =>
+    state.roomId === roomId ? state.viewers : EMPTY_VIEWERS,
+  );
   const streamMode = useStreamRoom((state) => state.mode);
   const streamPreset = useStreamRoom((state) => state.preset);
-  const watchStream = useStreamRoom((state) => state.watch);
-  const unwatchStream = useStreamRoom((state) => state.unwatch);
-  const stopHosting = useStreamRoom((state) => state.stopHosting);
-  const openStreamModal = useUi((state) => state.openModal);
-  const controlSession = useControlRoom((state) => state.session);
-  const controlLocal = useControlRoom((state) => state.local);
+  const controlSession = useControlRoom((state) =>
+    state.roomId === roomId ? state.session : null,
+  );
+  const controlLocal = useControlRoom((state) =>
+    state.roomId === roomId ? state.local : 'idle',
+  );
 
   if (!room || !profile) return null;
 
@@ -166,21 +168,7 @@ export function ContextPanel({ roomId }: { roomId: string }) {
       <section className="md-card md-context__card">
         <header className="md-context__head">
           <h2 className="md-eyebrow">Voice ({voiceRows.length})</h2>
-          {inVoice ? (
-            <button type="button" className="md-context__clear" onClick={() => leaveVoice()}>
-              Leave
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="md-context__clear"
-              disabled={!members}
-              title={members ? 'Join the voice channel' : 'Voice needs a server room'}
-              onClick={() => void joinVoice(room.id)}
-            >
-              Join
-            </button>
-          )}
+          <span className="md-context__tag">Session controls</span>
         </header>
 
         {voiceRows.length === 0 ? (
@@ -260,53 +248,31 @@ export function ContextPanel({ roomId }: { roomId: string }) {
               ? 'Share a game window or a display from the room stage. Nothing is captured until you pick a source.'
               : 'When the host starts sharing, you can watch without leaving the room or voice.'}
         </p>
-        {streamSession && !streamHosting ? (
-          <Button
-            size="sm"
-            variant={streamWatching ? 'default' : 'primary'}
-            icon={<Eye size={13} />}
-            onClick={() => (streamWatching ? unwatchStream() : watchStream())}
-          >
-            {streamWatching ? 'Leave stream' : 'Watch stream'}
-          </Button>
-        ) : null}
-        {streamHosting ? (
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => openStreamModal('stream', { roomId: room.id, mode: streamMode })}
-          >
-            Change source
-          </Button>
-        ) : null}
         <span className="md-spectate__tag">
           <Eye size={11} /> Spectators never send input
         </span>
       </section>
 
-      <section className="md-card md-context__card">
-        <header className="md-context__head">
-          <h2 className="md-eyebrow">
-            Remote control
-            {controlSession?.queue.length
-              ? ` · ${controlSession.queue.length} queued`
-              : ''}
-          </h2>
-          <span className="md-control__state" data-on={Boolean(controlSession?.enabled)}>
-            {controlSession?.enabled ? 'On' : 'Off'}
-          </span>
-        </header>
-        <ControlPanel isOwner={room.isOwned} />
-      </section>
+      {streamSession ? (
+        <section className="md-card md-context__card">
+          <header className="md-context__head">
+            <h2 className="md-eyebrow">
+              Remote control
+              {controlSession?.queue.length
+                ? ` · ${controlSession.queue.length} queued`
+                : ''}
+            </h2>
+            <span className="md-control__state" data-on={Boolean(controlSession?.enabled)}>
+              {controlSession?.enabled ? 'On' : 'Off'}
+            </span>
+          </header>
+          <ControlPanel isOwner={room.isOwned} />
+        </section>
+      ) : null}
 
       <section className="md-card md-context__card">
         <header className="md-context__head">
           <h2 className="md-eyebrow">Session</h2>
-          {streamHosting ? (
-            <button type="button" className="md-context__clear" onClick={() => stopHosting()}>
-              Stop
-            </button>
-          ) : null}
         </header>
         <dl className="md-context__rows">
           <div>

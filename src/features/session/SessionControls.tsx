@@ -1,0 +1,209 @@
+import {
+  Gamepad2,
+  Hand,
+  Headphones,
+  Loader2,
+  LogOut,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Play,
+  ShieldCheck,
+  VolumeX,
+} from 'lucide-react';
+import { Button } from '@/components/ui';
+import { useControlRoom } from '@/state/controlRoom';
+import { useNetwork } from '@/state/network';
+import { useStreamRoom } from '@/state/streamRoom';
+import { useVoiceRoom } from '@/state/voiceRoom';
+import { useWorkspace } from '@/state/workspace';
+import type { SessionScope } from '@/lib/session/route';
+
+/**
+ * The one set of live voice controls on an active session surface. The compact
+ * dock uses its own smaller bar, but both read this same store. Keeping the
+ * full controls here means Room, Group Voice and Server Voice cannot drift into
+ * separate microphone/deafen/leave implementations.
+ */
+export function SessionControlBar({
+  scopeId,
+  scopeName,
+  kind,
+  online,
+}: {
+  scopeId: string;
+  scopeName: string;
+  kind: SessionScope;
+  online: boolean;
+}) {
+  const profile = useWorkspace((state) => state.profile);
+  const selfId = useNetwork((state) => state.user?.id);
+  const inVoice = useVoiceRoom((state) => state.roomId === scopeId);
+  const status = useVoiceRoom((state) => (state.roomId === scopeId ? state.status : 'idle'));
+  const joining = useVoiceRoom((state) => state.joining && state.roomId === scopeId);
+  const muted = useVoiceRoom((state) => (state.roomId === scopeId ? state.muted : false));
+  const deafened = useVoiceRoom((state) => (state.roomId === scopeId ? state.deafened : false));
+  const error = useVoiceRoom((state) => (state.roomId === scopeId ? state.error : null));
+  const join = useVoiceRoom((state) => state.join);
+  const leave = useVoiceRoom((state) => state.leave);
+  const toggleMuted = useVoiceRoom((state) => state.toggleMuted);
+  const toggleDeafened = useVoiceRoom((state) => state.toggleDeafened);
+
+  const streamSession = useStreamRoom((state) => state.session);
+  const streamRoomId = useStreamRoom((state) => state.roomId);
+  const controlSession = useControlRoom((state) => state.session);
+  const controlLocal = useControlRoom((state) => state.local);
+  const requestControl = useControlRoom((state) => state.request);
+  const cancelControl = useControlRoom((state) => state.cancel);
+  const releaseControl = useControlRoom((state) => state.release);
+  const startControlling = useControlRoom((state) => state.startControlling);
+
+  const streamBelongsHere = streamRoomId === scopeId;
+  const live = Boolean(streamSession) && streamBelongsHere;
+  const hostId = live ? streamSession?.host.userId : undefined;
+  const isStreamHost = Boolean(hostId && selfId && hostId === selfId);
+  const queued = Boolean(
+    controlSession?.queue.some((person) => person.userId === (selfId ?? profile?.id)),
+  );
+  const controlEnabled = Boolean(live && controlSession?.enabled);
+  const controlAction =
+    controlLocal === 'active' || controlLocal === 'connecting'
+      ? 'release'
+      : controlLocal === 'granted'
+        ? 'start'
+        : controlLocal === 'requesting' || queued
+          ? 'cancel'
+          : 'request';
+  const controlLabel =
+    controlAction === 'release'
+      ? 'Release control'
+      : controlAction === 'start'
+        ? 'Start controlling'
+        : controlAction === 'cancel'
+          ? 'Cancel request'
+          : 'Request control';
+
+  const runControlAction = () => {
+    if (controlAction === 'release') releaseControl();
+    else if (controlAction === 'cancel') cancelControl();
+    else if (controlAction === 'start') void startControlling();
+    else requestControl();
+  };
+
+  if (!inVoice) {
+    return (
+      <div className="md-sessionctl" role="toolbar" aria-label={`${scopeName} session controls`}>
+        <Button
+          size="sm"
+          variant="primary"
+          icon={joining ? <Loader2 size={13} className="md-spin" /> : <Headphones size={13} />}
+          disabled={!online || joining}
+          title={online ? `Join ${scopeName} voice` : 'Reconnect to your server to use voice'}
+          onClick={() => void join(scopeId, scopeName)}
+        >
+          {joining ? 'Connecting…' : 'Join voice'}
+        </Button>
+        <span className="md-sessionctl__note">
+          {kind === 'server' ? 'Voice only · no screen sharing' : 'Voice and sharing share one session'}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="md-sessionctl" role="toolbar" aria-label={`${scopeName} session controls`}>
+      <button
+        type="button"
+        className="md-sessionctl__round"
+        data-muted={muted}
+        aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
+        aria-pressed={muted}
+        title={muted ? 'Unmute microphone (Ctrl+Shift+M)' : 'Mute microphone (Ctrl+Shift+M)'}
+        onClick={toggleMuted}
+      >
+        {muted ? <MicOff size={15} /> : <Mic size={15} />}
+      </button>
+      <button
+        type="button"
+        className="md-sessionctl__round"
+        data-active={deafened}
+        aria-label={deafened ? 'Undeafen' : 'Deafen'}
+        aria-pressed={deafened}
+        title={deafened ? 'Undeafen (Ctrl+D)' : 'Deafen (Ctrl+D)'}
+        onClick={toggleDeafened}
+      >
+        {deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
+      </button>
+
+      <span className="md-sessionctl__divider" aria-hidden="true" />
+
+      {kind !== 'server' && live ? (
+        isStreamHost ? (
+          <span className="md-sessionctl__mode">
+            <ShieldCheck size={12} />
+            Remote control {controlEnabled ? 'on' : 'off'}
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            variant={controlAction === 'release' ? 'danger' : 'primary'}
+            icon={
+              controlAction === 'release' ? (
+                <Gamepad2 size={13} />
+              ) : controlAction === 'start' ? (
+                <Play size={13} />
+              ) : (
+                <Hand size={13} />
+              )
+            }
+            disabled={!controlEnabled}
+            title={
+              controlEnabled
+                ? controlLabel
+                : 'The host has not enabled remote control for this stream'
+            }
+            onClick={runControlAction}
+          >
+            {controlLabel}
+          </Button>
+        )
+      ) : null}
+
+      <Button
+        size="sm"
+        variant="danger"
+        icon={<PhoneOff size={13} />}
+        title={
+          kind === 'group'
+            ? 'Leave Group Voice without leaving the group'
+            : 'Disconnect from voice but stay in this conversation'
+        }
+        onClick={() => leave()}
+      >
+        {kind === 'group' ? 'Leave Group Voice' : 'Leave voice'}
+      </Button>
+
+      <span className="md-sessionctl__note" data-state={status}>
+        {error ? (
+          error
+        ) : status === 'joining' ? (
+          <>
+            <Loader2 size={11} className="md-spin" /> Connecting voice…
+          </>
+        ) : status === 'reconnecting' ? (
+          <>
+            <Loader2 size={11} className="md-spin" /> Reconnecting voice…
+          </>
+        ) : status === 'error' ? (
+          <>
+            <LogOut size={11} /> Voice disconnected
+          </>
+        ) : (
+          <>
+            <ShieldCheck size={11} /> Encrypted peer-to-peer audio
+          </>
+        )}
+      </span>
+    </div>
+  );
+}

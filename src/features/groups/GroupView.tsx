@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Copy,
   Crown,
@@ -7,19 +7,17 @@ import {
   LogOut,
   Mic,
   MicOff,
-  MonitorUp,
-  PhoneOff,
   ShieldCheck,
   Trash2,
   Users,
-  VolumeX,
 } from 'lucide-react';
 import type { Group, GroupMember } from '@/lib/model';
-import { Avatar, Button, IconButton } from '@/components/ui';
+import { Avatar, Button } from '@/components/ui';
 import { ChatThread } from '@/features/chat/ChatThread';
 import { ControlPanel } from '@/features/room/ControlPanel';
-import { StreamStage } from '@/features/room/StreamStage';
+import { ActiveSession } from '@/features/session/ActiveSession';
 import { copyText } from '@/lib/clipboard';
+import { useControlRoom } from '@/state/controlRoom';
 import { useNetwork } from '@/state/network';
 import { useStreamRoom } from '@/state/streamRoom';
 import { useUi } from '@/state/ui';
@@ -40,22 +38,18 @@ export function GroupView({ group }: { group: Group }) {
   const openModal = useUi((state) => state.openModal);
   const pushToast = useUi((state) => state.pushToast);
   const voiceRoomId = useVoiceRoom((state) => state.roomId);
-  const voiceName = useVoiceRoom((state) => state.roomName);
-  const voiceStatus = useVoiceRoom((state) => state.status);
   const joining = useVoiceRoom((state) => state.joining);
-  const muted = useVoiceRoom((state) => state.muted);
-  const deafened = useVoiceRoom((state) => state.deafened);
   const peers = useVoiceRoom((state) => state.participants);
-  const speaking = useVoiceRoom((state) => state.speaking);
   const joinVoice = useVoiceRoom((state) => state.join);
   const leaveVoice = useVoiceRoom((state) => state.leave);
-  const toggleMuted = useVoiceRoom((state) => state.toggleMuted);
-  const toggleDeafened = useVoiceRoom((state) => state.toggleDeafened);
-  const session = useStreamRoom((state) => state.session);
-  const hosting = useStreamRoom((state) => state.hosting);
-  const watchStream = useStreamRoom((state) => state.watch);
-  const unwatchStream = useStreamRoom((state) => state.unwatch);
-  const streamWatching = useStreamRoom((state) => state.watching);
+  const session = useStreamRoom((state) =>
+    state.roomId === group.id ? state.session : null,
+  );
+  const hosting = useStreamRoom((state) =>
+    state.roomId === group.id && state.hosting,
+  );
+  const enterStreamRoom = useStreamRoom((state) => state.enterRoom);
+  const enterControlRoom = useControlRoom((state) => state.enterRoom);
   const online = useNetwork((state) => state.status === 'online');
   const leaveGroup = useWorkspace((state) => state.leaveGroup);
   const createGroupInvite = useWorkspace((state) => state.createGroupInvite);
@@ -64,8 +58,19 @@ export function GroupView({ group }: { group: Group }) {
 
   const owner = group.ownerId === profile?.id;
   const inVoice = voiceRoomId === group.id;
-  const voiceCount = inVoice ? Object.keys(peers).length + 1 : 0;
   const live = Boolean(session);
+
+  // Group Voice uses the same ephemeral media scope as a Room. Entering the
+  // group selects that scope; navigating away must not stop a live stream or
+  // release a control grant.
+  useEffect(() => {
+    const stream = useStreamRoom.getState();
+    const control = useControlRoom.getState();
+    const streamIdle = !stream.hosting && !stream.watching && !stream.session;
+    const controlIdle = !control.session && control.local === 'idle';
+    if (stream.roomId === group.id || streamIdle) enterStreamRoom(group.id);
+    if (control.roomId === group.id || controlIdle) enterControlRoom(group.id);
+  }, [group.id, enterStreamRoom, enterControlRoom]);
 
   const join = async () => {
     await joinVoice(group.id, group.name);
@@ -117,100 +122,39 @@ export function GroupView({ group }: { group: Group }) {
           </p>
         </div>
         <div className="md-groupview__actions">
-          {inVoice ? (
-            <>
-              <IconButton
-                label={deafened ? 'Undeafen' : 'Deafen'}
-                onClick={toggleDeafened}
-              >
-                {deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
-              </IconButton>
-              <IconButton label={muted ? 'Unmute' : 'Mute'} onClick={toggleMuted}>
-                {muted ? <MicOff size={15} /> : <Mic size={15} />}
-              </IconButton>
-              <Button size="sm" variant="danger" icon={<PhoneOff size={14} />} onClick={() => leaveVoice()}>
-                Leave voice
-              </Button>
-            </>
-          ) : (
+          {!inVoice && !live ? (
             <Button
               size="sm"
               variant="primary"
               icon={<Headphones size={14} />}
               disabled={!online || joining || Boolean(voiceRoomId)}
-              title={voiceRoomId ? 'Leave the current call before joining another' : 'Join group voice'}
+              title={
+                voiceRoomId
+                  ? 'Leave the current call before joining another'
+                  : 'Join group voice'
+              }
               onClick={() => void join()}
             >
               {joining ? 'Joining…' : 'Join voice'}
             </Button>
-          )}
-          <Button
-            size="sm"
-            icon={<MonitorUp size={14} />}
-            disabled={!inVoice || !online}
-            title={
-              !inVoice
-                ? 'Join Group Voice before sharing your screen'
-                : live
-                  ? 'Open the sharing settings'
-                  : 'Share a window or display with the group'
-            }
-            onClick={() => openModal('stream', { roomId: group.id, mode: 'window' })}
-          >
-            {hosting ? 'Sharing' : 'Share screen'}
-          </Button>
+          ) : null}
         </div>
       </header>
 
       <div className="md-groupview__body">
         <div className="md-groupview__main">
           {inVoice || live ? (
-            <section className="md-groupvoice" aria-label="Group voice">
-              <div className="md-groupvoice__bar">
-                <span className="md-groupvoice__state" data-live={inVoice}>
-                  <Headphones size={14} />
-                  {inVoice
-                    ? voiceStatus === 'connected'
-                      ? `Group Voice · ${voiceCount} in call`
-                      : 'Connecting Group Voice…'
-                    : session
-                      ? `${session.host.displayName} is sharing`
-                      : 'Group Voice'}
-                </span>
-                {inVoice ? (
-                  <span className="md-groupvoice__people">
-                    <Avatar name={profile?.displayName ?? 'You'} size={22} />
-                    {Object.values(peers).map((peer) => (
-                      <Avatar
-                        key={peer.userId}
-                        name={peer.displayName}
-                        color={peer.avatarColor}
-                        size={22}
-                      />
-                    ))}
-                  </span>
-                ) : null}
-                <span className="md-groupvoice__spacer" />
-                {session && !hosting ? (
-                  <Button
-                    size="sm"
-                    variant={streamWatching ? 'default' : 'primary'}
-                    onClick={() => (streamWatching ? unwatchStream() : watchStream())}
-                  >
-                    {streamWatching ? 'Leave stream' : 'Watch stream'}
-                  </Button>
-                ) : null}
-                <span className="md-groupvoice__hint">
-                  {inVoice ? (speaking ? 'You are speaking' : voiceName) : 'Listening only'}
-                </span>
-              </div>
-              {session ? (
-                <StreamStage
-                  scope={{ id: group.id, name: group.name, inviteCode: null, canHost: inVoice }}
-                  online={online}
-                />
-              ) : null}
-            </section>
+            <ActiveSession
+              kind="group"
+              online={online}
+              scope={{
+                id: group.id,
+                name: group.name,
+                inviteCode: null,
+                canHost: inVoice,
+                hostId: group.ownerId,
+              }}
+            />
           ) : null}
 
           <ChatThread

@@ -6,7 +6,7 @@
   gap: 10px;
   height: 100%;
   min-height: 0;
-  padding: 4px 4px 86px 2px;
+  padding: 4px 4px 12px 2px;
 }
 
 .md-room__head {
@@ -559,7 +559,7 @@
   gap: 10px;
   min-height: 0;
   overflow-y: auto;
-  padding-bottom: 88px;
+  padding-bottom: 12px;
 }
 
 .md-context__card {
@@ -637,15 +637,15 @@
   text-align: center;
   overflow: hidden;
   background:
-    radial-gradient(80% 100% at 50% 0%, rgba(132, 169, 184, 0.28), transparent 70%),
-    linear-gradient(170deg, rgba(70, 40, 130, 0.7), rgba(30, 20, 52, 0.9));
-  border: 1px solid rgba(132, 169, 184, 0.26);
+    radial-gradient(80% 100% at 50% 0%, var(--accent-wash), transparent 70%),
+    var(--surface-raised);
+  border: 1px solid var(--line-accent);
 }
 
 .md-spectate__icon[data-live="true"] {
-  background: rgba(242, 85, 95, 0.16);
-  border-color: rgba(242, 85, 95, 0.3);
-  color: var(--red);
+  background: var(--status-live-wash);
+  border-color: color-mix(in srgb, var(--status-live) 30%, transparent);
+  color: var(--status-live);
 }
 
 .md-spectate__icon {
@@ -655,8 +655,9 @@
   height: 38px;
   margin: 0 auto 8px;
   border-radius: var(--r-lg);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  background: var(--surface-raised-2);
+  color: var(--text-primary);
+  border: 1px solid var(--line);
 }
 
 .md-spectate__title {
@@ -668,7 +669,7 @@
   margin-top: 4px;
   font-size: var(--fs-xs);
   line-height: 1.55;
-  color: rgba(245, 242, 255, 0.78);
+  color: var(--text-secondary);
 }
 
 .md-spectate__tag {
@@ -678,9 +679,10 @@
   margin-top: 10px;
   padding: 4px 9px;
   border-radius: var(--r-pill);
-  background: rgba(11, 9, 17, 0.42);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
   font-size: var(--fs-micro);
-  color: rgba(245, 242, 255, 0.72);
+  color: var(--text-tertiary);
 }
 
 .md-context__empty {
