@@ -61,7 +61,7 @@
    | Remote control | Requests, grants, keys | Existing M5 | Yes; countdown and key chips are client-side |
    | Notifications | All kinds, filters | Existing notification events (client-side) | Yes |
    | Settings | Every category | Existing settings; appearance/voice/mic test exist or are scoped | Feasible with work |
-   | Search | Messages, people, rooms | **No index existed before M5a** | Stage A in-memory conversation index is implemented as M5a (`stage8/M5A-SEARCH-AMENDMENT.md`); Stage B SQLite FTS5 remains separately gated with migration and rollback (M5b, `06` §6.2) |
+   | Search | Messages, people, rooms | **No index existed before M5a** | Stage A in-memory conversation index is implemented as M5a (`stage8/M5A-SEARCH-AMENDMENT.md`); Stage B persistent FTS5 search is implemented as M5b (`stage8/M5B-SEARCH-PERSISTENCE.md`) |
    | Command palette | Commands | Client-side | Yes |
    | Context menus / dialogs | — | Client-side | Yes |
    | States board / shortcuts sheet | — | Design-only | Yes |
@@ -74,7 +74,7 @@
       Windows integration (drag regions, `SendInput`, capture picker). An Electron or
       browser-only rewrite would invalidate the remote-control and capture decisions.
    2. **SQLite data and schema.** The redesign adds only UI preferences by default.
-      M5b (FTS5) remains gated; the approved M5c Groups and M5d server
+      M5b FTS5 is approved and implemented; the approved M5c Groups and M5d server
       amendment adds servers, members, channels and reads plus `channel` as a
       message scope. No Room or DM row is migrated, merged or renamed; see
       `stage8/M5D-SERVERS-AMENDMENT.md`.
@@ -128,7 +128,7 @@
    | 5 | Camera video during voice | Add a video transceiver on voice peers for ≤3 cameras; separate gated milestone M7 with tests and rollback (§6.3) | The voice plane is audio-only today; this is a real media-plane addition, not presentation |
    | 6 | Rejoin-voice prompt after restore | Restore the channel as text, offer a one-click “Rejoin voice” banner, never auto-join | Matches the PDF's strongest rule; the UI must not hide the channel |
    | 7 | Sidebar width persistence | Persist width per window state in local settings | Adds a local preference; harmless but new |
-   | 8 | Search indexing | Stage A in-memory conversation index is approved and implemented as M5a (no migration; 200-result cap); Stage B SQLite FTS5 persistent index with schema migration, rebuild and rollback (M5b) remains gated — see §6.2 | Stage B changes the database and needs approval |
+   | 8 | Search indexing | Stage A in-memory conversation index is approved and implemented as M5a (no migration; 200-result cap); Stage B SQLite FTS5 persistent index with schema migration, rebuild and rollback is approved and implemented (M5b) — see §6.2 | Stage B changes the database; migration and rollback are implemented |
    | 9 | Viewer cap: two or four | **Two viewers, host not counted** (one host + two viewers). Code already does this: `STREAM_MAX_VIEWERS = ROOM_MAX_MEMBERS - 1 = 2`, `maxStreamViewers = min(2, members - 1)`. `docs/STREAMING.md`'s “four-viewer cap” is stale and contradicts the PDF, README and code | A product cap must be one number; docs-only fix in M0 |
    | 10 | Who owns "Games" data | Existing game library remains the source; the Home card reads it | No new data, but confirm the library stays |
 
@@ -186,11 +186,13 @@
      returned rows; no persistence. Permissions are checked when indexing and
      on every query. See `stage8/M5A-SEARCH-AMENDMENT.md`; rollback is reverting
      the client-only files.
-   - **Stage B (M5b, needs approval):** SQLite FTS5 table (`messages_fts`) with
-     triggers or explicit upserts, a rebuild command, migration and down
-     migration; measure startup and database growth. Tests: index/rebuild/delete/
-     query, migration up and down, 10k-message corpus. Rollback: drop the FTS
-     table and keep Stage A.
+   - **Stage B (M5b, approved and implemented):** `messages_fts` FTS5 table with
+     insert/update/delete triggers, a backfill in migration v3, a Bun backup
+     before upgrade and a down migration. D1 uses the same FTS5 shape in
+     `0006_search.sql`; its export limitation for virtual tables is documented.
+     Tests: all scopes, trigger upkeep, restart persistence, membership SQL,
+     migration up/down and D1 local execution. Rollback: drop only the FTS table
+     and keep Stage A/M5a usable. See `stage8/M5B-SEARCH-PERSISTENCE.md`.
 
    ### 6.3 Camera in voice — media-plane plan (gated M7)
 
@@ -292,8 +294,8 @@
 
    The only architecture questions the design raises are the product decisions in
    §5 (tabs, groups, PiP, Games) plus adding video to voice (§6.3), a Windows
-   lock handler (§6.4) and the FTS5 search stage (§6.2). Each is isolated, gated
-   and deferrable. Keeping the current Tauri/React/WebRTC/SQLite architecture is
+   lock handler (§6.4) and the FTS5 search stage (§6.2). Each is isolated,
+   independently revertible, and gated unless already approved. Keeping the current Tauri/React/WebRTC/SQLite architecture is
    the default; a change is proposed only where evidence shows a missing
    capability, and each is revertible. **No architecture replacement is proposed
    in this package.**
@@ -313,13 +315,13 @@
    8. Windows lock handling — **not implemented**; needs approval of the intended
       behaviour and a gated Rust milestone M9 (§6.4).
    9. File transfer — proposed only; no code; excluded unless approved.
-   10. Search — Stage A in-memory (M5a), then Stage B FTS5 migration (M5b); needs
-       approval for Stage B.
+   10. Search — Stage A in-memory (M5a), then Stage B FTS5 migration (M5b);
+       both are approved and implemented.
    11. Font bundling — confirmed absent from the repository; M1 work.
 
    Items 2–5 remain presentation/product decisions; 3, 6, 8, 10 are real backend
-   or media/Rust work and are gated outside the visual restyle. None is silently
-   decided by the design.
+   or media/Rust work. Implemented items are named in the text above; the rest
+   are gated outside the visual restyle. None is silently decided by the design.
 
    ## 11. Conclusion
 
@@ -327,8 +329,8 @@
    It requires no new framework, no new service and no paid dependency. It does
    require: (a) local font bundling; (b) client-side presentation work (resize,
    filters); (c) the product decisions in §5; (d) separately gated backend,
-   media-plane and Rust milestones for Groups, Search (FTS5), camera-in-voice and
-   Windows lock (§6.1–6.4); and (e) the measured verification plan in
+   media-plane and Rust milestones for camera-in-voice and Windows lock
+   (§6.1–6.4), plus the implemented Groups and Search (FTS5) work; and (e) the measured verification plan in
    `07-PERFORMANCE.md`. The interactive prototype is not evidence that any gated
    milestone is implemented. Nothing in the design contradicts the PDF's
    non-negotiables; where the PDF is silent, the design's proposals are clearly

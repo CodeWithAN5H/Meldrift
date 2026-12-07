@@ -2,8 +2,9 @@
 
 **Status:** approved and implemented in this slice.
 **Scope:** one narrow amendment to Stage 8's schema restriction. It authorizes
-M5d and nothing else. It does not relax the FTS5 (M5b) or Groups (M5c) gates,
-and it does not turn M5 presentation work into a backend milestone.
+M5d and nothing else. It does not change the separate FTS5 (M5b) or Groups
+(M5c) decisions, and it does not turn M5 presentation work into a backend
+milestone.
 
 ## 1. Why an amendment is needed
 
@@ -36,7 +37,8 @@ parallel message store is created.
 
 Explicitly **not** authorized or implemented here:
 
-- FTS5 / `messages_fts` (M5b) remains gated and absent.
+- FTS5 / `messages_fts` belongs to M5b; it is implemented separately and does
+  not change M5d's server or channel tables.
 - Groups tables, group membership or group UI (M5c) were gated when this
   amendment was written. They are now delivered separately by
   `M5C-GROUPS-AMENDMENT.md`; this document still defines no group behaviour.
@@ -141,5 +143,5 @@ The Server surface is real, not fixture-backed:
 This amendment supersedes only the sentence in Stage 8 that limits schema
 changes to `messages_fts` and the group tables, and the false “Existing
 servers/channels” feasibility claim. All other Stage 8 rules remain in force,
-including the FTS5 gate, the Groups gate, the Room/DM preservation rule and the
+including the separate FTS5 and Groups decisions, the Room/DM preservation rule and the
 ban on shipping fixture-backed product screens.

@@ -37,6 +37,7 @@ specification or a prototype: **no production code has been changed.**
 | `stage8/FINAL-REVIEW.md` | Stage 8 consolidated final design review: approved/provisional/unresolved decisions, implementation dependencies, gated roadmap, risks and project-sharing record | Evidence; M5c/M5d implementation recorded in their amendments |
 | `stage8/M5C-GROUPS-AMENDMENT.md` | M5c Groups amendment: ownership/membership, hashed single-use invites, the shared message store, Group Voice, screenshare and remote-control reuse | Approved amendment; implemented on `deepseek/redesign` |
 | `stage8/M5A-SEARCH-AMENDMENT.md` | M5a in-memory conversation search: indexing/update rules, live authorization, bounded memory, snippets, navigation and states | Approved amendment; implemented on `deepseek/redesign` |
+| `stage8/M5B-SEARCH-PERSISTENCE.md` | M5b persistent FTS5 search: triggers, backfill, Bun/D1 compatibility, permission SQL, migration and rollback | Approved amendment; implemented on `deepseek/redesign` |
 
 **Status vocabulary.** Nothing in this package is production-verified. Captures
 were made and visually inspected; prototype interactions were exercised; none of
@@ -44,9 +45,9 @@ that proves a feature works in the real application. Stage 7 completed the final
 prototype pass and recorded it in `stage7/VALIDATION.md`. Stage 8 consolidated
 the final design review, implementation dependencies and project-sharing
 preparation in `stage8/FINAL-REVIEW.md` and `CONTRIBUTING.md`. Production work
-is now limited to the approved M5a, M5c and M5d amendments on `deepseek/redesign`;
-the pre-existing M8 work remains untouched. The gated
-milestones (M5b, M7, M9 in `09-ROADMAP.md`) are not implemented, and M10 is the
+is now limited to the approved M5a, M5b, M5c and M5d amendments on
+`deepseek/redesign`; the pre-existing M8 work remains untouched. The gated
+milestones (M7 and M9 in `09-ROADMAP.md`) are not implemented, and M10 is the
 only step that can mark production verification.
 
 `concept-a/`, `concept-b/`, `concept-c/`, `final/` hold the earlier Stage 2–3
@@ -151,7 +152,7 @@ chips and radios respond; dialog actions show a simulated toast.
 Still unresolved (proposed decisions, not applied): window tabs, the Groups data
 model (plan in `06` §6.1), a picture-in-picture window, Games placement,
 camera-in-voice media work (gated M7), Windows lock handling (gated M9, **not
-implemented**), search beyond the in-memory stage (M5b needs approval) and file
+implemented**), persistent FTS5 search (M5b implemented) and file
 transfer (proposed only). The stream viewer cap is **resolved**: one host + two
 viewers, host not counted; `docs/STREAMING.md` is stale. Details and the full
 list are in `06-FEASIBILITY.md` §5/§6 and `08-QA-CHECKLIST.md` §10.

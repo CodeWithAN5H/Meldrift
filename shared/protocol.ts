@@ -144,6 +144,18 @@ export interface MessageView {
   createdAt: number;
 }
 
+/** One persisted FTS hit. `rank` is FTS5 BM25; lower is more relevant. */
+export interface MessageSearchHitView {
+  message: MessageView;
+  snippet: string;
+  rank: number;
+}
+
+export interface MessageSearchView {
+  engine: 'fts5';
+  hits: MessageSearchHitView[];
+}
+
 export interface BootstrapView {
   protocol: number;
   user: PublicUser;

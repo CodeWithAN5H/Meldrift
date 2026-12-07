@@ -33,6 +33,9 @@ import { PROTOCOL_VERSION } from './protocol';
      DELETE /api/rooms/:id     200 {ok} | 403/404. Owner only.
      GET  /api/messages        200 MessageView[] | 403. `scopeType`,
                                `scopeId`, `limit` (1..200), newest last.
+     GET  /api/search          200 MessageSearchView | 400. `q` and optional
+                               `limit` (1..200). Every hit is filtered against
+                               current membership on the server.
      POST /api/friends                201 {pending} | 200 {friend} | 409.
      POST /api/friends/accept         200 {friend} | 404.
      DELETE /api/friends/:id          200 {ok}. Idempotent.
@@ -143,6 +146,8 @@ export interface ServerFeaturesView {
   remoteControl: boolean;
   servers: boolean;
   groups: boolean;
+  /** Persistent server-side full-text message search. */
+  search: boolean;
 }
 
 export type TurnMode = 'none' | 'static' | 'short-lived';

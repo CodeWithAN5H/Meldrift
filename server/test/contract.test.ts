@@ -62,6 +62,7 @@ describe('contract: discovery', () => {
       'remoteControl',
       'servers',
       'groups',
+      'search',
     ]) {
       expect(caps.data.features[feature]).toBe(true);
     }
@@ -156,7 +157,12 @@ describe('contract: accounts and sessions', () => {
   });
 
   it('requires authentication for every private operation', async () => {
-    for (const path of ['/api/messages?scopeType=room&scopeId=x', '/api/voice/ice', '/api/dm/nobody']) {
+    for (const path of [
+      '/api/messages?scopeType=room&scopeId=x',
+      '/api/search?q=launch',
+      '/api/voice/ice',
+      '/api/dm/nobody',
+    ]) {
       expect((await api(path)).status).toBe(401);
     }
     const ws = await fetch(`${base.replace(/^http/, 'ws').replace(/^ws/, 'http')}/ws?token=bogus`);

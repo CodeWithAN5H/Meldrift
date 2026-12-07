@@ -17,7 +17,11 @@ import {
   SEARCH_RESULT_LIMIT,
   destinationForScope,
   messageSearch,
+  searchScopeKey,
+  type SearchHit,
 } from '@/lib/search/messageIndex';
+import { getRemoteAdapter } from '@/lib/net/hub';
+import { useNetwork } from '@/state/network';
 import './search.css';
 
 type SearchTab = 'all' | 'messages' | 'people' | 'rooms';
@@ -58,6 +62,7 @@ export function SearchOverlay() {
   const profile = useWorkspace((state) => state.profile);
   const warmSearchIndex = useWorkspace((state) => state.warmSearchIndex);
   const searchStatus = useWorkspace(selectSearchStatus);
+  const persistentSearch = useNetwork((state) => Boolean(state.capabilities?.features.search));
   const indexVersion = useSyncExternalStore(
     messageSearch.subscribe,
     messageSearch.getVersion,
@@ -66,6 +71,12 @@ export function SearchOverlay() {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<SearchTab>('all');
   const [active, setActive] = useState(0);
+  const [remoteResult, setRemoteResult] = useState<{ query: string; hits: SearchHit[] } | null>(
+    null,
+  );
+  const [remotePhase, setRemotePhase] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [remoteAttempt, setRemoteAttempt] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const deferredQuery = useDeferredValue(query);
@@ -85,10 +96,56 @@ export function SearchOverlay() {
     setQuery('');
     setTab('all');
     setActive(0);
-    void warmSearchIndex();
+    if (!persistentSearch) void warmSearchIndex();
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [open, warmSearchIndex]);
+  }, [open, persistentSearch, warmSearchIndex]);
+
+  useEffect(() => {
+    const needle = deferredQuery.trim();
+    if (!open || !persistentSearch || !needle) {
+      setRemoteResult(null);
+      setRemotePhase('idle');
+      setRemoteError(null);
+      return;
+    }
+    let cancelled = false;
+    setRemotePhase('loading');
+    setRemoteError(null);
+    const timer = setTimeout(() => {
+      const remote = getRemoteAdapter();
+      if (!remote) {
+        if (!cancelled) {
+          setRemotePhase('error');
+          setRemoteError('Search is unavailable while the connection is offline.');
+        }
+        return;
+      }
+      void remote
+        .searchMessages(needle)
+        .then((hits) => {
+          if (cancelled) return;
+          setRemoteResult({
+            query: needle,
+            hits: hits.map((hit) => ({
+              message: hit.message,
+              snippet: hit.snippet,
+              score: hit.rank,
+            })),
+          });
+          setRemotePhase('ready');
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setRemotePhase('error');
+          setRemoteError('The server could not search conversations. Showing this session’s index.');
+        });
+    }, 120);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [deferredQuery, indexVersion, open, persistentSearch, remoteAttempt]);
 
   useEffect(() => {
     if (open) messageSearch.retainScopes(allowed);
@@ -108,11 +165,17 @@ export function SearchOverlay() {
     const needle = deferredQuery.trim().toLowerCase();
     const matches = (value: string) => value.toLowerCase().includes(needle);
 
-    const messageResults: SearchResult[] = messageSearch
-      .query(
-        deferredQuery,
-        allowed,
-      )
+    const remoteReady =
+      persistentSearch &&
+      remotePhase !== 'error' &&
+      remoteResult?.query === deferredQuery.trim();
+    const messageHits: SearchHit[] = remoteReady
+      ? remoteResult.hits.filter((hit) =>
+          allowed.has(searchScopeKey(hit.message.scopeType, hit.message.scopeId)),
+        )
+      : messageSearch.query(deferredQuery, allowed);
+
+    const messageResults: SearchResult[] = messageHits
       .flatMap((hit) => {
         const { message } = hit;
         const destination = destinationForScope(message.scopeType, message.scopeId, servers);
@@ -213,6 +276,9 @@ export function SearchOverlay() {
     groups,
     indexVersion,
     navigate,
+    persistentSearch,
+    remotePhase,
+    remoteResult,
     rooms,
     servers,
   ]);
@@ -315,14 +381,26 @@ export function SearchOverlay() {
           ))}
         </div>
 
-        {searchStatus.phase === 'error' ? (
+        {persistentSearch && remotePhase === 'error' ? (
+          <div className="md-searchoverlay__notice" data-tone="error" role="status">
+            <span>{remoteError ?? 'The server could not search conversations.'}</span>
+            <button type="button" onClick={() => setRemoteAttempt((value) => value + 1)}>
+              Retry
+            </button>
+          </div>
+        ) : persistentSearch && remotePhase === 'loading' ? (
+          <div className="md-searchoverlay__notice" role="status">
+            <Spinner size={11} />
+            <span>Searching conversations…</span>
+          </div>
+        ) : !persistentSearch && searchStatus.phase === 'error' ? (
           <div className="md-searchoverlay__notice" data-tone="error" role="status">
             <span>{searchStatus.error ?? 'Some conversations could not be indexed.'}</span>
             <button type="button" onClick={() => void warmSearchIndex()}>
               Retry
             </button>
           </div>
-        ) : searchStatus.phase === 'indexing' ? (
+        ) : !persistentSearch && searchStatus.phase === 'indexing' ? (
           <div className="md-searchoverlay__notice" role="status">
             <Spinner size={11} />
             <span>Indexing conversations…</span>
@@ -336,19 +414,23 @@ export function SearchOverlay() {
               <p>
                 Search messages, people and rooms.
                 <span>
-                  {profile
-                    ? `${profile.displayName}, results stay on this PC.`
-                    : 'Results stay on this PC.'}
+                  {persistentSearch
+                    ? 'Every message you can access, on this server and this PC.'
+                    : profile
+                      ? `${profile.displayName}, results stay on this PC.`
+                      : 'Results stay on this PC.'}
                 </span>
               </p>
             </div>
           ) : results.length === 0 ? (
             <p className="md-searchoverlay__empty" aria-live="polite">
-              {searchStatus.phase === 'indexing'
-                ? `No matches yet for “${query.trim()}”. Older conversations are still being indexed.`
-                : `No matches for “${query.trim()}” in ${
-                    tab === 'all' ? 'Meldrift' : GROUP_LABEL[tab]
-                  }.`}
+              {persistentSearch && remotePhase === 'loading'
+                ? `Searching for “${query.trim()}”…`
+                : !persistentSearch && searchStatus.phase === 'indexing'
+                  ? `No matches yet for “${query.trim()}”. Older conversations are still being indexed.`
+                  : `No matches for “${query.trim()}” in ${
+                      tab === 'all' ? 'Meldrift' : GROUP_LABEL[tab]
+                    }.`}
             </p>
           ) : (
             results.map((result, index) => {

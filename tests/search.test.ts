@@ -8,6 +8,7 @@ import {
   searchScopeKey,
 } from '@/lib/search/messageIndex';
 import { allowedSearchScopes } from '@/lib/search/access';
+import { ftsQueryFor, searchLimit } from '@shared/search';
 
 function message(
   id: string,
@@ -212,6 +213,20 @@ describe('M5a in-memory search index', () => {
     });
     expect(destinationForScope('channel', 'voice-1', servers)).toBeNull();
     expect(destinationForScope('channel', 'missing', servers)).toBeNull();
+  });
+
+  it('builds a bounded prefix query that user punctuation cannot escape', () => {
+    expect(ftsQueryFor('  Launch   window ')).toBe('"launch"* AND "window"*');
+    expect(ftsQueryFor('launch" OR "secret')).toBe(
+      '"launch"* AND "or"* AND "secret"*',
+    );
+    expect(ftsQueryFor('🔥🔥')).toBeNull();
+    expect(ftsQueryFor('one two three four five six seven eight nine ten')).toBe(
+      '"one"* AND "two"* AND "three"* AND "four"* AND "five"* AND "six"* AND "seven"* AND "eight"*',
+    );
+    expect(searchLimit('999')).toBe(200);
+    expect(searchLimit('abc')).toBe(50);
+    expect(searchLimit('0')).toBe(1);
   });
 
   it('derives allowed scopes only from current memberships', () => {

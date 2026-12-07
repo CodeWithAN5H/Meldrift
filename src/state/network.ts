@@ -777,6 +777,24 @@ function makeAdapter(serverUrl: string, userId: string): RemoteAdapter {
       return list.map((message) => toMessage(message));
     },
 
+    searchMessages: async (query) => {
+      const result = await signalingApi.searchMessages(serverUrl, requireToken(), query);
+      return result.hits.flatMap((hit) => {
+        const scopeId =
+          hit.message.scopeType === 'dm'
+            ? peersByConversation.get(hit.message.scopeId)
+            : hit.message.scopeId;
+        if (!scopeId) return [];
+        return [
+          {
+            message: toMessage(hit.message, scopeId),
+            snippet: hit.snippet,
+            rank: hit.rank,
+          },
+        ];
+      });
+    },
+
     loadSearchMessages: async (scopeType, scopeId) => {
       if (scopeType === 'dm') {
         // Bootstrap already knows this peer's conversation. Looking one up would

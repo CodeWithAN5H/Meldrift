@@ -7,6 +7,7 @@ import type {
   FriendView,
   LoginBody,
   MessageScope,
+  MessageSearchView,
   MessageView,
   PublicUser,
   RegisterBody,
@@ -290,6 +291,13 @@ export const signalingApi = {
     request<MessageView[]>(
       serverUrl,
       `/api/messages?scopeType=${scopeType}&scopeId=${encodeURIComponent(scopeId)}&limit=${limit}`,
+      { token },
+    ),
+
+  searchMessages: (serverUrl: string, token: string, query: string, limit = 200) =>
+    request<MessageSearchView>(
+      serverUrl,
+      `/api/search?q=${encodeURIComponent(query)}&limit=${limit}`,
       { token },
     ),
 

@@ -77,6 +77,7 @@ export interface GroupInviteRow {
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SCHEMA_VERSION_M5D = 1;
 const SCHEMA_VERSION_M5C = 2;
+const SCHEMA_VERSION_M5B = 3;
 
 export function makeInviteCode(): string {
   const bytes = new Uint8Array(7);
@@ -121,6 +122,11 @@ function backupBeforeM5d(db: Database, path: string): void {
 function backupBeforeM5c(db: Database, path: string): void {
   if (path === ':memory:' || schemaVersion(db) >= SCHEMA_VERSION_M5C) return;
   backupDatabase(db, path, 'pre-m5c');
+}
+
+function backupBeforeM5b(db: Database, path: string): void {
+  if (path === ':memory:' || schemaVersion(db) >= SCHEMA_VERSION_M5B) return;
+  backupDatabase(db, path, 'pre-m5b');
 }
 
 function backupDatabase(db: Database, path: string, label: string): void {
@@ -202,6 +208,10 @@ export function migrate(db: Database, path = ':memory:'): void {
   if (schemaVersion(db) < SCHEMA_VERSION_M5C) {
     backupBeforeM5c(db, path);
     migrateToM5c(db);
+  }
+  if (schemaVersion(db) < SCHEMA_VERSION_M5B) {
+    backupBeforeM5b(db, path);
+    migrateToM5b(db);
   }
 }
 
@@ -287,6 +297,9 @@ export function migrateToM5d(db: Database): void {
  * safe when the caller has already stopped the service and backed up the DB.
  */
 export function migrateDownFromM5d(db: Database): void {
+  if (schemaVersion(db) >= SCHEMA_VERSION_M5B) {
+    throw new Error('Roll M5b back before M5d');
+  }
   if (schemaVersion(db) >= SCHEMA_VERSION_M5C) {
     throw new Error('Roll M5c back before M5d');
   }
@@ -403,6 +416,9 @@ export function migrateToM5c(db: Database): void {
  * rows are copied back unchanged. Only safe with the service stopped.
  */
 export function migrateDownFromM5c(db: Database): void {
+  if (schemaVersion(db) >= SCHEMA_VERSION_M5B) {
+    throw new Error('Roll M5b back before M5c');
+  }
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN IMMEDIATE;');
   try {
@@ -440,6 +456,93 @@ export function migrateDownFromM5c(db: Database): void {
     throw error;
   } finally {
     db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
+/** Friend links are stored once per pair, ordered, so both directions agree. */
+export function migrateToM5b(db: Database): void {
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+        message_id UNINDEXED,
+        scope_type UNINDEXED,
+        scope_id UNINDEXED,
+        author_id UNINDEXED,
+        author_name,
+        body,
+        created_at UNINDEXED,
+        tokenize = 'unicode61 remove_diacritics 2'
+      );
+
+      INSERT INTO messages_fts
+        (rowid, message_id, scope_type, scope_id, author_id, author_name, body, created_at)
+      SELECT messages.rowid, messages.id, messages.scope_type, messages.scope_id,
+             messages.author_id, users.display_name, messages.body, messages.created_at
+      FROM messages JOIN users ON users.id = messages.author_id;
+
+      CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts
+          (rowid, message_id, scope_type, scope_id, author_id, author_name, body, created_at)
+        SELECT new.rowid, new.id, new.scope_type, new.scope_id, new.author_id,
+               users.display_name, new.body, new.created_at
+        FROM users WHERE users.id = new.author_id;
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS messages_fts_au
+      AFTER UPDATE OF body, scope_type, scope_id, author_id ON messages BEGIN
+        DELETE FROM messages_fts WHERE rowid = old.rowid;
+        INSERT INTO messages_fts
+          (rowid, message_id, scope_type, scope_id, author_id, author_name, body, created_at)
+        SELECT new.rowid, new.id, new.scope_type, new.scope_id, new.author_id,
+               users.display_name, new.body, new.created_at
+        FROM users WHERE users.id = new.author_id;
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
+        DELETE FROM messages_fts WHERE rowid = old.rowid;
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS messages_fts_user_au
+      AFTER UPDATE OF display_name ON users BEGIN
+        DELETE FROM messages_fts
+        WHERE rowid IN (SELECT rowid FROM messages WHERE author_id = new.id);
+        INSERT INTO messages_fts
+          (rowid, message_id, scope_type, scope_id, author_id, author_name, body, created_at)
+        SELECT messages.rowid, messages.id, messages.scope_type, messages.scope_id,
+               messages.author_id, new.display_name, messages.body, messages.created_at
+        FROM messages WHERE messages.author_id = new.id;
+      END;
+    `);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION_M5B};`);
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
+  }
+}
+
+/**
+ * Down migration. Only the derived search index is removed; every message and
+ * conversation row is untouched. Stop the service and keep the pre-m5b backup
+ * before running this.
+ */
+export function migrateDownFromM5b(db: Database): void {
+  if (schemaVersion(db) < SCHEMA_VERSION_M5B) return;
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.exec(`
+      DROP TRIGGER IF EXISTS messages_fts_user_au;
+      DROP TRIGGER IF EXISTS messages_fts_ad;
+      DROP TRIGGER IF EXISTS messages_fts_au;
+      DROP TRIGGER IF EXISTS messages_fts_ai;
+      DROP TABLE IF EXISTS messages_fts;
+      PRAGMA user_version = ${SCHEMA_VERSION_M5C};
+    `);
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
   }
 }
 

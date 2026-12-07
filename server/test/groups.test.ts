@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import {
+  migrateDownFromM5b,
   migrateDownFromM5c,
+  migrateToM5b,
   migrateToM5c,
   openDatabase,
   schemaVersion,
@@ -417,6 +419,8 @@ describe('M5c migration preserves existing data', () => {
        VALUES ('m-group', 'group', 'group-1', 'u1', 'group', ?)`,
     ).run(now);
 
+    expect(schemaVersion(db)).toBe(3);
+    migrateDownFromM5b(db);
     expect(schemaVersion(db)).toBe(2);
     migrateDownFromM5c(db);
     expect(schemaVersion(db)).toBe(1);
@@ -432,7 +436,8 @@ describe('M5c migration preserves existing data', () => {
     expect((db.query('SELECT COUNT(*) AS n FROM channels').get() as { n: number }).n).toBe(1);
 
     migrateToM5c(db);
-    expect(schemaVersion(db)).toBe(2);
+    migrateToM5b(db);
+    expect(schemaVersion(db)).toBe(3);
     expect((db.query('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n).toBe(3);
     db.query(
       `INSERT INTO groups (id, name, owner_id, created_at, updated_at)

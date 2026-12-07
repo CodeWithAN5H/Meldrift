@@ -232,7 +232,7 @@ re-checks enforcement with tests, per gated milestone.
 | 9 | Self-hosted TURN verification | Engineering | Open; not verified in M6 |
 | 10 | Installer signing | Release | Open; not verified |
 | 11 | Windows lock handler (WTS session notification) | Engineering | **Not implemented**; gated M9 (`06` §6.4); needs approval |
-| 12 | Search: in-memory (M5a) vs FTS5 migration (M5b) | Product + engineering | M5a approved and implemented; Stage B needs approval and a migration |
+| 12 | Search: in-memory (M5a) and FTS5 migration (M5b) | Product + engineering | Both approved and implemented; M5a remains the offline fallback |
 | 13 | File transfer | Product + engineering | Proposed only; no code; excluded unless approved |
 | 14 | Camera performance measurement | Engineering | Not in the M6 baseline; measure in M7 |
 | 15 | Font bundling | Engineering | Verified absent from the repo; M1 work |

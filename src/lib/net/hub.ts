@@ -16,6 +16,12 @@ import type {
    small adapter here while connected and removes it on sign-out.
    -------------------------------------------------------------------------- */
 
+export interface RemoteSearchHit {
+  message: Message;
+  snippet: string;
+  rank: number;
+}
+
 export interface RemoteAdapter {
   serverUrl: string;
   userId: string;
@@ -23,6 +29,8 @@ export interface RemoteAdapter {
   loadMessages(scopeType: MessageScope, scopeId: string): Promise<Message[]>;
   /** Read-only warm-up for search; never creates a DM conversation. */
   loadSearchMessages(scopeType: MessageScope, scopeId: string): Promise<Message[]>;
+  /** Persistent server-side search. The server applies current membership. */
+  searchMessages(query: string): Promise<RemoteSearchHit[]>;
   sendMessage(scopeType: MessageScope, scopeId: string, body: string): Promise<Message>;
   joinRoom(code: string): Promise<Room>;
   deleteRoom(roomId: string): Promise<void>;

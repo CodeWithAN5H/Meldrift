@@ -15,7 +15,7 @@ change:
 | Class | Milestones | What changes |
 | --- | --- | --- |
 | Presentation | M1–M4, M5 (UI), M6 (UI), M8, M10 | Tokens, layout, components, states |
-| Backend / database / index | M0 (docs), M5a, M5b, M5c, M5d | Protocol, API, schema, query; M5a/M5c/M5d approved, FTS (M5b) gated |
+| Backend / database / index | M0 (docs), M5a, M5b, M5c, M5d | Protocol, API, schema, query; M5a/M5b/M5c/M5d approved and implemented |
 | Media plane / Rust | M7 (camera), M9 (Windows lock) | WebRTC video, Windows session handling; each gated and measured |
 
 ## Rules for every milestone
@@ -155,8 +155,8 @@ channels, context menus, search index and command palette.
   remote control. See `stage8/M5C-GROUPS-AMENDMENT.md`.
 - **M5d (approved amendment):** the real persistent Server/Channel backend and
   the completed Server UI. M5c and M5d are the approved schema exceptions;
-  see `stage8/M5D-SERVERS-AMENDMENT.md`. Replies remain deferred, and the
-  FTS5 gate is unchanged.
+  see `stage8/M5D-SERVERS-AMENDMENT.md`. Replies remain deferred; the FTS5
+  index is implemented separately as M5b.
 
 **Files:** `src/features/room`, `notifications`, `search`, `palette`;
 `src/state/ui.ts`.
@@ -176,16 +176,20 @@ snippets, bounds, route mapping and 200-row cap.
 **Exit:** search works for the session; no persistence claim. Implemented per
 `stage8/M5A-SEARCH-AMENDMENT.md`.
 **Rollback:** revert the client-only files; the prior overlay still works.
-**Approval:** granted for M5a; FTS5 remains M5b and gated.
+**Approval:** granted for M5a; persistent FTS5 is M5b.
 
-### M5b — Search, SQLite FTS5 (gated, migration)
+### M5b — Search, SQLite FTS5 (approved, migration, implemented)
 
-**Goal:** persistent index with a schema migration and rebuild.
-**Files:** migration, index writer, rebuild command.
-**Tests:** index/rebuild/delete/query, migration up and down, 10k corpus.
-**Exit:** results survive restart; startup measured; database growth reported.
-**Rollback:** down migration drops the FTS table; Stage A remains.
-**Needs approval:** yes; not part of the visual milestones.
+**Goal:** persistent FTS5 index with a schema migration and trigger upkeep.
+**Files:** `server/src/search.ts`, migration v3, D1 `0006_search.sql`, rollback,
+search route and capability, client persistent-search path.
+**Tests:** all four scopes, trigger insert/update/delete, restart persistence,
+membership revocation, migration up/down and backfill, Bun and D1 query paths.
+**Exit:** results survive restart; local Wrangler D1 migration/query verified;
+M5a remains the fallback. Implemented per `stage8/M5B-SEARCH-PERSISTENCE.md`.
+**Rollback:** down migration drops only the FTS table and triggers; messages and
+conversations stay, and M5a remains usable.
+**Approval:** granted for M5b.
 
 ### M5c — Groups (approved amendment, implemented)
 
@@ -273,7 +277,7 @@ known limitation (never claimed).
   from the prototype.
 - Repeat the manual cross-PC checklist in `docs/M6_VERIFICATION.md` on the
   redesigned UI (or state clearly that it was not repeated).
-- Re-run the gated milestones' tests (M5b, M7, M9) or state clearly that
+- Re-run the gated milestones' tests (M7, M9) or state clearly that
   they were not run because they are not approved.
 - Update `00-README.md` statuses and add the verification record.
 
@@ -296,7 +300,7 @@ either within budget or the deviation is documented.
 | 5 | M4 conversation screens | Presentation | M3 | Sidebar resize |
 | 6 | M5 server/rooms/notifications/palette | Presentation | M3, M4 | Games placement |
 | 7 | M5a search in-memory | Client index | M5 | Approved amendment; implemented |
-| 8 | M5b search FTS5 | Database | M5a | Search Stage B, migration |
+| 8 | M5b search FTS5 | Database | M5a | Approved; implemented |
 | 9 | M5c Groups | Backend | M3, M4 | Approved amendment; implemented |
 | 10 | M6 voice/stream/remote UI | Presentation | M3, M5 | PiP |
 | 11 | M7 camera in voice | Media plane | M6 | Camera §6.3 |

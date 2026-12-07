@@ -42,6 +42,7 @@ import {
   type GroupView,
   type LoginBody,
   type MessageScope,
+  type MessageSearchView,
   type MessageView,
   type Presence,
   type PublicUser,
@@ -65,6 +66,8 @@ import {
 } from '../../shared/contract';
 import { AuthError, createSession, hashPassword, revokeSession, toPublicUser, tokenFromRequest, userForToken, validateCredentials, verifyPassword } from './auth';
 import { makeInviteCode, makeToken, openDatabase, orderedPair, type ChannelRow, type GroupInviteRow, type GroupRow, type MessageRow, type RoomRow, type ServerRow, type UserRow } from './db';
+import { searchMessages } from './search';
+import { SEARCH_QUERY_MAX_LENGTH, searchLimit } from '../../shared/search';
 import { clampTurnTtl, shortLivedTurnCredential } from './turn';
 
 export interface SocketData {
@@ -340,6 +343,9 @@ export class SignalingService {
 
     if (method === 'GET' && path === '/api/bootstrap') {
       return this.json(this.bootstrap(user), 200, origin);
+    }
+    if (method === 'GET' && path === '/api/search') {
+      return this.search(url, user, origin);
     }
     if (method === 'GET' && path === '/api/voice/ice') {
       return this.json(this.voiceConfig(user.id), 200, origin);
@@ -1481,6 +1487,17 @@ export class SignalingService {
 
   /* ---- Messages -------------------------------------------------------- */
 
+  private search(url: URL, user: PublicUser, origin: string | null): Response {
+    const query = (url.searchParams.get('q') ?? '').trim();
+    if (!query) return this.fail('Enter a search term', 400, origin);
+    if (query.length > SEARCH_QUERY_MAX_LENGTH) {
+      return this.fail('Search term is too long', 400, origin);
+    }
+    const hits = searchMessages(this.db, user.id, query, searchLimit(url.searchParams.get('limit')));
+    const view: MessageSearchView = { engine: 'fts5', hits };
+    return this.json(view, 200, origin);
+  }
+
   private listMessages(url: URL, user: PublicUser, origin: string | null): Response {
     const scopeType = url.searchParams.get('scopeType') as MessageScope | null;
     const scopeId = url.searchParams.get('scopeId') ?? '';
@@ -1705,6 +1722,7 @@ export class SignalingService {
         remoteControl: true,
         servers: true,
         groups: true,
+        search: true,
       },
       limits: {
         maxRoomMembers: this.maxRoomMembers,

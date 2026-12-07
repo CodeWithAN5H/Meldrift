@@ -5,12 +5,15 @@ import {
   type FriendRequestView,
   type FriendView,
   type MessageScope,
+  type MessageSearchHitView,
+  type MessageSearchView,
   type MessageView,
   type Presence,
   type PublicUser,
   type RoomMemberView,
   type RoomView,
 } from '../../shared/protocol';
+import { AUTHORIZED_SEARCH_SCOPE_SQL, SEARCH_SNIPPET_LENGTH, ftsQueryFor } from '../../shared/search';
 
 /* --------------------------------------------------------------------------
    D1 access for the Cloudflare adapter.
@@ -484,6 +487,66 @@ export async function listMessages(
       createdAt: row.created_at,
     }))
     .reverse();
+}
+
+interface SearchRow {
+  message_id: string;
+  scope_type: string;
+  scope_id: string;
+  author_id: string;
+  author_name: string;
+  avatar_color: string;
+  body: string;
+  created_at: number;
+  rank: number;
+  snippet: string | null;
+}
+
+/**
+ * Persistent search over the D1 FTS5 index. Membership is enforced in SQL
+ * before any row is returned, exactly as on the Bun adapter.
+ */
+export async function searchMessages(
+  db: D1Database,
+  userId: string,
+  raw: string,
+  limit: number,
+): Promise<MessageSearchView> {
+  const match = ftsQueryFor(raw);
+  if (!match) return { engine: 'fts5', hits: [] };
+
+  const result = await db
+    .prepare(
+      `SELECT messages_fts.message_id, messages_fts.scope_type, messages_fts.scope_id,
+              messages_fts.author_id, users.display_name AS author_name,
+              users.avatar_color, messages_fts.body, messages_fts.created_at,
+              bm25(messages_fts) AS rank,
+              snippet(messages_fts, 5, '', '', '…', 18) AS snippet
+       FROM messages_fts
+       JOIN users ON users.id = messages_fts.author_id
+       WHERE messages_fts MATCH ?
+         AND ${AUTHORIZED_SEARCH_SCOPE_SQL}
+       ORDER BY rank ASC, messages_fts.created_at DESC
+       LIMIT ?`,
+    )
+    .bind(match, userId, userId, userId, userId, userId, limit)
+    .all<SearchRow>();
+
+  const hits: MessageSearchHitView[] = (result.results ?? []).map((row) => ({
+    message: {
+      id: row.message_id,
+      scopeType: row.scope_type as MessageScope,
+      scopeId: row.scope_id,
+      authorId: row.author_id,
+      authorName: row.author_name,
+      authorAvatarColor: row.avatar_color,
+      body: row.body,
+      createdAt: row.created_at,
+    },
+    snippet: row.snippet || row.body.slice(0, SEARCH_SNIPPET_LENGTH),
+    rank: row.rank,
+  }));
+  return { engine: 'fts5', hits };
 }
 
 export async function insertMessage(

@@ -76,7 +76,7 @@ design does not choose on the user's behalf.
 | C3 | **File-transfer scope** | Attachment cards with real size/speed, pause/resume, failure reasons; **no application-level size cap**. | No transfer code exists; needs peer protocol, disk handling and failure UX; the PDF forbids an arbitrary app cap (`06` §6.5). | Gate: product. If rejected, attachments remain proposed-only and the initial release has no transfer surface. |
 | C4 | **Message editing and the `Up` shortcut** | `Up` in an empty composer edits the last sent message; edited messages show "(edited)". | No edit support is evidenced; the shortcut is deliberately unbound until the backend supports edit (`04-KEYBOARD-SHORTCUTS.md`; `08-QA-CHECKLIST.md` §10 #7). | Gate: backend + product. If rejected, `Up` stays unassigned and the prototype keeps the edit affordance disabled. |
 | C5 | **Groups backend model** | Approved as M5c: invitation-only groups inside Messages with `groups`, `group_members`, hashed `group_invites`, group messages and Group Voice. | The amendment records ownership, single-use invites and the shared message store. | Implemented on `deepseek/redesign`; see `M5C-GROUPS-AMENDMENT.md`. |
-| C6 | **Search persistence: in-memory (Stage A) vs SQLite FTS5 (Stage B)** | Stage A is approved and implemented as M5a: a bounded per-session index over DMs, Groups, Server text channels and Rooms, with 200 returned rows and no migration. Stage B remains gated: persistent `messages_fts` with rebuild and down migration (M5b). | Stage B changes the database and needs its own migration and rollback (`06` §6.2). | Implemented: `M5A-SEARCH-AMENDMENT.md`. If Stage B is rejected, Stage A remains and no migration is written. |
+| C6 | **Search persistence: in-memory (Stage A) vs SQLite FTS5 (Stage B)** | Stage A is approved and implemented as M5a: a bounded per-session index over DMs, Groups, Server text channels and Rooms, with 200 returned rows and no migration. Stage B is also approved and implemented as M5b: persistent `messages_fts` with backfill, triggers and a down migration. | Stage B changes the database; the migration and rollback are documented in `06` §6.2. | Implemented: `M5A-SEARCH-AMENDMENT.md` and `M5B-SEARCH-PERSISTENCE.md`. Stage A remains the offline fallback. |
 | C7 | **Camera in voice** | A video transceiver per voice peer, capture only on an explicit toggle, at most 3 cameras, 4th toggle shows "Camera calls support up to three people"; gated M7. | The voice plane is audio-only; this is real media-plane work, not presentation (`06` §6.3). | Gate: engineering + product. If rejected, voice stays audio-only and the UI shows audio-only tiles; the gap is documented. |
 | C8 | **Windows lock handling** | Register `WTSRegisterSessionNotification`, handle `WM_WTSSESSION_CHANGE`; on lock revoke the control grant, release held input and stop camera capture, while audio continues; gated M9. | No lock/session notification is registered today, so the PDF's lock rule is **not implemented and unverified** (`06` §6.4). | Gate: engineering + product (audio behaviour on lock needs a decision). If rejected, the rule stays documented as a known limitation and is never claimed. |
 | C9 | **Games placement: rail destination vs Rooms filter** | Games becomes a filter inside Rooms plus a Home card that reads the existing game library; no separate rail item. | Changes current navigation and needs confirmation that the existing library stays the source (`06` §5.4). | Gate: product. If rejected, Games returns as a rail destination; the data source is unchanged either way. |
@@ -100,8 +100,8 @@ the files or systems it touches.
 | --- | --- | --- | --- |
 | **Frontend / UI** | Token values and aliases, locally bundled fonts, shell metrics, component primitives, every screen and state, 1280 layout and panel collapse, focus styles. | `src/design/tokens.css`, `base.css`, font assets, `src/app/`, `src/features/`, feature CSS. | M1–M6, M8. No schema, media or Rust change. |
 | **Rust / Tauri** | The window minimum stays 940×620; title-bar drag regions and window controls are unchanged; **M9 adds** `WTSRegisterSessionNotification` and `WM_WTSSESSION_CHANGE`. | `src-tauri/tauri.conf.json`, `src-tauri/src/control.rs`, `src-tauri/src/lib.rs`. | M9 only for lock handling; no Rust change for the visual milestones. |
-| **Backend / signalling** | No change for the visual restyle. M5c adds Groups routes, events and media-scope authorization; M5d adds server/channel routes and events. Search Stage B (C6) still needs an index writer. | `shared/protocol.ts`, `server/src`, `cloudflare/`, `docs/SERVER_CONTRACT.md`. | M5c/M5d approved; M5b still gated. |
-| **SQLite / database migrations** | `messages_fts` (M5b), plus the approved M5c group tables and `group` message scope, and the M5d server/channel tables plus `channel` scope. Each has a down migration and a backup; Room/DM rows are preserved. UI preferences use existing local settings. | `server/src/db.ts`, `cloudflare/migrations`, `cloudflare/rollbacks`. | M5c/M5d approved; M5b still gated. |
+| **Backend / signalling** | No change for the visual restyle. M5c adds Groups routes, events and media-scope authorization; M5d adds server/channel routes and events. Search Stage B (C6) adds the FTS5 trigger writer and `/api/search`. | `shared/protocol.ts`, `server/src`, `cloudflare/`, `docs/SERVER_CONTRACT.md`. | M5b/M5c/M5d approved and implemented. |
+| **SQLite / database migrations** | `messages_fts` (M5b), plus the approved M5c group tables and `group` message scope, and the M5d server/channel tables plus `channel` scope. Each has a down migration and a backup; Room/DM rows are preserved. UI preferences use existing local settings. | `server/src/db.ts`, `cloudflare/migrations`, `cloudflare/rollbacks`. | M5b/M5c/M5d approved and implemented. |
 | **WebRTC / media plane** | Camera video on voice peers (M7); stop capture on lock (M9); pause/resume via the existing capture track (`track.enabled`); no recorder and no SFU are added. | `src/lib/voice`, `src/lib/voice/session.ts`, stream stage components. | M7, M9. |
 | **Windows-specific APIs** | `SendInput` already exists; session/lock notification is missing (M9); `getDisplayMedia` and the Windows picker already exist; DPI and multi-monitor behaviour must be measured. | `src-tauri/src/control.rs`, capture code. | M9 for lock; M10 for DPI/monitor verification. |
 | **Font assets** | One Manrope variable WOFF2 plus IBM Plex Mono 400/500 WOFF2, with OFL notices, local `@font-face`, preload, `font-display: swap`, **total ≤ 150 KB**. | Font files under `src/design/`, `base.css`. | M1. |
@@ -131,7 +131,7 @@ Order and dependencies:
 | 5 | M4 | Presentation | M3 | Ready after package approval; not approved |
 | 6 | M5 | Presentation | M3, M4 | Ready after package approval; not approved |
 | 7 | M5a | Client index | M5 | **Implemented** — approved search amendment |
-| 8 | M5b | Database | M5a | **Gated** — Search Stage B + migration |
+| 8 | M5b | Database | M5a | **Implemented** — approved persistent FTS5 amendment |
 | 9 | M5c | Backend | M3, M4 | **Implemented** — approved Groups amendment |
 | 10 | M6 | Presentation | M3, M5 | Ready after package approval; high risk; PiP decision |
 | 11 | M7 | Media plane | M6 | **Gated** — camera `06` §6.3 |
@@ -241,18 +241,21 @@ Per milestone:
   permission removal, snippets, bounds and route mapping; typecheck, build and
   full frontend regression.
 - **Rollback:** revert the client-only files; no schema or protocol changed.
-- **Status:** implemented on `deepseek/redesign`; FTS5 remains M5b and gated.
+- **Status:** implemented on `deepseek/redesign`; persistent FTS5 is M5b.
 
-### M5b — Search, SQLite FTS5 — **gated, migration**
-- **Scope:** persistent `messages_fts` with triggers or explicit upserts, a
-  rebuild command, an up migration and a down migration.
-- **Depends on:** M5a; Search Stage B approval.
-- **Deliverables:** migration, index writer, rebuild command, measured startup
-  and database growth.
-- **Tests:** index/rebuild/delete/query; migration up and down; 10k-message
-  corpus; data preservation.
-- **Rollback:** down migration drops only the FTS table; Stage A remains.
-- **Status:** gated; not part of the visual restyle.
+### M5b — Search, SQLite FTS5 — **approved amendment, implemented**
+- **Scope:** persistent `messages_fts` with triggers, a backfill in migration v3,
+  an up migration and a down migration, on Bun and D1.
+- **Depends on:** M5a.
+- **Authority:** `M5B-SEARCH-PERSISTENCE.md` records provider compatibility,
+  permission SQL, backfill, bounds and rollback.
+- **Deliverables:** FTS5 index, triggers, backfill, server search route and
+  capability, client persistent-search path with M5a fallback.
+- **Tests:** all scopes; trigger insert/update/delete; restart; migration
+  up/down; membership revocation; Bun and D1 query paths; browser restart/retry.
+- **Rollback:** down migration drops only the FTS table and triggers; messages
+  and conversations remain, and Stage A stays usable.
+- **Status:** implemented; no Cloudflare deployment in this slice.
 
 ### M5c — Groups — **approved amendment**
 - **Scope:** private invitation-only Groups with persistent text, one Group
@@ -378,7 +381,7 @@ idle.
 | Window tabs or PiP orphan a session. | High | Tabs share one media session per window; PiP is a view over the existing stage; closing either follows the existing leave/stop path. |
 | Remote-control UI misrepresents revocation or held input. | Critical | Do not change the M5-verified teardown paths; mirror existing server events; release input on stop, expiry and disconnect. |
 | Windows lock rule is claimed but has no handler. | Critical | Keep it gated M9 and visibly unimplemented; never present "control ended" as lock enforcement until tested. |
-| FTS5 migration grows the database or slows startup. | Medium | Stage B only after approval; measured rebuild and startup; down migration; Stage A fallback. |
+| FTS5 migration grows the database or slows startup. | Medium | Bounded backfill and prefix queries; down migration; Stage A fallback; startup cost remains unmeasured on a 10k corpus. |
 | Groups schema loses or duplicates membership. | High | Additive tables behind a flag; up/down tests; backup before migration. |
 | Simulated prototype is mistaken for a working backend. | Medium | Every simulated surface is labelled; this review and the QA register keep the distinction. |
 
@@ -430,7 +433,7 @@ idle.
 ### Database migration and rollback
 
 - The approved additive migrations are Groups (M5c), Servers/Channels (M5d)
-  and the gated FTS5 index (M5b). Each needs an up migration, a down migration,
+  and the implemented FTS5 index (M5b). Each needs an up migration, a down migration,
   a backup and a tested data-preservation path.
 - No milestone mixes a visual change with a schema change.
 - If a migration fails or a budget is exceeded, the milestone is reverted; the UI
@@ -470,9 +473,9 @@ idle.
    rejected) and M0 records it. Until then, no implementation milestone starts.
 2. **Gate 2 — implementation start:** explicit approval of the roadmap. This
    review does **not** grant it.
-3. **Gate 3 — gated milestones:** M5b, M7 and M9 each need their own approval
-   before code, with tests and rollback. M5a, M5c and M5d are approved by their
-   amendments.
+3. **Gated milestones:** M7 and M9 each need their own approval before code,
+   with tests and rollback. M5a, M5b, M5c and M5d are approved by their
+   amendments and are implemented on `deepseek/redesign`.
 4. **Gate 4 — M10:** only measured, repeated verification can mark production
    behaviour; no prototype evidence substitutes for it.
 

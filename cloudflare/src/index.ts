@@ -47,6 +47,7 @@ import {
   isRoomMember,
   listMessages,
   makeInviteCode,
+  searchMessages,
   openConversation,
   orderedPair,
   rateLimited,
@@ -63,6 +64,7 @@ import {
   type UserRow,
 } from './db';
 import { fail, json, readJson, corsHeaders } from './http';
+import { SEARCH_QUERY_MAX_LENGTH, searchLimit } from '../../shared/search';
 import {
   authBurst,
   limitsFor,
@@ -154,6 +156,7 @@ async function capabilities(env: Env): Promise<ServerCapabilitiesView> {
       remoteControl: true,
       servers: true,
       groups: true,
+      search: true,
     },
     limits: {
       maxRoomMembers: limits.maxRoomMembers,
@@ -433,6 +436,9 @@ async function route(request: Request, env: Env, url: URL, origin: string | null
   }
   if (method === 'GET' && path === '/api/messages') {
     return messagesRoute(url, env, user, origin);
+  }
+  if (method === 'GET' && path === '/api/search') {
+    return searchRoute(url, env, user, origin);
   }
   if (method === 'POST' && path === '/api/friends') {
     return requestFriendRoute(request, env, user, origin);
@@ -1023,6 +1029,21 @@ async function deleteRoomRoute(
 }
 
 /* ---- messages ------------------------------------------------------------ */
+
+async function searchRoute(
+  url: URL,
+  env: Env,
+  user: PublicUser,
+  origin: string | null,
+): Promise<Response> {
+  const query = (url.searchParams.get('q') ?? '').trim();
+  if (!query) return fail('Enter a search term', 400, origin, 'invalid_input');
+  if (query.length > SEARCH_QUERY_MAX_LENGTH) {
+    return fail('Search term is too long', 400, origin, 'invalid_input');
+  }
+  const result = await searchMessages(env.DB, user.id, query, searchLimit(url.searchParams.get('limit')));
+  return json(result, 200, origin);
+}
 
 async function messagesRoute(
   url: URL,

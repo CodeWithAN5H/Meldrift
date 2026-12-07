@@ -88,7 +88,7 @@ session, and nothing marks itself connected to a server.
   `06-FEASIBILITY.md` §6 (M6, M7, M9 and the proposed extras) and need approval.
 - Search here was presentation only in Stage 6. The M5a in-memory conversation
   index is now implemented (`stage8/M5A-SEARCH-AMENDMENT.md`); the persistent
-  FTS5 index remains gated as M5b.
+  FTS5 index is now M5b, implemented with a migration and rollback.
 - The server workspace, overview and text channel captures were fixture-backed.
   The product Server surface is now backed by the approved M5d schema and API;
   see `stage8/M5D-SERVERS-AMENDMENT.md`. Replies shown in the text
