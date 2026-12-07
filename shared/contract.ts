@@ -64,10 +64,11 @@ import { PROTOCOL_VERSION } from './protocol';
        accepted friendship for DMs, current voice/stream/control role for
        every signal, and the socket that owns a membership for its state.
      - Presence is visible only to friends, people sharing a room, members of
-       the same server and members of the same Group. Server voice channels
+       the        same server and members of the same Group. Server voice channels
        require current server membership and `channels.kind = 'voice'`; they
-       remain voice-only. Group Voice may use the Room streaming and control
-       plane under the M5c amendment.
+       support voice and opt-in camera but no screenshare or remote control.
+       Group Voice may use the Room streaming and control plane under the M5c
+       amendment, alongside opt-in camera.
      - Room membership is capped by `limits.maxRoomMembers` (default 3,
        including the host) and that cap also bounds voice, spectators and
        control participants.

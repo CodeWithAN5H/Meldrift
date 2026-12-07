@@ -121,11 +121,11 @@
 
    | # | Question | Proposal | Why it needs approval |
    | --- | --- | --- | --- |
-   | 1 | Window tabs (multiple conversations in one window) | Adopt the strip as navigation; each tab is a saved route, not a separate process | New interaction model and new navigation state; the PDF does not describe tabs |
+   | 1 | Window tabs (multiple conversations in one window) | Approved as M11: adopt the strip as navigation; each tab is a saved route, not a separate process; closing a tab never leaves a session | New interaction model and new navigation state; not implemented yet |
    | 2 | Groups as a third conversation kind | Approved and implemented as M5c: invitation-only list inside Messages, with persistent text, one Group Voice room, screenshare and remote control (`stage8/M5C-GROUPS-AMENDMENT.md`) | Was backend work, not a restyle; delivered in its own approved milestone |
-   | 3 | Picture-in-picture stream window | Proposed second Tauri window, always-on-top, only while live; not implemented and excluded from the initial release unless approved (§6.5) | New window management and multi-window lifecycle |
-   | 4 | Games as a Rooms filter, not a rail destination | Keep Games as a filter, drop the separate Games rail item | Changes current navigation; the PDF treats games as a server activity |
-   | 5 | Camera video during voice | Add a video transceiver on voice peers for ≤3 cameras; separate gated milestone M7 with tests and rollback (§6.3) | The voice plane is audio-only today; this is a real media-plane addition, not presentation |
+   | 3 | Picture-in-picture stream window | Approved as M12: a real separate Tauri window, movable/resizable, optional always-on-top, only while live; closing it never stops the stream or leaves voice. Not implemented yet (§6.5) | New window management and multi-window lifecycle |
+   | 4 | Games as a Rooms filter, not a rail destination | **Approved 2026-12-07:** Games is a separate main navigation destination, not a Rooms filter | Navigation decision recorded; existing library stays the data source |
+   | 5 | Camera video during voice | **Approved and implemented as M7:** one video transceiver on each existing voice peer for ≤3 cameras, opt-in, Room/Group/Server Voice; tests and rollback in §6.3 | Real media-plane work; physical-camera verification is still pending |
    | 6 | Rejoin-voice prompt after restore | Restore the channel as text, offer a one-click “Rejoin voice” banner, never auto-join | Matches the PDF's strongest rule; the UI must not hide the channel |
    | 7 | Sidebar width persistence | Persist width per window state in local settings | Adds a local preference; harmless but new |
    | 8 | Search indexing | Stage A in-memory conversation index is approved and implemented as M5a (no migration; 200-result cap); Stage B SQLite FTS5 persistent index with schema migration, rebuild and rollback is approved and implemented (M5b) — see §6.2 | Stage B changes the database; migration and rollback are implemented |
@@ -194,21 +194,26 @@
      migration up/down and D1 local execution. Rollback: drop only the FTS table
      and keep Stage A/M5a usable. See `stage8/M5B-SEARCH-PERSISTENCE.md`.
 
-   ### 6.3 Camera in voice — media-plane plan (gated M7)
+   ### 6.3 Camera in voice — implemented M7 (2026-12-07)
 
-   - Add a video transceiver per voice peer; capture starts only on an explicit
-     camera toggle; tracks stop on leave, stop and revoke.
-   - Enforce ≤3 cameras; the fourth toggle shows “Camera calls support up to
-     three people” and stays off.
-   - No camera starts automatically; hidden tiles pause their sender.
-   - Tests: 2-peer loopback video, 3-peer cap, leave/stop track release, and
-     CPU/memory measurement against the `07` budgets.
-   - Rollback: a feature flag returns the audio-only voice plane.
+   - **Status:** implemented on `deepseek/redesign`. One video transceiver per
+     voice peer; capture starts only on an explicit camera toggle; tracks stop
+     on leave, stop and reconnect. Reconnect never re-enables the camera.
+   - The three-person voice cap is also the camera cap, so no fourth camera seat
+     or fourth-toggle path exists. Camera and screenshare are independent.
+   - Server Voice gains camera but still has no screenshare or remote control.
+     Group Voice retains screenshare and consent-based control.
+   - Tests: fake-capture lifecycle, video-transceiver/track replacement, camera
+     state on Bun/Cloudflare, opt-out and reconnect. CPU/memory has **not** been
+     measured; do not infer it from voice-only numbers.
+   - Rollback: remove the camera transceiver and `camera` protocol field; voice
+     returns to the existing audio plane.
 
-   ### 6.4 Windows lock — plan (gated M9)
+   ### 6.4 Windows lock — approved M9, not implemented
 
-   Today no lock/session notification is registered; the focus watchdog pauses
-   injection but does not revoke the grant.
+   No lock/session notification is registered yet; the focus watchdog pauses
+   injection but does not revoke the grant. The behavior below is approved for
+   M9 and must not be described as shipped.
 
    - Rust: register `WTSRegisterSessionNotification` on the target window and
      handle `WM_WTSSESSION_CHANGE` (lock/unlock); on lock revoke the control

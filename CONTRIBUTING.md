@@ -23,17 +23,20 @@ Confirmed in `README.md` and `docs/STATUS.md`:
 - The bundled local signalling server (Bun sidecar) and Remote server mode.
 - Real WebRTC voice, real game/window streaming, and host-approved remote
   keyboard/mouse control with handoff (M5).
-- The reliability/soak pass (M6) and the release pipeline (M7).
+- Persistent Groups and Server channels (M5c/M5d), and the M5a in-memory plus
+  M5b persistent FTS5 search.
+- The active-session UI (M6), opt-in camera in Room/Group/Server Voice (M7
+  camera amendment) and the release pipeline.
 
 Not built yet, and not to be described as working:
 
+- Physical-camera and two-machine video verification; camera capture is tested
+  with browser-simulated media only.
 - Gamepad forwarding and multiple simultaneous controllers.
-- Camera in voice (the voice plane is audio-only).
-- Window tabs, picture-in-picture and file transfer (proposed design only).
-- Groups backend, persistent search (FTS5) and Windows lock handling.
+- Window tabs (M11), native second-window PiP (M12) and file transfer (M13);
+  these are approved milestones, not shipped features.
+- Windows lock handling (M9).
 - Message editing.
-- The Obsidian Quiet redesign itself: it exists as a design package in
-  `design-concepts/`, not in `src/`.
 
 ## 2. Prerequisites
 
@@ -143,21 +146,25 @@ made, not only what changed.
 
 ## 7. Design work
 
-The redesign lives only in `design-concepts/`. It is a specification and a
-connected prototype, not production code.
+The design package lives in `design-concepts/`; production work lives in `src/`,
+`server/`, `cloudflare/` and `src-tauri/` on the approved branch.
 
 - Read `design-concepts/00-README.md` first, then
   `design-concepts/stage8/FINAL-REVIEW.md` for the consolidated decisions,
-  dependencies, roadmap and risks.
-- Approved: the Concept A "Obsidian Quiet" visual direction and the Stage 4/5
-  screens, as a design direction only.
-- Not approved: every decision listed in `FINAL-REVIEW.md` section C (window
-  tabs, PiP, file transfer, message editing, Groups backend, search FTS5,
-  camera-in-voice, Windows lock, Games placement, and the rest).
-- Do not begin implementation from the design package, and do not silently make a
-  product decision. Rooms remain provisional.
-- Do not modify `src/` or `src-tauri/` as part of a design change. Design
-  commits stay under `design-concepts/`.
+  dependencies, roadmap and risks, and
+  `design-concepts/stage8/M7-CAMERA-AND-PRODUCT-AMENDMENT.md` for the
+  2026-12-07 approvals.
+- Approved for implementation: Concept A "Obsidian Quiet", the M5a/M5b/M5c/M5d
+  amendments, the M6 active-session UI, M7 camera, M9 Windows lock, Games as a
+  separate destination, and M11/M12/M13 window tabs, PiP and file transfer.
+  Implementation status is recorded in `design-concepts/09-ROADMAP.md`; an
+  approved milestone is not a shipped feature.
+- Still proposed, not approved: message editing, recording, gamepad forwarding
+  and the rest of the remaining list in `FINAL-REVIEW.md` section C.
+- Do not silently make a product decision. Rooms remain provisional, and Servers,
+  Groups and Rooms stay distinct.
+- A design-only change stays under `design-concepts/`; a product change follows
+  the roadmap and includes tests. Do not create a second branch for one feature.
 - Screens in the prototype use fixture data and simulated actions; they are
   labelled as such and must not be presented as connected.
 

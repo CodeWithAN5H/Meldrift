@@ -200,7 +200,14 @@ export type ClientEvent =
   | { t: 'message.send'; clientId: string; scopeType: MessageScope; scopeId: string; body: string }
   | { t: 'voice.join'; roomId: string }
   | { t: 'voice.leave'; roomId: string }
-  | { t: 'voice.state'; roomId: string; muted: boolean; deafened: boolean; speaking: boolean }
+  | {
+      t: 'voice.state';
+      roomId: string;
+      muted: boolean;
+      deafened: boolean;
+      speaking: boolean;
+      camera: boolean;
+    }
   | VoiceSignalEvent
   | { t: 'stream.start'; roomId: string; mode: StreamMode; preset: StreamPreset }
   | { t: 'stream.stop'; roomId: string }
@@ -241,6 +248,7 @@ export type ServerEvent =
       muted: boolean;
       deafened: boolean;
       speaking: boolean;
+      camera: boolean;
     }
   | { t: 'voice.error'; roomId?: string; error: string }
   | VoiceServerSignalEvent
@@ -293,6 +301,8 @@ export interface VoiceParticipantView {
   muted: boolean;
   deafened: boolean;
   speaking: boolean;
+  /** Camera video is opt-in; this is the authenticated participant state. */
+  camera: boolean;
   joinedAt: number;
 }
 

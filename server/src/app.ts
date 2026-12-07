@@ -1560,7 +1560,7 @@ export class SignalingService {
     return this.isConversationMember(userId, scopeId);
   }
 
-  /** Membership for a stream/control scope; Server voice channels are voice-only. */
+  /** Membership for a stream/control scope; Server channels support voice/camera only. */
   private isMediaScopeMember(userId: string, scopeId: string): boolean {
     if (this.groupRow(scopeId)) return this.isGroupMember(userId, scopeId);
     if (this.channelRow(scopeId)) return false;
@@ -1848,7 +1848,7 @@ export class SignalingService {
     }
 
     const participant: VoiceParticipantView = existing
-      ? { ...existing.participant, joinedAt: existing.participant.joinedAt }
+      ? { ...existing.participant, camera: existing.participant.camera === true }
       : {
           userId,
           displayName: user.display_name,
@@ -1856,6 +1856,7 @@ export class SignalingService {
           muted: false,
           deafened: false,
           speaking: false,
+          camera: false,
           joinedAt: Date.now(),
         };
     members.set(userId, { participant, socketId: socket.data.socketId });
@@ -1910,6 +1911,7 @@ export class SignalingService {
       muted: event.muted === true,
       deafened: event.deafened === true,
       speaking: event.speaking === true,
+      camera: event.camera === true,
     };
     member.participant = participant;
     this.broadcastToVoiceScope(
@@ -1921,6 +1923,7 @@ export class SignalingService {
         muted: participant.muted,
         deafened: participant.deafened,
         speaking: participant.speaking,
+        camera: participant.camera,
       },
       participant.userId,
     );

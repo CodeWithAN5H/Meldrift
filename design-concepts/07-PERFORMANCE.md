@@ -78,7 +78,7 @@ compared with §2. They are not results.
 | Worst case (voice + stream + spectator) | 55.9% | **≤ 58.4%** | ~2.5 points; above that, the UI is costing encode headroom |
 | Viewer CPU (voice + stream) | 29.1% | **≤ 31%** | Decode plus a stats re-render at 1 Hz |
 | Memory in a streaming session | 639 MB | **≤ 679 MB total (+40 MB)** | The larger UI tree; the stage is the same `<video>` |
-| Camera-in-voice | not measured | separate budget after M7 | Not in the M6 baseline; do not infer it from voice-only numbers |
+| Camera-in-voice | not measured | evaluate with a physical camera before setting a budget | M7 is implemented but camera performance is not in the M6 baseline; do not infer it from voice-only numbers |
 | Frame time at rest | not measured | **≤ 2 ms** | A static UI should be essentially free |
 | Frame time with stage + chat | not measured | **≤ 4 ms** | Leaves ~29 fps encode unaffected |
 | Startup to interactive | not measured for the redesign | **≤ the current release's startup, +150 ms max** | Fonts load locally; no new blocking work |

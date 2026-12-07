@@ -116,6 +116,14 @@
   height: clamp(160px, 25vh, 260px);
 }
 
+.md-session__stage[data-camera-mode="stage"] .md-stage {
+  height: clamp(150px, 22vh, 230px);
+}
+
+.md-session__stage[data-camera-mode="stage"] .md-stage__center {
+  padding-block: 10px;
+}
+
 .md-session__roster {
   display: flex;
   align-items: center;
@@ -151,6 +159,21 @@
 }
 
 /* ---- People ------------------------------------------------------------- */
+
+.md-session__cameras {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-right: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--line-accent);
+  border-radius: var(--r-sm);
+  background: var(--accent-wash);
+  color: var(--accent-bright);
+  font-family: var(--font-mono);
+  font-size: 8px;
+}
 
 .md-sessionpeople {
   display: inline-flex;
@@ -293,6 +316,138 @@
   font-size: var(--fs-xs);
 }
 
+/* ---- Camera ------------------------------------------------------------- */
+
+.md-cameragrid {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  background: var(--surface-sunken);
+}
+
+.md-cameragrid[data-variant="stage"] {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-auto-rows: 1fr;
+  height: clamp(148px, 26vh, 300px);
+  padding: 8px;
+}
+
+.md-cameragrid[data-variant="stage"][data-count="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.md-cameragrid[data-variant="stage"][data-count="1"] .md-cameratile {
+  width: min(100%, 540px);
+  margin: 0 auto;
+}
+
+.md-cameragrid[data-variant="strip"] {
+  display: flex;
+  gap: 7px;
+  height: 94px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line-hairline);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.md-cameragrid[data-variant="strip"] .md-cameratile {
+  width: 154px;
+  flex: none;
+}
+
+.md-cameragrid[data-variant="server"] {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-auto-rows: auto;
+  align-content: start;
+  min-height: 100%;
+  padding: 14px;
+  overflow-y: auto;
+}
+
+.md-cameragrid[data-variant="server"] .md-cameratile {
+  aspect-ratio: 16 / 9;
+}
+
+.md-cameratile {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background:
+    radial-gradient(95% 120% at 50% 0%, var(--accent-wash), transparent 68%),
+    var(--surface-card);
+}
+
+.md-cameratile[data-speaking="true"] {
+  border-color: var(--line-accent);
+  box-shadow: inset 0 0 0 1px var(--line-accent);
+}
+
+.md-cameratile video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #08090c;
+}
+
+.md-cameratile__fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: var(--fs-micro);
+  color: var(--text-tertiary);
+}
+
+.md-cameratile__label {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 18px 8px 6px;
+  background: linear-gradient(transparent, rgb(5 6 9 / 82%));
+  pointer-events: none;
+}
+
+.md-cameratile__name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: #f4f5f8;
+}
+
+.md-cameratile__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: rgb(244 245 248 / 78%);
+}
+
+.md-voicetile__camera {
+  flex: none;
+  color: var(--accent-bright);
+}
+
 .md-sessionidle {
   display: flex;
   align-items: center;
@@ -373,6 +528,12 @@
   color: var(--accent-bright);
   border-color: var(--line-accent);
   background: var(--accent-wash);
+}
+
+.md-sessionctl__round:disabled,
+.md-sessiondock__round:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .md-sessionctl__divider {
@@ -548,6 +709,11 @@
   min-height: 0;
   overflow-y: auto;
   padding: 14px;
+}
+
+.md-voice-session__grid[data-camera="true"] {
+  display: block;
+  padding: 0;
 }
 
 .md-voice-session__empty {
@@ -891,6 +1057,10 @@
     display: none;
   }
 
+  .md-cameragrid[data-variant="stage"] {
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  }
+
   .md-sessionctl__note {
     max-width: 190px;
   }
@@ -937,6 +1107,24 @@
     grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
     padding: 11px;
   }
+
+  .md-voice-session__grid[data-camera="true"] {
+    padding: 0;
+  }
+
+  .md-cameragrid[data-variant="server"] {
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    padding: 11px;
+  }
+
+  .md-cameragrid[data-variant="stage"] {
+    height: clamp(140px, 24vh, 240px);
+    padding: 6px;
+  }
+
+  .md-session__stage[data-camera-mode="stage"] .md-stage {
+    height: clamp(142px, 21vh, 210px);
+  }
 }
 
 @media (max-width: 860px) {
@@ -962,6 +1150,23 @@
 
   .md-session__stage .md-stage {
     height: clamp(126px, 24vh, 190px);
+  }
+
+  .md-cameragrid[data-variant="stage"] {
+    height: clamp(118px, 22vh, 176px);
+  }
+
+  .md-cameragrid[data-variant="strip"] {
+    height: 78px;
+    padding: 4px 10px;
+  }
+
+  .md-cameragrid[data-variant="strip"] .md-cameratile {
+    width: 130px;
+  }
+
+  .md-session__stage[data-camera-mode="stage"] .md-stage {
+    height: 132px;
   }
 
   .md-session__stage .md-sessionidle {

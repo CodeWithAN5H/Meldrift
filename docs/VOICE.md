@@ -1,17 +1,30 @@
-# Voice (M3)
+# Voice and camera (M3, camera M7)
 
-Room voice is real WebRTC audio between signed-in Meldrift clients. The
-signaling service relays negotiation messages; audio travels peer-to-peer (or
-through a TURN relay you configure). Nothing in the UI simulates a participant,
-a level, a speaking state or a connection.
+Room voice, Group Voice and Server Voice are real WebRTC sessions between
+signed-in Meldrift clients. The signaling service relays negotiation messages;
+audio and camera video travel peer-to-peer (or through a TURN relay you
+configure). Nothing in the UI simulates a participant, a level, a speaking
+state, a camera frame or a connection.
+
+Camera is **opt-in and off by default**. Joining, reconnecting, restoring the
+app or changing devices never opens it. It shares each existing voice peer
+connection through one additional video transceiver; screensharing remains a
+separate video-only peer connection and the two do not stop each other.
+
+> Verification boundary: camera behavior has been exercised with deterministic
+> fake media and a browser-simulated device. A physical camera and a
+> multi-machine call have not been verified and must not be claimed. See
+> “Verified behaviour”.
 
 ## Architecture
 
 ```
 microphone ──getUserMedia──► gain ──► analyser (local meter, speaking)
                                  └──► MediaStreamDestination ──► Opus ──► DTLS-SRTP ──► peer
-peer ──DTLS-SRTP──► remote track ──► <audio> element (audible)
+camera ──getUserMedia({video})──► video transceiver (same peer connection) ──► H.264/VP8 ──► peer
+peer ──DTLS-SRTP──► remote audio track ──► <audio> element (audible)
                                 └──► analyser (remote speaking)
+peer ──DTLS-SRTP──► remote video track ──► camera tile only (no audio element, no meter)
 ```
 
 - **Stack:** WebView2 is Chromium, so it provides WebRTC, Opus, ICE, DTLS-SRTP,
@@ -20,8 +33,9 @@ peer ──DTLS-SRTP──► remote track ──► <audio> element (audible)
   audio-processing stack would add a second WebRTC implementation, native
   device hot-plug code and extra threads for no quality benefit.
 - **Topology:** full mesh, one `RTCPeerConnection` per remote participant, up to
-  **8 participants**. The server enforces the cap. Eight people is the practical
-  limit before an SFU is required.
+  **3 participants including the host**. The server enforces the same cap for
+  voice and camera, so a session cannot have more cameras than people in the
+  mesh. More people would require an SFU.
 - **Codec:** Opus, mono, 48 kHz. Sender `maxBitrate` is 48 kbps per stream and
   DTX is enabled, so silence costs almost nothing. Audio is not re-encoded by
   the app; Chromium's media pipeline does capture → encode → send and receive →
@@ -37,10 +51,24 @@ peer ──DTLS-SRTP──► remote track ──► <audio> element (audible)
   and a microphone `ended` event all stop capture and close peers. Rejoining
   creates a fresh capture stream and fresh connections; no duplicate microphone
   streams accumulate.
-- **Video coexistence (M4):** game streaming uses separate video-only peer
-  connections and never adds a video transceiver to a voice connection. Starting,
-  stopping or switching a stream does not renegotiate voice; spectators do not
-  need to be in the voice channel. See `docs/STREAMING.md`.
+- **Camera lifecycle:** `CameraEngine` opens video-only `getUserMedia` on an
+  explicit camera toggle and never as part of join. The track is attached with
+  `replaceTrack` to the reserved video sender, so toggling it does not
+  renegotiate microphone audio or a screen stream. Stop, leave, socket loss and
+  reconnect all stop the camera; the next join advertises `camera:false` and the
+  user must turn it on again. Permission denial, a missing/busy/unplugged camera
+  and a camera track ending leave it off with a real error message, never a
+  placeholder preview.
+- **Camera UI:** camera tiles are labelled “Camera”, not “LIVE”, and are
+  rendered apart from the stream stage. Room and Group show a camera stage when
+  nobody is sharing, and a compact camera strip under a live stream. Server
+  Voice shows camera tiles with no stage, screenshare or remote control. At most
+  three camera tiles exist by construction.
+- **Screenshare coexistence (M4):** game streaming uses separate video-only
+  peer connections and does not reuse the voice peer's camera transceiver.
+  Starting, stopping or switching a stream does not renegotiate voice, camera or
+  audio; spectators do not need to be in the voice channel. See
+  `docs/STREAMING.md`.
 
 ## Signaling flow
 
@@ -51,7 +79,7 @@ All voice messages use the authenticated WebSocket (`/ws?token=…`) defined in
 | --- | --- | --- |
 | client → server | `voice.join { roomId }` | Join the room's voice channel |
 | client → server | `voice.leave { roomId }` | Leave it |
-| client → server | `voice.state { muted, deafened, speaking }` | Broadcast state changes |
+| client → server | `voice.state { muted, deafened, speaking, camera }` | Broadcast state changes; camera is independent |
 | client → server | `voice.offer { roomId, to, sdp }` | Offer to one voice participant |
 | client → server | `voice.answer { roomId, to, sdp }` | Answer one participant |
 | client → server | `voice.ice { roomId, to, candidate }` | Trickle ICE candidate |
@@ -85,9 +113,15 @@ Server-side rules for every signal:
    channel leaves the previous one.
 8. Voice membership is in-memory and disappears when the socket closes. It is
    separate from persistent room membership.
+9. Camera state is authenticated participant state. The Bun service keeps it in
+   memory; the Cloudflare adapter persists it with the voice roster so a Durable
+   Object eviction does not invent a camera-on participant.
+
+Both adapters default camera to `false` and accept only `event.camera === true`
+as on. A client that omits the field is treated as camera-off.
 
 The service never decrypts or carries media. SDP contains connection metadata,
-not audio.
+not audio or video.
 
 ## ICE configuration (STUN/TURN)
 
@@ -189,10 +223,17 @@ direct P2P, the signaling service costs almost nothing beyond the SQLite host.
 - WebView2 shows its microphone permission prompt on the first join. Allowing it
   grants the WebView2 profile access; denying it is reported as a real capture
   error and voice is not joined.
+- The camera permission prompt appears only after the user presses the camera
+  button. Denying it leaves voice connected and the camera off.
 - WebView2 uses the Windows default communications device unless a device is
   selected. Device removal fires `devicechange`; Meldrift falls back to the
   default microphone and says so, and a running capture ending leaves voice
   rather than pretending to transmit.
+- There is no camera device picker yet: the platform default camera is used.
+  Unplugging it ends the track and turns the camera off. Selecting a specific
+  camera is future work.
+- Windows lock handling (stop camera/screenshare/control, keep voice audio)
+  is approved for M9 but **not implemented**. Do not claim lock-safe capture.
 - Output selection uses `HTMLAudioElement.setSinkId` when WebView2 supports it.
 - The app can be minimised while in voice; audio continues because capture and
   playback live in Chromium's media pipeline, not in React.
@@ -214,15 +255,41 @@ WebView2 profiles and app-data folders) against a local signaling server:
   both rejoined and audio resumed.
 
 Automated coverage lives in `server/test/voice.test.ts` (authorization,
-routing, limits, cleanup) and `tests/voice.test.ts` (ICE parsing, speaking
-hysteresis, mesh offers, buffering, cleanup, deafen/volume).
+routing, limits, cleanup, camera state), `cloudflare/test/durable.test.ts`
+(Cloudflare camera state and roster restoration), `tests/voice.test.ts` (ICE
+parsing, speaking hysteresis, mesh offers, video transceiver/track replacement,
+buffering, cleanup, deafen/volume) and `tests/camera.test.ts` (opt-in capture,
+late permission results, unplugged tracks, errors).
+
+## M7 camera verification
+
+Performed in this slice:
+
+- deterministic browser-simulated media and fake `getUserMedia` tests for
+  opt-in, stop, permission denial, missing camera, unplugged track and a late
+  capture result;
+- server and Cloudflare tests for default-off camera, independent camera/mute
+  state and persisted roster;
+- headless Chrome layouts using the production stores and synthetic canvas
+  streams at 1920×1080, 1280×720, 1024×768 and 940×620.
+
+Not performed:
+
+- a physical camera or real WebRTC video between two machines;
+- a real camera alongside a real screenshare and real remote control;
+- Windows lock behavior (M9).
+
+The synthetic stream proves layout and store state, not camera hardware. Treat
+physical-camera support as implemented but not hardware-verified until the
+manual two-machine checklist is run.
 
 ## Known limitations
 
-- Mesh only, eight people, no SFU.
+- Mesh only, three people including the host, no SFU.
 - No bundled TURN; strict NATs require your own relay.
+- No camera device picker; the platform default camera is used.
 - No per-participant volume, recording, spatial audio, or manual Opus tuning.
 - Speaking detection is threshold-based, not voice-activity ML.
 - Push-to-talk requires window focus.
-- Two-machine, real-microphone listening has not been performed; see
-  `docs/STATUS.md`.
+- Two-machine, real-microphone and real-camera verification has not been
+  performed; see `docs/STATUS.md`.

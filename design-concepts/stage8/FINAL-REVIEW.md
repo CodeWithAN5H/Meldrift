@@ -4,6 +4,11 @@
 implementation was started, no `src/` or `src-tauri/` file was changed by
 Stage 8, and no milestone was authorised by this review.**
 
+> **Amended 2026-12-07:** the user approved the decisions in section C through
+> `M7-CAMERA-AND-PRODUCT-AMENDMENT.md`. The Stage 8 review remains the historical
+> baseline; implementation status now lives in `09-ROADMAP.md`. An approved row
+> below is not a claim that the feature shipped.
+
 - Date: 2026-12-04
 - Baseline: Stage 7 commit `2095337` (`feat(design): complete Stage 7 prototype
   validation`), branch `main`
@@ -44,9 +49,9 @@ They are listed separately so they are never mistaken for approvals.
 | --- | --- | --- |
 | The stream viewer cap is **one host + two viewers, host not counted**. | `STREAM_MAX_VIEWERS = ROOM_MAX_MEMBERS - 1 = 2`, `maxStreamViewers = min(2, members - 1)`; `stage6/AUDIT.md` §5. | `docs/ARCHITECTURE.md` "capped at four", `docs/STREAMING.md` and `docs/STATUS.md` are stale; M0 fixes **documentation only**. No server constant changes. |
 | A group is **3 people including the host**, enforced on membership. | `README.md` "What works today"; server enforcement. | Voice, spectators and control inherit the same limit. |
-| **Groups, the M5a session search index, tab state, a second window, transfer code and a Windows lock handler were absent from the audited baseline.** | `06-FEASIBILITY.md` §§5–6; `stage7/VALIDATION.md` §6; M5a/M5c amendments. | Groups and M5a search are now implemented; the rest remain proposed or gated, never described as shipped. |
+| **Groups, the M5a session search index, tab state, a second window, transfer code and a Windows lock handler were absent from the audited baseline.** | `06-FEASIBILITY.md` §§5–6; `stage7/VALIDATION.md` §6; M5a/M5c amendments. | Groups, M5a/M5b search and M7 camera are implemented; tabs (M11), PiP (M12), transfer (M13) and Windows lock (M9) remain approved but unimplemented, never described as shipped. |
 | **No font file is tracked or present under `src/design/`**. | `06-FEASIBILITY.md` §4; `01-DESIGN-SYSTEM.md` §3.1. | Local WOFF2 bundling is M1 work, not an existing capability. |
-| Voice is **audio-only** today; camera is not implemented. | `README.md`; `docs/VOICE.md`; `06-FEASIBILITY.md` §2. | Camera screens in the prototype are presentation only. |
+| At the Stage 8 baseline voice was **audio-only** and camera was not implemented. | `README.md`; `docs/VOICE.md`; `06-FEASIBILITY.md` §2. | Historical fact. The 2026-12-07 M7 amendment now implements opt-in camera; prototype camera screens remain presentation only. |
 | The prototype is **static fixture data with simulated actions**. | `stage6/README.md` §3; `stage7/VALIDATION.md` §9. | No screen, state or interaction in the package is production-verified. |
 
 ---
@@ -64,25 +69,28 @@ Rooms provisional does not expand its scope to channels, membership or history.
 
 ---
 
-## C. Decisions requiring user approval
+## C. Decisions and their approval status
 
-Each row is **proposed, not applied**. Nothing below is implemented, and the
-design does not choose on the user's behalf.
+Rows C1, C2, C3, C7, C8, C9 and C12 were approved on 2026-12-07 by
+`M7-CAMERA-AND-PRODUCT-AMENDMENT.md`. The approval covers implementation; it
+does not make an unimplemented feature shipped. The remaining rows retain their
+original gate. Each row keeps the original proposal so the decision is not
+silently rewritten.
 
 | # | Decision | Proposal in the package | Why it needs approval | Gate / fallback if rejected |
 | --- | --- | --- | --- | --- |
-| C1 | **Window tabs vs a single window** | A tab strip of open windows/routes, each tab a saved route; `Ctrl W` closes a tab and confirms when a call or stream runs in it. | New navigation model and window lifecycle; the PDF does not describe tabs, and the app is single-window today (`06` §5.1). | Gate: product decision. If rejected, navigation stays hash-routed through the rail; the prototype's tab strip is presentation only. |
-| C2 | **Separate-window picture-in-picture** | A second always-on-top Tauri window while a stream is live, resizable, showing the stage only. | New multi-window lifecycle; no second window exists (`06` §5.3, §6.5). | Gate: product + engineering. If rejected, the pop-out stays an in-window layout mode; PiP is dropped. |
-| C3 | **File-transfer scope** | Attachment cards with real size/speed, pause/resume, failure reasons; **no application-level size cap**. | No transfer code exists; needs peer protocol, disk handling and failure UX; the PDF forbids an arbitrary app cap (`06` §6.5). | Gate: product. If rejected, attachments remain proposed-only and the initial release has no transfer surface. |
+| C1 | **Window tabs vs a single window** | A tab strip of open windows/routes, each tab a saved route; `Ctrl W` closes a tab and confirms when a call or stream runs in it. | New navigation model and window lifecycle; the PDF does not describe tabs, and the app is single-window today (`06` §5.1). | **Approved 2026-12-07** — milestone M11. If removed later, navigation stays hash-routed through the rail; closing a tab must still never leave a session. |
+| C2 | **Separate-window picture-in-picture** | A second always-on-top Tauri window while a stream is live, resizable, showing the stage only. | New multi-window lifecycle; no second window exists (`06` §5.3, §6.5). | **Approved 2026-12-07** — milestone M12, as a real second Tauri window. If removed later, the pop-out stays an in-window layout mode. |
+| C3 | **File-transfer scope** | Attachment cards with real size/speed, pause/resume, failure reasons; **no application-level size cap**. | No transfer code exists; needs peer protocol, disk handling and failure UX; the PDF forbids an arbitrary app cap (`06` §6.5). | **Approved 2026-12-07** — milestone M13, P2P first in all four conversation scopes. |
 | C4 | **Message editing and the `Up` shortcut** | `Up` in an empty composer edits the last sent message; edited messages show "(edited)". | No edit support is evidenced; the shortcut is deliberately unbound until the backend supports edit (`04-KEYBOARD-SHORTCUTS.md`; `08-QA-CHECKLIST.md` §10 #7). | Gate: backend + product. If rejected, `Up` stays unassigned and the prototype keeps the edit affordance disabled. |
 | C5 | **Groups backend model** | Approved as M5c: invitation-only groups inside Messages with `groups`, `group_members`, hashed `group_invites`, group messages and Group Voice. | The amendment records ownership, single-use invites and the shared message store. | Implemented on `deepseek/redesign`; see `M5C-GROUPS-AMENDMENT.md`. |
 | C6 | **Search persistence: in-memory (Stage A) vs SQLite FTS5 (Stage B)** | Stage A is approved and implemented as M5a: a bounded per-session index over DMs, Groups, Server text channels and Rooms, with 200 returned rows and no migration. Stage B is also approved and implemented as M5b: persistent `messages_fts` with backfill, triggers and a down migration. | Stage B changes the database; the migration and rollback are documented in `06` §6.2. | Implemented: `M5A-SEARCH-AMENDMENT.md` and `M5B-SEARCH-PERSISTENCE.md`. Stage A remains the offline fallback. |
-| C7 | **Camera in voice** | A video transceiver per voice peer, capture only on an explicit toggle, at most 3 cameras, 4th toggle shows "Camera calls support up to three people"; gated M7. | The voice plane is audio-only; this is real media-plane work, not presentation (`06` §6.3). | Gate: engineering + product. If rejected, voice stays audio-only and the UI shows audio-only tiles; the gap is documented. |
-| C8 | **Windows lock handling** | Register `WTSRegisterSessionNotification`, handle `WM_WTSSESSION_CHANGE`; on lock revoke the control grant, release held input and stop camera capture, while audio continues; gated M9. | No lock/session notification is registered today, so the PDF's lock rule is **not implemented and unverified** (`06` §6.4). | Gate: engineering + product (audio behaviour on lock needs a decision). If rejected, the rule stays documented as a known limitation and is never claimed. |
-| C9 | **Games placement: rail destination vs Rooms filter** | Games becomes a filter inside Rooms plus a Home card that reads the existing game library; no separate rail item. | Changes current navigation and needs confirmation that the existing library stays the source (`06` §5.4). | Gate: product. If rejected, Games returns as a rail destination; the data source is unchanged either way. |
+| C7 | **Camera in voice** | A video transceiver per voice peer, capture only on an explicit toggle, at most 3 cameras. The 3-person voice cap means no fourth camera seat exists. | The voice plane was audio-only before M7; this is real media-plane work, not presentation (`06` §6.3). | **Approved 2026-12-07 and implemented as M7** — Room, Group and Server Voice, opt-in and off by default, at most three cameras, camera and screenshare independent. Physical-device verification is reported separately. |
+| C8 | **Windows lock handling** | Register `WTSRegisterSessionNotification`, handle `WM_WTSSESSION_CHANGE`; on lock revoke the control grant, release held input and stop camera capture, while audio continues; gated M9. | No lock/session notification is registered today, so the PDF's lock rule is **not implemented and unverified** (`06` §6.4). | **Approved 2026-12-07** — milestone M9. On lock revoke control, release held input, stop camera and screenshare capture, and make voice-audio behavior explicit. Not implemented yet; never claimed before verification. |
+| C9 | **Games placement: rail destination vs Rooms filter** | Games becomes a filter inside Rooms plus a Home card that reads the existing game library; no separate rail item. | Changes current navigation and needs confirmation that the existing library stays the source (`06` §5.4). | **Approved 2026-12-07** — Games is a separate main navigation destination, backed by the existing library. The proposal above is superseded. |
 | C10 | **Rejoin-voice prompt after restore** | Restore the channel **as text**, show a quiet one-click "Rejoin Gaming · voice" banner; never auto-join. | New prompt state; it matches the PDF's strongest rule but still needs sign-off on the exact behaviour (`06` §5.6). | Gate: product. If rejected, restore shows the channel with no prompt and the user joins from the channel; auto-join stays forbidden. |
 | C11 | **Sidebar width persistence** | Remember the sidebar width (204–320px) per window state in local settings, double-click restores 232px. | Adds a local preference and a resize interaction (`06` §5.7). | Gate: product. If rejected, the sidebar stays fixed at 232px. |
-| C12 | **Leave trigger** | Add a Leave action in the server header; today the Leave dialog is reachable only by URL, which Stage 7 records as a prototype gap. | Whether the confirmation is reachable from the UI at all is a product decision (`stage7/VALIDATION.md` §6, §8). | Gate: product. If rejected, the dialog stays route-only and the gap is reported, not hidden. |
+| C12 | **Leave trigger** | Add a Leave action in the server header; today the Leave dialog is reachable only by URL, which Stage 7 records as a prototype gap. | Whether the confirmation is reachable from the UI at all is a product decision (`stage7/VALIDATION.md` §6, §8). | **Approved 2026-12-07** as part of the leave guarantees; tab changes and PiP close never count as leaving. |
 | C13 | **Light theme** | The token set is dark-only for the initial release. | A Windows light-theme user is a real audience; the package must not silently exclude them (`08-QA-CHECKLIST.md` §10 #8). | Gate: product. If required, it is a separate token/theme milestone, not a half-migrated palette. |
 | C14 | **Release-level: self-hosted TURN verification and installer signing** | TURN endpoints are configurable but not verified in M6; release builds are unsigned until a certificate is configured. | These are release decisions with security and distribution impact (`08-QA-CHECKLIST.md` §10 #9–#10). | Gate: release. Neither is required to start the visual milestones, and neither may be claimed as done. |
 
@@ -133,11 +141,14 @@ Order and dependencies:
 | 7 | M5a | Client index | M5 | **Implemented** — approved search amendment |
 | 8 | M5b | Database | M5a | **Implemented** — approved persistent FTS5 amendment |
 | 9 | M5c | Backend | M3, M4 | **Implemented** — approved Groups amendment |
-| 10 | M6 | Presentation | M3, M5 | Ready after package approval; high risk; PiP decision |
-| 11 | M7 | Media plane | M6 | **Gated** — camera `06` §6.3 |
-| 12 | M8 | Presentation | M4–M7 | Ready after package approval; pre-existing uncommitted work must be inspected first |
-| 13 | M9 | Rust / media | M6 | **Gated** — Windows lock `06` §6.4 |
-| 14 | M10 | All | All | Final gate — verification only |
+| 10 | M6 | Presentation | M3, M5 | **Implemented** — active-session UI |
+| 11 | M7 | Media plane | M6 | **Implemented** — approved camera amendment |
+| 12 | M8 | Presentation | M4–M7 | Ready; responsive/accessibility verification |
+| 13 | M9 | Rust / media | M6, M7 | Approved — Windows lock, not implemented |
+| 14 | M11 | Presentation/state | M6, M8 | Approved — window tabs, not implemented |
+| 15 | M12 | Multi-window | M7, M8, M11 | Approved — PiP, not implemented |
+| 16 | M13 | Protocol/storage/UI | M5b, M5c, M5d, M8 | Approved — file transfer, not implemented |
+| 17 | M10 | All | All | Final gate — re-run after M11–M13 |
 
 Per milestone:
 
@@ -470,12 +481,11 @@ idle.
 ## Readiness gates and verdict
 
 1. **Gate 1 — decision record:** the user decides C1–C14 (approved, deferred or
-   rejected) and M0 records it. Until then, no implementation milestone starts.
-2. **Gate 2 — implementation start:** explicit approval of the roadmap. This
-   review does **not** grant it.
-3. **Gated milestones:** M7 and M9 each need their own approval before code,
-   with tests and rollback. M5a, M5b, M5c and M5d are approved by their
-   amendments and are implemented on `deepseek/redesign`.
+   rejected). The 2026-12-07 amendment approved C1, C2, C3, C7, C8, C9 and C12.
+2. **Gate 2 — implementation start:** explicit approval of the roadmap. The
+   approved milestones are being delivered on `deepseek/redesign`.
+3. **Milestone status:** M5a/M5b/M5c/M5d, M6 and M7 camera are implemented;
+   M9 lock, M11 tabs, M12 PiP and M13 transfer are approved but not implemented.
 4. **Gate 4 — M10:** only measured, repeated verification can mark production
    behaviour; no prototype evidence substitutes for it.
 

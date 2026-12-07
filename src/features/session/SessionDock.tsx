@@ -10,6 +10,8 @@ import {
   MonitorUp,
   PhoneOff,
   Radio,
+  Video,
+  VideoOff,
   VolumeX,
 } from 'lucide-react';
 import { sessionDestination, sessionOwnsView } from '@/lib/session/route';
@@ -36,9 +38,12 @@ export function SessionDock({ view }: { view: View }) {
   const voiceStatus = useVoiceRoom((state) => state.status);
   const muted = useVoiceRoom((state) => state.muted);
   const deafened = useVoiceRoom((state) => state.deafened);
+  const cameraEnabled = useVoiceRoom((state) => state.cameraEnabled);
+  const cameraStarting = useVoiceRoom((state) => state.cameraStarting);
   const peers = useVoiceRoom((state) => Object.keys(state.participants).length);
   const toggleMuted = useVoiceRoom((state) => state.toggleMuted);
   const toggleDeafened = useVoiceRoom((state) => state.toggleDeafened);
+  const toggleCamera = useVoiceRoom((state) => state.toggleCamera);
   const leaveVoice = useVoiceRoom((state) => state.leave);
 
   const streamId = useStreamRoom((state) => state.roomId);
@@ -139,6 +144,19 @@ export function SessionDock({ view }: { view: View }) {
             onClick={toggleDeafened}
           >
             {deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
+          </button>
+          <button
+            type="button"
+            className="md-sessiondock__round"
+            data-active={cameraEnabled}
+            aria-label={cameraEnabled ? 'Turn camera off' : 'Turn camera on'}
+            aria-pressed={cameraEnabled}
+            aria-busy={cameraStarting}
+            disabled={cameraStarting}
+            title={cameraEnabled ? 'Turn camera off' : 'Turn camera on (off by default)'}
+            onClick={() => void toggleCamera()}
+          >
+            {cameraEnabled ? <Video size={15} /> : <VideoOff size={15} />}
           </button>
         </>
       ) : (

@@ -4,6 +4,13 @@ This roadmap starts **only after explicit approval of this design package**. It
 does not touch production code before then. Each milestone is small, keeps the
 application working, is tested, and is separately revertible.
 
+**Amended 2026-12-07.** The approved product decisions now include camera in
+Room, Group and Server Voice (M7); Windows lock behavior (M9); Games as a
+separate main destination; window tabs (M11); separate-window PiP (M12); file
+transfer (M13); and the leave guarantees recorded in
+`stage8/M7-CAMERA-AND-PRODUCT-AMENDMENT.md`. These are approved milestones, not
+proposed extras. Nothing below claims M11–M13 are implemented.
+
 Approval of this roadmap means: (1) the visual direction is accepted, (2) the
 product decisions marked "proposed" in `06-FEASIBILITY.md` §5 are decided, and
 (3) the viewer-cap contradiction is resolved (code already says two viewers,
@@ -14,9 +21,9 @@ change:
 
 | Class | Milestones | What changes |
 | --- | --- | --- |
-| Presentation | M1–M4, M5 (UI), M6 (UI), M8, M10 | Tokens, layout, components, states |
-| Backend / database / index | M0 (docs), M5a, M5b, M5c, M5d | Protocol, API, schema, query; M5a/M5b/M5c/M5d approved and implemented |
-| Media plane / Rust | M7 (camera), M9 (Windows lock) | WebRTC video, Windows session handling; each gated and measured |
+| Presentation | M1–M4, M5 (UI), M6 (UI), M8, M11 (tabs), M12 (PiP), M10 | Tokens, layout, components, states, multi-window surfaces |
+| Backend / database / index | M0 (docs), M5a, M5b, M5c, M5d, M13 (transfers) | Protocol, API, schema, query, transfer storage; M5a–M5d implemented |
+| Media plane / Rust | M7 (camera), M9 (Windows lock) | WebRTC video, Windows session handling; measured and revertible |
 
 ## Rules for every milestone
 
@@ -44,10 +51,11 @@ build against a stale doc.
   fix the docs only and do not change the server constant.
 - Fix `docs/ARCHITECTURE.md`'s "capped at four" video viewers to the decided
   cap.
-- Record the decisions from `06-FEASIBILITY.md` §5 in a short `docs` note:
-  window tabs, Groups model (with the §6.1 plan), PiP, Games placement, camera
-  in voice (gated M7), Windows lock (gated M9), search Stage A/B and file
-  transfer (proposed only). Mark each as approved, deferred or rejected.
+- The decisions from `06-FEASIBILITY.md` §5 are now recorded in
+  `stage8/M7-CAMERA-AND-PRODUCT-AMENDMENT.md`: window tabs (M11), Groups (M5c,
+  implemented), PiP (M12), Games placement, camera in voice (M7, implemented),
+  Windows lock (M9, approved), search (M5a/M5b, implemented) and file transfer
+  (M13).
 - Update `00-README.md` statuses so no deliverable is marked complete before it
   exists.
 
@@ -211,12 +219,12 @@ is unchanged.
 **Goal:** restyle (not rebuild) the voice, streaming and remote surfaces and show
 every state the existing planes publish.
 
-- Voice channel + voice tiles. Camera tiles are **not** part of M6: they are the
-  gated media milestone M7. Without M7 the UI shows audio-only tiles and the gap
-  is documented.
+- Voice channel + voice tiles. Camera tiles are **not** part of M6: they are
+  the separate media milestone M7, now implemented. Before M7 the UI showed
+  audio-only tiles and documented the gap.
 - Stream stage, stats (1 Hz), pop-out/PiP per decision, start/pause/end states.
 - Remote request card, countdown, active bar, key chips, revoked/locked states.
-- No file transfer card in M6: transfers are proposed only (`06` §6.5).
+- No file transfer card in M6: transfers are M13 (`06` §6.5).
 
 **Files:** `src/features/room` voice/stream/remote surfaces, presentation
 helpers (`src/lib/stream/presentation.ts` if it exists), Rust untouched.
@@ -228,16 +236,30 @@ only ones).
 **Risk:** a high-risk milestone; do not change media logic. If a state needs
 new backend data, stop and report it rather than simulating in the product.
 
-### M7 — Camera in voice (gated, media plane)
+### M7 — Camera in voice (approved, media plane)
 
-**Goal:** the §6.3 plan only if approved: a video transceiver per voice peer,
-≤3 cameras, explicit toggles, capture cleanup.
-**Files:** `src/lib/voice`, `src/lib/voice/session.ts`, the voice tile component.
-**Tests:** 2-peer loopback video, 3-peer cap, leave/stop track release; measure
-CPU/memory against `07` budgets (not in the M6 baseline).
-**Exit:** camera works, or the flag stays off and the UI remains audio-only.
-**Rollback:** feature flag returns the audio-only plane.
-**Risk:** CPU while encoding; largest media risk in the package.
+**Goal:** opt-in camera in Room Voice, Group Voice and Server Voice. Camera is
+off by default, independent of screenshare, and carried on a video transceiver
+of the existing per-peer connection. No second peer connection and no SFU.
+**Approval:** `stage8/M7-CAMERA-AND-PRODUCT-AMENDMENT.md` explicitly supersedes
+the M5c “Group video deferred” sentence and its “no camera tiles” wording. Group
+video is M7 camera, not a separate Group-call product.
+**Files:** `src/lib/camera.ts`, `src/lib/voice/session.ts`, `src/state/voiceRoom.ts`,
+shared protocol, Bun/Cloudflare voice state, session tiles and CSS.
+**Tests:** opt-in/opt-out, denied and missing device, camera plus voice, camera
+plus screenshare, participant state propagation, reconnect leaves camera off,
+leave/stop track release, Group screenshare/control regression, Server Voice has
+camera but no screenshare or control. CPU/memory is not claimed from synthetic
+media; measure it only with a physical camera and a real call.
+**Exit:** at most three cameras per voice session, no silent activation, the
+camera track is released on leave and reconnect, and audio/stream/control paths
+remain unchanged. Physical-camera verification is reported separately from
+browser-simulated media.
+**Status:** implemented on `deepseek/redesign`; hardware verification pending.
+**Rollback:** remove the camera video transceiver and protocol field; voice
+returns to the existing audio plane.
+**Risk:** CPU while encoding and camera-privacy handling; largest media risk in
+the package.
 
 ### M8 — Responsive and scaling
 
@@ -254,11 +276,12 @@ measurement; no horizontal scrollbar check.
 **Exit:** every screen has a real 1280 reference and the minimum layout works.
 **Risk:** a shrunk 1920 layout passing by eye; measure the panel widths.
 
-### M9 — Windows lock handling (gated, Rust)
+### M9 — Windows lock handling (approved behavior, Rust)
 
-**Goal:** the §6.4 plan only if approved: register
-`WTSRegisterSessionNotification`, handle `WM_WTSSESSION_CHANGE`, revoke the
-control grant, release input and stop camera capture on lock.
+**Goal:** register `WTSRegisterSessionNotification` and handle
+`WM_WTSSESSION_CHANGE`. On lock: revoke the control grant, release held input,
+stop camera and screenshare capture, and keep voice audio behavior explicit and
+safe. Never silently restore control, camera or capture on unlock.
 **Files:** `src-tauri/src/control.rs`, `src-tauri/src/lib.rs`.
 **Tests:** lock/unlock on Windows 11, grant revoked, input released, no silent
 restore; manual two-PC check.
@@ -266,7 +289,63 @@ restore; manual two-PC check.
 known limitation (never claimed).
 **Rollback:** remove the handler; the gap is reported again.
 
-### M10 — Verification (performance, accessibility, cross-PC)
+### M11 — Window tabs (approved, presentation + navigation state)
+
+**Goal:** multiple open destinations in a tab strip, each with persistent
+navigation state restored after restart. Recently closed tabs are retained where
+practical. Closing a tab must not disconnect voice, stop hosting/viewing or
+revoke a valid control grant; only an explicit Leave does that.
+**Depends on:** M6 (session ownership), M8 (compact layout).
+**Files:** `src/state/ui.ts`, shell/tab components, persisted local settings,
+route restoration.
+**Tests:** open/switch/close/restore, restart restoration, recently closed,
+duplicate destination rules, active session survives tab close/switch, explicit
+Leave still revokes control and disconnects voice.
+**Exit:** every destination can be a tab, restore is honest (never auto-joins
+voice), and session ownership remains store-driven.
+**Rollback:** feature flag or revert to the single-route shell; sessions and
+messages are untouched.
+**Risk:** route persistence and session teardown are easy to conflate; tests
+must prove closing a tab is not leaving.
+
+### M12 — Picture-in-picture (approved, separate window)
+
+**Goal:** a separate movable and resizable Tauri window for the live stream,
+with optional always-on-top. The stage remains visible while navigating other
+destinations. Closing PiP must not stop the stream, leave voice or revoke
+control.
+**Depends on:** M7 (camera stage coexist), M11 (multi-window/tab lifecycle), M8.
+**Files:** Tauri window creation/permissions, a PiP entry point, synchronized
+stream/session state, window lifecycle and restore settings.
+**Tests:** open/close/move/resize, always-on-top, navigate away and return,
+close PiP leaves session connected, main-window close ends it normally,
+multi-monitor/DPI checks.
+**Exit:** PiP is a real second window, not an in-window imitation; native window
+verification is reported separately from browser preview.
+**Rollback:** remove the second-window path; the in-window stage remains.
+**Risk:** multi-window state and OS lifecycle; no fake overlay substitute.
+
+### M13 — File transfer (approved, P2P first)
+
+**Goal:** file transfer in DMs, Groups, Server Text channels and Rooms. P2P first
+with no mandatory paid hosting, real progress, pause/resume/failure states,
+interrupted-transfer handling and recipient safety (explicit accept, type/size
+inspection, no auto-open).
+**Depends on:** M5b/M5c/M5d (conversation scopes), M8 (transfer cards), storage
+policy for interrupted files.
+**Files:** shared transfer protocol, WebRTC data channels, server relay metadata
+only, workspace/storage, transfer UI in each conversation scope.
+**Tests:** each scope, accept/reject, progress, pause/resume, disconnect and
+restart recovery, checksum/size handling, malicious filename/type handling,
+concurrent transfers and cleanup of temporary files.
+**Exit:** no arbitrary app-level size cap, no mandatory paid service, and the
+failure path explains what happened. TURN/relay dependency is documented where
+P2P cannot connect.
+**Rollback:** disable the transfer entry points; message history is untouched.
+**Risk:** disk usage, NAT failures and unsafe attachments; do not claim a
+transfer completed until the recipient verifies it.
+
+### M10 — Final verification (performance, accessibility, cross-PC)
 
 **Goal:** prove the redesign, with the same honesty as `M6_VERIFICATION.md`.
 
@@ -277,8 +356,8 @@ known limitation (never claimed).
   from the prototype.
 - Repeat the manual cross-PC checklist in `docs/M6_VERIFICATION.md` on the
   redesigned UI (or state clearly that it was not repeated).
-- Re-run the gated milestones' tests (M7, M9) or state clearly that
-  they were not run because they are not approved.
+- Re-run the affected milestone tests (M7 camera, M9 lock once implemented,
+  M11–M13 once implemented) or state clearly what was not run.
 - Update `00-README.md` statuses and add the verification record.
 
 **Files:** `docs/` verification note, `design-concepts/00-README.md`.
@@ -303,18 +382,21 @@ either within budget or the deviation is documented.
 | 8 | M5b search FTS5 | Database | M5a | Approved; implemented |
 | 9 | M5c Groups | Backend | M3, M4 | Approved amendment; implemented |
 | 10 | M6 voice/stream/remote UI | Presentation | M3, M5 | PiP |
-| 11 | M7 camera in voice | Media plane | M6 | Camera §6.3 |
+| 11 | M7 camera in voice | Media plane | M6 | Approved; implemented; hardware verification pending |
 | 12 | M8 responsive | Presentation | M4–M7 | — |
-| 13 | M9 Windows lock | Rust / media | M6 | Lock behaviour §6.4 |
-| 14 | M10 verification | All | All | — |
+| 13 | M9 Windows lock | Rust / media | M6, M7 | Approved lock behavior |
+| 14 | M11 window tabs | Presentation/state | M6, M8 | Approved |
+| 15 | M12 picture-in-picture | Multi-window | M7, M8, M11 | Approved |
+| 16 | M13 file transfer | Protocol/storage/UI | M5b, M5c, M5d, M8 | Approved |
+| 17 | M10 final verification | All | All | — |
 
 **Not in any milestone** (deliberately): message editing, stream recording, a
 second simultaneous controller, gamepad forwarding, macOS/Linux input, a light
-theme, a new app name/icon (temporary placeholders stay), server-side TLS,
-installer signing, window tabs, picture-in-picture and file transfer. The last
-three are proposed-only presentation extras (`06` §6.5) and need explicit
-approval before they get a milestone. Each is a product decision or a release concern, not this
-redesign.
+theme, a new app name/icon (temporary placeholders stay), server-side TLS and
+installer signing. Window tabs, picture-in-picture and file transfer are **no
+longer** on this list: they are approved milestones M11–M13 above. Servers,
+Groups and Rooms remain three distinct concepts and no milestone may collapse
+them into one another.
 
 ## Testing strategy per milestone
 
@@ -322,7 +404,9 @@ redesign.
 - Focused unit tests for logic the milestone changes (sidebar state, restore
   defaults, search indexing, dialog focus, DND filters).
 - Migration tests for M5b/M5c: up, down, rebuild and data preservation.
-- Media tests in M7/M9: loopback video, camera cap, lock/unlock, input release.
+- Media tests in M7/M9: camera lifecycle, video-transceiver/track replacement,
+  camera cap, lock/unlock and input release. Distinguish fake media from a
+  physical camera and a real second machine.
 - One manual smoke path per changed screen at 1920 and 1280.
 - No broad end-to-end suite as a substitute for the smoke path; no claim of
   cross-PC verification from a loopback run.
@@ -338,12 +422,12 @@ tests. A reverted gate must leave the UI honest, not half-enabled.
 ## Architecture evaluation
 
 Keeping Tauri 2, React, WebView2/WebRTC and SQLite is the default. Changes are
-proposed only where evidence shows a missing capability: Windows lock handling
-(no notification exists), camera video (the voice plane is audio-only), Groups
-(no model exists) and persistent search (no index exists). Each is isolated,
-gated, tested and revertible; none replaces a working system. If a future
-measurement shows a change is not justified, the milestone is dropped rather than
-forced.
+made only where evidence shows a missing capability: Windows lock handling (no
+notification exists), camera video (added as one transceiver to the existing
+voice peer, now implemented), Groups (implemented) and persistent search
+(implemented). Each is isolated, tested and revertible; none replaces a working
+system. If a future measurement shows a change is not justified, the milestone is
+dropped rather than forced.
 
 ## Definition of done for the overall redesign
 
@@ -354,9 +438,10 @@ forced.
 5. `08-QA-CHECKLIST.md` is fully checked or has documented exceptions.
 6. Performance and accessibility are measured, within budget or documented.
 7. Nothing from the PDF's non-negotiables is violated; every decision is
-   recorded, and unimplemented rules (Windows lock, camera) are reported as gaps,
-   not claimed.
+   recorded, and unimplemented rules (Windows lock M9, tabs M11, PiP M12,
+   transfers M13) are reported as gaps, not claimed. Camera hardware is reported
+   separately from simulated media.
 8. Verification levels are explicit: captured, visually inspected, interactively
    tested, production-verified; no gated milestone is claimed from the prototype.
-8. The final report states what was done, what changed, what remains and the
+9. The final report states what was done, what changed, what remains and the
    risks — without claiming unverified success.

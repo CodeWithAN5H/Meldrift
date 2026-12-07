@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { ClientEvent, ServerEvent, VoiceParticipantView } from '@shared/protocol';
 import { describeMediaError, listAudioInputs, voiceEngine } from '@/lib/voice';
+import { cameraEngine, describeCameraError, listVideoInputs } from '@/lib/camera';
 import { VoiceMesh } from '@/lib/voice/session';
 import {
   deriveVoiceStatus,
@@ -43,11 +44,21 @@ interface VoiceRoomState {
   muted: boolean;
   deafened: boolean;
   speaking: boolean;
+  /** Camera is opt-in and starts false on every join and reconnect. */
+  cameraEnabled: boolean;
+  cameraStarting: boolean;
+  cameraError: string | null;
+  localCameraStream: MediaStream | null;
+  remoteCameras: Record<string, MediaStream>;
   participants: Record<string, VoicePeer>;
   join: (roomId: string, name?: string) => Promise<void>;
   leave: (reason?: string) => void;
   toggleMuted: () => void;
   toggleDeafened: () => void;
+  toggleCamera: () => Promise<void>;
+  startCamera: () => Promise<void>;
+  stopCamera: (reason?: string | null) => void;
+  handleCameraDeviceChange: () => Promise<void>;
   /** Called by the push-to-talk binding: true means the mic may transmit. */
   applyTransmit: (live: boolean) => void;
   handleEvent: (event: ServerEvent) => void;
@@ -93,6 +104,7 @@ function sendState(force = false): void {
     muted: state.muted,
     deafened: state.deafened,
     speaking: state.speaking && !state.muted,
+    camera: state.cameraEnabled,
   });
 }
 
@@ -177,6 +189,14 @@ function buildMesh(): VoiceMesh {
         });
       }
     },
+    localCameraTrack: () => cameraEngine.videoTrack,
+    onRemoteVideo: (userId, stream) => {
+      const current = useVoiceRoom.getState().remoteCameras;
+      const next = { ...current };
+      if (stream) next[userId] = stream;
+      else delete next[userId];
+      useVoiceRoom.setState({ remoteCameras: next });
+    },
     onAudioError: (message) => {
       useUi.getState().pushToast(message, 'error');
     },
@@ -216,6 +236,8 @@ function teardown(reason: string | null): void {
   levelUnsubscribe = null;
   localSpeaking = false;
   stopCapture();
+  cameraEngine.onTrackEnded = null;
+  cameraEngine.stop();
   lastStateSent = 0;
   useVoiceRoom.setState({
     roomId: null,
@@ -225,6 +247,11 @@ function teardown(reason: string | null): void {
     joining: false,
     error: reason,
     speaking: false,
+    cameraEnabled: false,
+    cameraStarting: false,
+    cameraError: null,
+    localCameraStream: null,
+    remoteCameras: {},
     participants: {},
   });
 }
@@ -239,6 +266,11 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
   muted: false,
   deafened: false,
   speaking: false,
+  cameraEnabled: false,
+  cameraStarting: false,
+  cameraError: null,
+  localCameraStream: null,
+  remoteCameras: {},
   participants: {},
 
   join: async (roomId, channelName) => {
@@ -272,6 +304,11 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       error: null,
       participants: {},
       speaking: false,
+      cameraEnabled: false,
+      cameraStarting: false,
+      cameraError: null,
+      localCameraStream: null,
+      remoteCameras: {},
     });
     joined = false;
 
@@ -330,6 +367,92 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
     sendState(true);
   },
 
+  toggleCamera: async () => {
+    if (get().cameraEnabled) {
+      get().stopCamera();
+      return;
+    }
+    await get().startCamera();
+  },
+
+  startCamera: async () => {
+    const state = get();
+    if (!state.roomId || !joined) {
+      useUi.getState().pushToast('Join voice before turning on the camera', 'info');
+      return;
+    }
+    if (state.cameraEnabled || state.cameraStarting) return;
+
+    cameraEngine.onTrackEnded = () => {
+      const current = useVoiceRoom.getState();
+      if (!current.cameraEnabled) return;
+      current.stopCamera('The camera was disconnected');
+      useUi.getState().pushToast('Camera disconnected', 'error');
+    };
+    const generation = voiceGeneration;
+    set({ cameraStarting: true, cameraError: null });
+    try {
+      const stream = await cameraEngine.start();
+      // A leave or newer join owns the state now; never clear its camera state
+      // or install a track belonging to the abandoned session.
+      if (generation !== voiceGeneration) return;
+      if (!stream || !joined) {
+        cameraEngine.stop();
+        set({ cameraStarting: false });
+        return;
+      }
+      const track = stream.getVideoTracks()[0] ?? null;
+      if (!track) throw new DOMException('No camera track was produced', 'NotFoundError');
+      mesh?.replaceCameraTrack(track);
+      set({
+        cameraEnabled: true,
+        cameraStarting: false,
+        cameraError: null,
+        localCameraStream: stream,
+      });
+      sendState(true);
+    } catch (error) {
+      if (generation !== voiceGeneration) return;
+      const message = describeCameraError(error);
+      cameraEngine.stop();
+      mesh?.replaceCameraTrack(null);
+      set({
+        cameraEnabled: false,
+        cameraStarting: false,
+        localCameraStream: null,
+        cameraError: message,
+      });
+      sendState(true);
+      useUi.getState().pushToast(message, 'error');
+    }
+  },
+
+  stopCamera: (reason = null) => {
+    const state = get();
+    const wasOn = state.cameraEnabled || state.cameraStarting || Boolean(cameraEngine.videoTrack);
+    cameraEngine.onTrackEnded = null;
+    cameraEngine.stop();
+    mesh?.replaceCameraTrack(null);
+    set({
+      cameraEnabled: false,
+      cameraStarting: false,
+      localCameraStream: null,
+      cameraError: reason,
+    });
+    if (wasOn && joined) sendState(true);
+  },
+
+  handleCameraDeviceChange: async () => {
+    const state = get();
+    if (!state.cameraEnabled || !state.roomId) return;
+    const inputs = await listVideoInputs().catch(() => []);
+    const track = cameraEngine.videoTrack;
+    if (!track || track.readyState === 'ended' || inputs.length === 0) {
+      get().stopCamera('The camera was disconnected');
+      useUi.getState().pushToast('Camera disconnected — choose a new device', 'error');
+    }
+  },
+
   applyTransmit: (live) => {
     voiceEngine.setMuted(!live);
     const wasMuted = get().muted;
@@ -359,7 +482,13 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
         }
         set({ participants });
         // The acknowledgement is the authoritative roster: peers for people
-        // who left while this socket was down must not survive it.
+        // who left while this socket was down must not survive it. Keep only
+        // video streams whose participant still advertises an active camera.
+        const remoteCameras: Record<string, MediaStream> = {};
+        for (const [userId, stream] of Object.entries(get().remoteCameras)) {
+          if (participants[userId]) remoteCameras[userId] = stream;
+        }
+        set({ remoteCameras });
         mesh?.retain(Object.keys(participants));
         refreshStatus();
         sendState(true);
@@ -386,6 +515,8 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
           // name we already hold means the previous media session is gone. Drop
           // the old peer and let the new offer create a fresh connection.
           mesh?.resetPeer(event.participant.userId);
+          const remoteCameras = { ...state.remoteCameras };
+          delete remoteCameras[event.participant.userId];
           set({
             participants: {
               ...state.participants,
@@ -395,6 +526,7 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
                 audible: false,
               },
             },
+            remoteCameras,
           });
           refreshStatus();
           return;
@@ -417,7 +549,9 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
         mesh?.closePeer(event.userId);
         const next = { ...get().participants };
         delete next[event.userId];
-        set({ participants: next });
+        const remoteCameras = { ...get().remoteCameras };
+        delete remoteCameras[event.userId];
+        set({ participants: next, remoteCameras });
         refreshStatus();
         return;
       }
@@ -426,6 +560,9 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
         const state = get();
         const participant = state.participants[event.userId];
         if (!participant) return;
+        // Keep the receiver's stream when a camera turns off: replaceTrack(null)
+        // reuses the same receiver track, so deleting it here would leave the
+        // next camera-on state showing a permanent "connecting" placeholder.
         set({
           participants: {
             ...state.participants,
@@ -434,6 +571,7 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
               muted: event.muted,
               deafened: event.deafened,
               speaking: event.speaking,
+              camera: event.camera,
             },
           },
         });
@@ -493,6 +631,11 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       return;
     }
     if (joined || state.joining) {
+      // Camera is sensitive and never survives a reconnect implicitly. Stop it
+      // before dropping membership; rejoin will advertise camera:false.
+      if (state.cameraEnabled || state.cameraStarting) {
+        get().stopCamera('Camera turned off while reconnecting');
+      }
       // The socket is gone, so the server has already dropped voice membership;
       // keep the peers (media may survive briefly) and rejoin when it returns.
       joined = false;
@@ -512,6 +655,7 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       settings.micDeviceId === 'default' ||
       inputs.some((device) => device.deviceId === settings.micDeviceId);
 
+    void get().handleCameraDeviceChange();
     if (selectedExists) return;
 
     useUi.getState().pushToast('Microphone changed — switching to the default device', 'info');

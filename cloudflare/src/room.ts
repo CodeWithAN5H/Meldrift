@@ -271,7 +271,7 @@ export class RoomHub implements DurableObject {
     await sendToSessions(this.env, audience, event, excludeUserId);
   }
 
-  /** True for a Room member or a current Group member; channels stay voice-only. */
+  /** True for a Room member or a current Group member; channels have no stream/control. */
   private async isMediaMember(userId: string): Promise<boolean> {
     const id = this.roomId();
     if (await groupById(this.env.DB, id)) return isGroupMember(this.env.DB, id, userId);
@@ -549,7 +549,7 @@ export class RoomHub implements DurableObject {
     }
 
     const participant: VoiceParticipantView = existing
-      ? existing.participant
+      ? { ...existing.participant, camera: existing.participant.camera === true }
       : {
           userId: actor.userId,
           displayName: actor.displayName,
@@ -557,6 +557,7 @@ export class RoomHub implements DurableObject {
           muted: false,
           deafened: false,
           speaking: false,
+          camera: false,
           joinedAt: Date.now(),
         };
 
@@ -606,6 +607,7 @@ export class RoomHub implements DurableObject {
       muted: event.muted === true,
       deafened: event.deafened === true,
       speaking: event.speaking === true,
+      camera: event.camera === true,
     };
     await this.broadcast({
       t: 'voice.participant.state',
@@ -614,6 +616,7 @@ export class RoomHub implements DurableObject {
       muted: member.participant.muted,
       deafened: member.participant.deafened,
       speaking: member.participant.speaking,
+      camera: member.participant.camera,
     });
     await this.persist();
   }

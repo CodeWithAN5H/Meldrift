@@ -188,7 +188,7 @@ Each row states where the design shows the rule and where it is enforced.
 | --- | --- | --- | --- | --- |
 | 1 | Never auto-join voice on restore | Restore reopens text; a “Rejoin voice” banner | No client action calls join on start | [x] shown; not production-verified |
 | 2 | Mic starts muted, camera off | Voice tile shows muted mic; camera off placeholder | Join defaults | [x] shown; not production-verified |
-| 3 | Camera calls ≤ 3 participants | Camera grid labelled “Up to 3” / notice at the 4th | **Not implemented** (voice is audio-only; gated M7) | [ ] |
+| 3 | Camera calls ≤ 3 participants | Camera grid; the 3-person voice cap means no fourth camera seat exists | **Implemented** (M7): one camera per voice seat, opt-in. Hardware verification pending | [ ] |
 | 4 | Audio-only capacity performance-dependent | “Voice is full” state, not a fixed number | Server configurable capacity | [x] shown; not production-verified |
 | 5 | One remote controller at a time | Only one active controller shown; request while another is rejected | Server single grant | [x] shown; not production-verified |
 | 6 | Explicit approval + instant revoke | Request card with Approve, red active bar with Stop | Server grant/revoke | [x] shown; not production-verified |
@@ -203,9 +203,10 @@ Each row states where the design shows the rule and where it is enforced.
 | 15 | Avoid unnecessary complexity/overhead | No blur/glow/pulse; budgets in `07-…` | Budgets | [x] shown; not production-verified |
 
 A design can show a rule but only the implementation enforces it: this table is
-evidence of intent, not proof of enforcement. Camera (row 3) and Windows lock
-(row 9) are **not implemented**; file transfer (row 13) is proposed only. M10
-re-checks enforcement with tests, per gated milestone.
+evidence of intent, not proof of enforcement. Camera (row 3) is implemented but
+not hardware-verified; Windows lock (row 9) is approved but **not implemented**;
+file transfer (row 13) is approved as M13 but **not implemented**. M10 re-checks
+enforcement with tests.
 
 ## 9. Prototype honesty
 
@@ -222,19 +223,19 @@ re-checks enforcement with tests, per gated milestone.
 | # | Decision | Owner | Status |
 | --- | --- | --- | --- |
 | 1 | Viewer cap: two vs four | Product + docs | **Resolved**: one host + two viewers (host not counted); code constant is 2; stale docs fixed in M0 |
-| 2 | Window tabs | Product | Proposed; needs approval |
+| 2 | Window tabs | Product | Approved as M11; not implemented |
 | 3 | Groups model (new entity vs flagged room membership) | Architecture + product | Approved and implemented as M5c; see `stage8/M5C-GROUPS-AMENDMENT.md` |
-| 4 | Picture-in-picture window | Product + engineering | Proposed; needs approval; excluded from initial release (`06` §6.5) |
-| 5 | Games as rail item vs Rooms filter | Product | Proposed; needs approval |
-| 6 | Camera in voice (video transceiver) | Engineering | Needs approval; real media-plane work, gated M7 (`06` §6.3) |
+| 4 | Picture-in-picture window | Product + engineering | Approved as M12 (real second Tauri window); not implemented (`06` §6.5) |
+| 5 | Games as rail item vs Rooms filter | Product | Approved: Games is a separate main navigation destination |
+| 6 | Camera in voice (video transceiver) | Engineering | Approved and implemented as M7; physical-camera verification pending (`06` §6.3) |
 | 7 | Message editing (`Up` shortcut) | Product | Unbound until the backend supports edit |
 | 8 | Light theme | Product | Out of scope for the initial release |
 | 9 | Self-hosted TURN verification | Engineering | Open; not verified in M6 |
 | 10 | Installer signing | Release | Open; not verified |
-| 11 | Windows lock handler (WTS session notification) | Engineering | **Not implemented**; gated M9 (`06` §6.4); needs approval |
+| 11 | Windows lock handler (WTS session notification) | Engineering | Approved as M9; **not implemented** yet (`06` §6.4) |
 | 12 | Search: in-memory (M5a) and FTS5 migration (M5b) | Product + engineering | Both approved and implemented; M5a remains the offline fallback |
-| 13 | File transfer | Product + engineering | Proposed only; no code; excluded unless approved |
-| 14 | Camera performance measurement | Engineering | Not in the M6 baseline; measure in M7 |
+| 13 | File transfer | Product + engineering | Approved as M13; no code yet |
+| 14 | Camera performance measurement | Engineering | Not measured; M7 is implemented but hardware/CPU measurement is pending. Do not infer it from voice-only numbers |
 | 15 | Font bundling | Engineering | Verified absent from the repo; M1 work |
 
 No item is silently decided by the design. Items 2–5 remain optional; 3, 6, 8, 10

@@ -7,15 +7,15 @@ dock behaviour and the platform limits that remain.
 
 ## Surface ownership
 
-| Destination | Session surface | Screen sharing | Remote control |
-| --- | --- | --- | --- |
-| Room (`kind: room`) | `ActiveSession` (`kind="room"`) | Yes, via `StreamStage` | Yes |
-| Group (`kind: messages` with `groupId`) | `ActiveSession` (`kind="group"`) | Yes, via `StreamStage` | Yes |
-| Server voice channel (`kind: server`) | `ServerVoiceSession` | Never | Never |
+| Destination | Session surface | Camera | Screen sharing | Remote control |
+| --- | --- | --- | --- | --- |
+| Room (`kind: room`) | `ActiveSession` (`kind="room"`) | Opt-in, off by default | Yes, via `StreamStage` | Yes |
+| Group (`kind: messages` with `groupId`) | `ActiveSession` (`kind="group"`) | Opt-in, off by default | Yes, via `StreamStage` | Yes |
+| Server voice channel (`kind: server`) | `ServerVoiceSession` | Opt-in, off by default | Never | Never |
 
-`ActiveSession` owns the full microphone, deafen, leave and remote-control
-toolbar. `ServerVoiceSession` reuses the voice roster, tiles and controls but
-never imports `StreamStage` or `ControlPanel`.
+`ActiveSession` owns the full microphone, camera, deafen, leave and
+remote-control toolbar. `ServerVoiceSession` reuses the voice roster, camera
+tiles and controls but never imports `StreamStage` or `ControlPanel`.
 
 The legacy global `VoiceDock`, the sidebar `VoiceCard` and their CSS were
 deleted. Nothing hides an unused copy of the dock: the component no longer
@@ -30,8 +30,8 @@ exists in the render path.
    navigation (`src/lib/session/route.ts`).
 3. If the current view owns that scope, the dock renders nothing. The full
    surface is the only control set.
-4. If the user has navigated away, the dock renders with mute, deafen, Return
-   and Leave. The server voice variant never exposes sharing.
+4. If the user has navigated away, the dock renders with mute, camera, deafen,
+   Return and Leave. The server voice variant never exposes sharing.
 5. Hide collapses the dock to a mini restore pill. It does not call `leave()` and
    does not stop streaming or control.
 6. Leave is an explicit action in the dock; it is never caused by the dock
@@ -51,28 +51,35 @@ bottom action bar. Server Voice uses participant tiles and a channel detail rail
 without a stage. Controls meet a 30px compact target inside the session and a
 28px target in the floating dock; the full session is usable down to 940×620.
 
+Camera is a distinct plane in the same visual language. Room and Group show a
+camera grid above the stage when nobody is sharing; with a live stream they show
+a compact camera strip below the stage so the screenshare keeps the large area.
+Server Voice renders camera tiles in its participant grid. Tiles are labelled
+“Camera”, never “LIVE”, and the local camera starts off after every join or
+reconnect. Camera tiles use `object-fit: cover` and honest fallback text
+(“Camera connecting…” / “Camera off”). Screen sharing remains on `StreamStage`
+and remote control remains in `ControlPanel`; neither is merged into camera.
+
 ## Tabs and picture-in-picture
 
-Meldrift is currently a single Tauri window. There is no native tab container
-inside the app and no Picture-in-Picture surface: the webview does not expose a
-reliable PiP path for a local capture stream, and a fake overlay that merely
-redrew a second control strip would misrepresent which surface owns the session.
+Window tabs (M11) and a real second-window Picture-in-Picture surface (M12) are
+approved but **not implemented**. Meldrift is currently a single Tauri window.
+The compact dock is a routed control bar, not a tab container and not PiP.
 
-M6 therefore makes the session store, not the route, the source of truth. The
-compact dock can be shown from any route, and the stream and control stores stay
-mounted at the app root. A future native tabs or PiP milestone can render the
-same session state in another window or tab without changing the protocol. Until
-that exists, the compact dock is the only secondary surface. It is not tabs and
-it is not PiP; it is a routed control bar.
+M6 makes the session store, not the route, the source of truth so the approved
+milestones can render the same session in a tab or another window without
+changing the protocol. Until they exist, the compact dock is the only secondary
+surface. Closing a tab or PiP must never leave voice or stop a stream when those
+surfaces are added.
 
 ## Verification
 
 Automated:
 
 - `bun run typecheck` — clean.
-- `bun run test` — 163 tests across 17 files, including the new
-  `tests/session-routing.test.ts` cases for Room, Group and Server destination
-  ownership.
+- `bun run test` — the full frontend suite, including
+  `tests/session-routing.test.ts` for Room, Group and Server destination
+  ownership and the M7 voice/camera suites.
 - `bun run build` — production Vite build succeeds.
 
 Headless Chrome verification against the running Vite app used the production
@@ -91,6 +98,19 @@ returned the dock; mute toggled and restored; Return restored the Room view whil
 keeping the voice room, stream host state and stream room; no legacy dock
 returned. These are layout and route-state checks, not a new media test.
 
+### M7 camera pass
+
+The camera pass used the production voice store with synthetic canvas streams
+and a browser-simulated camera. It did not create a real camera capture or a
+real two-peer video call. It checked: camera defaults off, explicit on/off,
+camera alongside voice, camera alongside a live screenshare stage, Group
+screenshare/control chrome still present, Server Voice camera tiles with no
+stage or control, and camera-off after reconnect. Layouts were captured at
+1920×1080, 1280×720, 1024×768 and 940×620. See `verify-screens/m7-*`.
+
+A physical camera, a two-machine call and Windows lock behavior remain
+unverified; M9 lock handling is not implemented.
+
 A full Room session was also inspected at 940×620 after the reduced-height
 rules: the stage, roster, controls, chat history and composer all remained
 visible without overlapping.
@@ -102,12 +122,12 @@ Screenshots: `verify-screens/m6-1920-room-stream.png`,
 
 ## Remaining limits
 
-- Real two-client audio/video was not re-run for this UI pass. The media code was
-  not rewritten, but the screenshots use a synthetic canvas stream.
+- Real two-client audio/video was not re-run for this UI pass. The screenshots
+  use synthetic canvas streams; physical camera/WebRTC video is unverified.
 - Group screenshare and control now enter the group's media scope. Starting a
   real screenshare still requires a signed-in group member, a live signaling
   connection and the normal capture picker.
 - Remote control remains consent-based, host-approved and single-controller.
   The M5 watchdog, focus-loss pause, emergency stop and held-input cleanup are
   unchanged.
-- There are no native tabs or PiP, as described above.
+- Native tabs (M11) and PiP (M12) are approved but not implemented.

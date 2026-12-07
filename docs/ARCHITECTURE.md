@@ -1,9 +1,10 @@
 # Meldrift architecture
 
-Status: `0.7.0-alpha.1` (M0–M7 complete: foundation, permanent UI, the M2
-networking foundation, M3 real-time voice, M4 game streaming, M5 remote control
-with player handoff, the M6 reliability and verification pass, and the P0 local
-signaling deployment fix).
+Status: `0.7.1-alpha.1` (foundation, permanent UI, the networking foundation,
+real-time voice and the M7 opt-in camera amendment, game streaming, remote
+control with player handoff, the active-session UI, the reliability and
+verification pass, the signed-release pipeline and the P0 local signaling
+deployment fix).
 
 ## Stack decisions
 
@@ -17,7 +18,8 @@ signaling deployment fix).
 | Persistence | **SQLite via rusqlite (bundled)** | Real relational data, WAL for non-blocking reads, no external database. |
 | Networking | **Provider-independent server contract** | `shared/contract.ts` + `shared/protocol.ts` define what any backend must do. Two adapters implement it: **Bun + bun:sqlite + WebSocket** (one compiled binary, bundled local Tauri sidecar or self-hosted HTTPS/WSS) and **Cloudflare Workers + one Durable Object + D1** (`cloudflare/`). The client only speaks the contract, so switching providers needs no client change. See `docs/SERVER_CONTRACT.md`. |
 | Voice | **WebRTC in WebView2 (Chromium)** | A maintained WebRTC stack with Opus, ICE, DTLS-SRTP, echo cancellation (AEC3), noise suppression and gain control already inside the WebView2 runtime. No extra native audio/WebRTC dependency, no second process, and the same code path on every Windows machine. See `docs/VOICE.md` for why not `webrtc-rs` + a native audio stack. |
-| Video capture | **WebView2 `getDisplayMedia` (Windows Graphics Capture)** | Chromium's supported Win32 capture path, no full-resolution frame copies over IPC and no second capture/WebRTC stack. The same picker provides window and display sources. See `docs/STREAMING.md`. |
+| Camera capture | **WebView2 `getUserMedia({video})` on the existing voice peer** | One additional video transceiver per voice peer; no second peer connection, SFU or paid media service. Opt-in only and stopped on leave, socket loss and reconnect. See `docs/VOICE.md`. |
+| Video capture (screenshare) | **WebView2 `getDisplayMedia` (Windows Graphics Capture)** | Chromium's supported Win32 capture path, no full-resolution frame copies over IPC and no second capture/WebRTC stack. The same picker provides window and display sources. See `docs/STREAMING.md`. |
 | Video transport | **WebRTC video-only peer connections, host → viewer mesh** | Reuses the WebView2 codec and ICE stack while keeping voice SDP independent. One connection per viewer, capped at four because the host uploads each encoded stream itself. |
 | Remote input | **WebRTC data channel + Win32 `SendInput`** | Input needs a reliable, ordered, low-latency path that does not touch the signaling server. A dedicated SCTP data channel beside the existing WebRTC peers reuses ICE/DTLS; Rust injects with the supported Win32 API. See `docs/REMOTE_CONTROL.md`. |
 | Tests | **Vitest** + Rust `#[cfg(test)]` | Fast unit/integration coverage on both sides of the IPC boundary. |
@@ -88,8 +90,9 @@ src/
   lib/net/map.ts           Pure wire ↔ UI mapping, message merging
   lib/net/hub.ts           Remote adapter seam used by the workspace store
   lib/voice.ts             Microphone capture graph + analyser metering
+  lib/camera.ts            Opt-in camera capture, track lifecycle and errors
   lib/voice/model.ts       ICE parsing, speaking hysteresis, status derivation
-  lib/voice/session.ts     WebRTC mesh: offers, answers, ICE, restart, cleanup
+  lib/voice/session.ts     WebRTC mesh: offers, answers, ICE, camera transceiver, restart, cleanup
   lib/voice/transport.ts   Signaling seam installed by the network store
   lib/stream/model.ts      Capture bounds/presets, adaptive encoder, stats, errors
   lib/stream/session.ts    Host/viewer video peer connections
@@ -103,7 +106,7 @@ src/
   state/network.ts         Session, connection status, presence, requests
   state/ui.ts              Navigation, modals, toasts (never persisted)
   state/voice.ts           Capture state machine
-  state/voiceRoom.ts       Voice session, participants, mute/deafen/PTT
+  state/voiceRoom.ts       Voice session, participants, mute/deafen/PTT, camera lifecycle
   design/                  Tokens, base layer, primitives CSS
   components/              Button, Avatar, Modal, VirtualList, Menu, …
   app/                     Shell grid, title bar, rail, toasts, shortcuts
@@ -209,10 +212,19 @@ peer → RTCPeerConnection → <audio> element + analyser (remote speaking level
   real `RTCPeerConnection.connectionState`; `connected` requires all peers
   connected. Remote speaking comes from an analyser on the received audio with
   hysteresis, never from a timer or a random value.
-- **Cleanup.** Leaving, switching rooms, signing out, closing the window and a
-  microphone `ended` event all stop capture, close every peer connection, stop
-  remote audio elements and send `voice.leave`. All peer objects are recreated
-  on join, so repeated joins cannot accumulate connections.
+- **Camera.** M7 adds one `video` transceiver (`sendrecv`) to each existing
+  voice peer. The opt-in camera track is attached with `replaceTrack`; turning it
+  off replaces it with `null`, so the microphone sender and any screenshare peer
+  are untouched. The remote video track is routed to a camera tile, never to the
+  audio element or speaking analyser. `voice.state` carries `camera`, and both
+  adapters default it to false. Joining, reconnecting and socket loss stop the
+  camera; the user must enable it again. Camera tiles are separate from the
+  screenshare stage and use “Camera” labels.
+- **Cleanup.** Leaving, switching rooms, signing out, closing the window, a
+  microphone `ended` event and a camera `ended` event all stop the affected
+  capture; leave/reconnect also close every peer connection, stop remote audio
+  elements and send `voice.leave`. All peer objects are recreated on join, so
+  repeated joins cannot accumulate connections.
 
 ## Persistence schema
 
@@ -304,6 +316,11 @@ Input forwarding exists only inside an explicit host grant:
   displays, but protected content and some exclusive-fullscreen surfaces cannot
   be captured. A future native capture path would trade that compatibility for
   codec and latency control; it is not needed for the current viewer caps.
+- **Camera hardware is not yet physically verified.** The media plane, camera
+  transceiver replacement and fake-capture lifecycle are tested, and layouts are
+  checked with synthetic streams. A physical camera and a two-machine video call
+  remain in the manual checklist; Windows lock handling is M9 and not
+  implemented.
 - **Input injection vs. elevated games.** A non-elevated app cannot inject into an
   elevated process. This is a Windows limitation to document, not bypass.
 - **Anti-cheat titles** may block synthetic input; Meldrift will state that

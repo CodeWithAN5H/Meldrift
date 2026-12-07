@@ -33,8 +33,8 @@ Version: `0.7.1-alpha.1` · Updated: 2026-12-07
 - Protocol shared by both sides in `shared/protocol.ts`.
 
 **M3 — Real-time voice**
-- Real WebRTC/Opus voice between signed-in clients, peer-to-peer mesh, eight
-  participants maximum (enforced by the server).
+- Real WebRTC/Opus voice between signed-in clients, peer-to-peer mesh, three
+  participants including the host (enforced by the server).
 - Voice join/leave bound to room membership, with the server rejecting
   signaling for non-members and for people not in the channel.
 - `voice.join`, `voice.leave`, `voice.state`, `voice.offer`, `voice.answer`,
@@ -161,6 +161,25 @@ Version: `0.7.1-alpha.1` · Updated: 2026-12-07
 - Native tabs and Picture-in-Picture are **not implemented**. The app is a single
   Tauri window; the compact dock is a routed control bar, not a tab or PiP
   surface. This dependency is documented rather than faked.
+
+**M7 — Camera (design roadmap, unreleased)**
+- Camera is available in Room Voice, Group Voice and Server Voice as an explicit
+  opt-in action. It is off on join, off after reconnect and never started by the
+  join or restore path.
+- One additional `sendrecv` video transceiver per existing voice peer; local
+  enable/disable uses `replaceTrack`, so microphone audio, a screenshare peer
+  and remote control are not renegotiated or stopped.
+- `voice.state` and `voice.participant.state` carry an authenticated `camera`
+  field. Bun defaults it to false; Cloudflare persists it with the voice roster.
+- Room/Group show a camera grid when no stream is live and a compact camera strip
+  while a screenshare is live. Server Voice shows camera tiles but no stage,
+  screenshare or remote control.
+- Permission denial, missing/busy/unplugged cameras and a late permission result
+  are cleaned up and reported as camera errors while voice stays connected.
+- Evidence: `tests/camera.test.ts`, camera cases in `tests/voice.test.ts`,
+  Bun/Cloudflare camera-state tests and synthetic-stream layouts at 1920×1080,
+  1280×720, 1024×768 and 940×620. Physical camera and two-machine video are
+  **not verified**.
 
 **M7 — Signed-release pipeline**
 - Tag-driven release workflow: a `v<version>` tag is the only trigger that can
@@ -588,9 +607,12 @@ separate app-data directories or two machines.
 
 ## Technical limitations (honest)
 
-- **Voice is a mesh, capped at eight people.** Each participant encodes one Opus
-  stream per peer. Eight people means seven upstream streams (~340 kbps up).
-  Larger calls need an SFU, which is not built.
+- **Voice is a mesh, capped at three people including the host.** Each
+  participant encodes one Opus stream per peer, and the same three-person cap
+  bounds cameras. Larger calls need an SFU, which is not built.
+- **Camera is not physically verified.** Capture, track replacement and fallback
+  states are tested with fake media; a physical camera and a two-machine video
+  call remain manual checks. Camera device selection is not implemented.
 - **TURN is not included.** The service ships a public STUN default and optional
   TURN settings. Two peers behind strict/symmetric NATs will not connect without
   a TURN server; no claim is made that P2P works on every network. Hosting TURN
@@ -679,10 +701,14 @@ separate app-data directories or two machines.
   servers; scripts remain restricted to `'self'`.
 - **Installer is unsigned** unless a certificate is configured.
 - **No native tabs or Picture-in-Picture.** Meldrift remains a single Tauri
-  window. The compact session dock is a routed control bar that keeps a session
-  manageable while browsing; it is not a tab container and it does not create a
-  PiP window. A native implementation needs new window/overlay work and has not
-  been faked.
+  window. Window tabs (M11) and PiP (M12) are approved but not implemented. The
+  compact session dock is a routed control bar; it is not a tab container and it
+  does not create a PiP window.
+- **Camera is not physically verified.** The camera capture/transceiver path and
+  all fallback states are implemented and tested with fake media. There is no
+  camera device picker, and Windows lock handling (M9) is not implemented.
+- **File transfer (M13) is approved but not implemented.** No transfer protocol,
+  storage or UI exists yet.
 - **Accessibility** covers focus, labels and reduced motion, but has not been
   audited with a screen reader.
 - **Idle resource numbers** are not profiled; nothing is claimed.
@@ -700,4 +726,6 @@ separate app-data directories or two machines.
    optional SFU experiment for more than four viewers.
 4. **M3 follow-ups**: per-participant volume, TURN deployment guide validation
    against coturn.
-5. **M7**: signed releases on GitHub Releases.
+5. **M7 camera**: run a physical-camera, two-machine video call and a camera +
+   screenshare + remote-control pass. Windows lock behavior remains M9.
+6. **M7 release pipeline**: signed releases on GitHub Releases.

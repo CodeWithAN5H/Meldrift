@@ -9,6 +9,8 @@ import {
   PhoneOff,
   Play,
   ShieldCheck,
+  Video,
+  VideoOff,
   VolumeX,
 } from 'lucide-react';
 import { Button } from '@/components/ui';
@@ -44,10 +46,20 @@ export function SessionControlBar({
   const muted = useVoiceRoom((state) => (state.roomId === scopeId ? state.muted : false));
   const deafened = useVoiceRoom((state) => (state.roomId === scopeId ? state.deafened : false));
   const error = useVoiceRoom((state) => (state.roomId === scopeId ? state.error : null));
+  const cameraEnabled = useVoiceRoom((state) =>
+    state.roomId === scopeId ? state.cameraEnabled : false,
+  );
+  const cameraStarting = useVoiceRoom((state) =>
+    state.roomId === scopeId ? state.cameraStarting : false,
+  );
+  const cameraError = useVoiceRoom((state) =>
+    state.roomId === scopeId ? state.cameraError : null,
+  );
   const join = useVoiceRoom((state) => state.join);
   const leave = useVoiceRoom((state) => state.leave);
   const toggleMuted = useVoiceRoom((state) => state.toggleMuted);
   const toggleDeafened = useVoiceRoom((state) => state.toggleDeafened);
+  const toggleCamera = useVoiceRoom((state) => state.toggleCamera);
 
   const streamSession = useStreamRoom((state) => state.session);
   const streamRoomId = useStreamRoom((state) => state.roomId);
@@ -104,7 +116,9 @@ export function SessionControlBar({
           {joining ? 'Connecting…' : 'Join voice'}
         </Button>
         <span className="md-sessionctl__note">
-          {kind === 'server' ? 'Voice only · no screen sharing' : 'Voice and sharing share one session'}
+          {kind === 'server'
+            ? 'Voice + camera · no screen sharing'
+            : 'Voice and sharing share one session · camera is opt-in'}
         </span>
       </div>
     );
@@ -133,6 +147,31 @@ export function SessionControlBar({
         onClick={toggleDeafened}
       >
         {deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
+      </button>
+      <button
+        type="button"
+        className="md-sessionctl__round"
+        data-active={cameraEnabled}
+        aria-label={cameraEnabled ? 'Turn camera off' : 'Turn camera on'}
+        aria-pressed={cameraEnabled}
+        aria-busy={cameraStarting}
+        disabled={cameraStarting}
+        title={
+          cameraStarting
+            ? 'Starting camera…'
+            : cameraEnabled
+              ? 'Turn camera off'
+              : 'Turn camera on (off by default)'
+        }
+        onClick={() => void toggleCamera()}
+      >
+        {cameraStarting ? (
+          <Loader2 size={15} className="md-spin" />
+        ) : cameraEnabled ? (
+          <Video size={15} />
+        ) : (
+          <VideoOff size={15} />
+        )}
       </button>
 
       <span className="md-sessionctl__divider" aria-hidden="true" />
@@ -183,8 +222,16 @@ export function SessionControlBar({
         {kind === 'group' ? 'Leave Group Voice' : 'Leave voice'}
       </Button>
 
-      <span className="md-sessionctl__note" data-state={status}>
-        {error ? (
+      <span
+        className="md-sessionctl__note"
+        data-state={status}
+        title={cameraError ?? undefined}
+      >
+        {cameraError ? (
+          <>
+            <VideoOff size={11} /> {cameraError}
+          </>
+        ) : error ? (
           error
         ) : status === 'joining' ? (
           <>
@@ -198,9 +245,13 @@ export function SessionControlBar({
           <>
             <LogOut size={11} /> Voice disconnected
           </>
+        ) : cameraEnabled ? (
+          <>
+            <Video size={11} /> Camera on · audio encrypted peer-to-peer
+          </>
         ) : (
           <>
-            <ShieldCheck size={11} /> Encrypted peer-to-peer audio
+            <ShieldCheck size={11} /> Encrypted peer-to-peer audio · camera off
           </>
         )}
       </span>

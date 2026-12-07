@@ -1,10 +1,14 @@
 # M5c Amendment — Private Groups, Group Messages and Group Voice
 
-**Status:** approved and implemented in this slice.
+**Status:** approved and implemented in this slice; camera amended 2026-12-07.
+**Amendment:** `M7-CAMERA-AND-PRODUCT-AMENDMENT.md` supersedes the “Group video
+deferred to M7” and “no camera tiles” statements below. Group camera is approved
+and implemented as part of M7; the rest of this document remains in force.
 **Scope:** activates the previously gated M5c Groups milestone and resolves the
 Group Voice contradictions in the earlier M5d report. It does not authorize
-Groups to become Servers or Rooms, does not authorize camera video, and does
-not otherwise relax the Stage 8 gates.
+Groups to become Servers or Rooms, and does not otherwise relax the Stage 8
+gates. At M5c it did not authorize camera video; the 2026-12-07 M7 amendment
+now does, so the original “Group video deferred” wording below is historical.
 
 ## 1. Authority and earlier gates
 
@@ -19,7 +23,8 @@ approved the M5c scope in this conversation. That approval covers:
 - remote-control handoff during Group Voice, using the existing explicit
   consent, one-controller and revocation rules;
 - no channels, no Server-style roles, no offline/local-only hosting;
-- Group video deferred to M7.
+- Group video was deferred to M7. M7 is now implemented: opt-in Group camera
+  runs on the existing voice peer. The deferral is superseded, not erased.
 
 The M5d report said “streaming stays Room-only.” That sentence was accurate for
 the M5d slice and for Server Voice channels, but it must not be applied to
@@ -47,7 +52,7 @@ new arbitrary capacity number is introduced.
 | Remote control | Only the current stream host can enable/approve/revoke; one controller; existing safety rules |
 | Ownership transfer | Not implemented |
 | Channels | Not implemented; a Group never has channels |
-| Video | Not implemented; deferred to M7 |
+| Video | Not implemented at M5c; **implemented as opt-in M7 camera** (2026-12-07) |
 
 The owner cannot leave; they must delete the Group. Members can leave. The
 owner can delete the Group, which removes its messages, memberships and
@@ -131,8 +136,8 @@ Group Voice does not duplicate WebRTC, streaming or remote control.
 - Group voice, stream and control state is in-memory only and is destroyed when
   the session ends or the Group is deleted. It is never written to Group
   history.
-- Server Voice channels remain voice-only. Room streaming and control behavior
-  is preserved.
+- Server Voice channels remain voice/camera only: they have no screenshare or
+  remote control. Room streaming and control behavior is preserved.
 
 ## 7. UI
 
@@ -146,7 +151,9 @@ destination and no Server treatment.
   watching state and remote-control request/active/revoked states.
 - Group info panel with owner-only invite creation, member list, owner label,
   no roles, leave for members and delete for the owner.
-- No channels, no role editor, no camera tiles, no Group Server conversion.
+- No channels, no role editor, no Group Server conversion. M5c had no camera
+  tiles; **M7 now adds opt-in camera tiles**, so that original sentence is
+  historical only.
 
 ## 8. Verification boundary
 

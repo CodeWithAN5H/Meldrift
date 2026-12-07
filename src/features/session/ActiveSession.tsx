@@ -1,8 +1,14 @@
-import { Eye, Headphones, Loader2, MonitorUp, Radio } from 'lucide-react';
+import { Eye, Headphones, Loader2, MonitorUp, Radio, Video } from 'lucide-react';
 import { useStreamRoom } from '@/state/streamRoom';
 import { useVoiceRoom } from '@/state/voiceRoom';
 import { StreamStage } from '@/features/room/StreamStage';
-import { SessionAvatarStack, SessionIdle, VoiceTile, useSessionPeople } from './SessionParts';
+import {
+  CameraGrid,
+  SessionAvatarStack,
+  SessionIdle,
+  VoiceTile,
+  useSessionPeople,
+} from './SessionParts';
 import { SessionControlBar } from './SessionControls';
 import './session.css';
 
@@ -35,6 +41,7 @@ export function ActiveSession({
   const watching = useStreamRoom((state) => state.watching);
   const live = Boolean(streamSession) && streamRoomId === scope.id;
   const people = useSessionPeople(scope.id, scope.hostId);
+  const cameras = people.filter((person) => person.camera);
   const canHost = kind === 'room' ? scope.canHost : inVoice;
 
   const stateLabel = live
@@ -75,6 +82,11 @@ export function ActiveSession({
           </p>
         </div>
         <div className="md-session__people">
+          {cameras.length > 0 ? (
+            <span className="md-session__cameras" aria-label={`${cameras.length} cameras on`}>
+              <Video size={10} /> {cameras.length}
+            </span>
+          ) : null}
           {people.length > 0 ? <SessionAvatarStack people={people} /> : null}
         </div>
         <span className="md-session__state" data-state={live ? 'live' : inVoice ? voiceStatus : 'idle'}>
@@ -94,7 +106,11 @@ export function ActiveSession({
         </span>
       </header>
 
-      <div className="md-session__stage">
+      <div
+        className="md-session__stage"
+        data-camera-mode={cameras.length > 0 ? (live ? 'strip' : 'stage') : 'none'}
+      >
+        {cameras.length > 0 && !live ? <CameraGrid people={cameras} /> : null}
         {inVoice || live ? (
           <StreamStage
             scope={{
@@ -109,6 +125,10 @@ export function ActiveSession({
           <SessionIdle name={scope.name} joined={false} />
         )}
       </div>
+
+      {live && cameras.length > 0 ? (
+        <CameraGrid people={cameras} variant="strip" />
+      ) : null}
 
       {inVoice ? (
         <div className="md-session__roster" aria-label="People in voice">
@@ -136,7 +156,7 @@ export function ActiveSession({
       />
       {voiceStatus === 'reconnecting' ? (
         <p className="md-session__notice" role="status">
-          <Loader2 size={11} className="md-spin" /> Voice is reconnecting. Microphone and stream are held.
+          <Loader2 size={11} className="md-spin" /> Voice is reconnecting. Microphone is held; camera stays off until you enable it.
         </p>
       ) : null}
     </section>

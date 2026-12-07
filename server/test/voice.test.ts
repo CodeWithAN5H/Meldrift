@@ -464,7 +464,7 @@ describe('voice signalling routing', () => {
 });
 
 describe('voice state, leaving and cleanup', () => {
-  it('broadcasts mute/deafen/speaking state to the room', async () => {
+  it('broadcasts mute/deafen/speaking/camera state to the room', async () => {
     const host = await registerUser('Host');
     const guest = await registerUser('Guest');
     const room = await createRoom(host.token);
@@ -477,10 +477,33 @@ describe('voice state, leaving and cleanup', () => {
     guestSocket.send({ t: 'voice.join', roomId: room.id });
     await voiceJoined(guestSocket);
 
-    guestSocket.send({ t: 'voice.state', roomId: room.id, muted: true, deafened: false, speaking: true });
+    guestSocket.send({
+      t: 'voice.state',
+      roomId: room.id,
+      muted: true,
+      deafened: false,
+      speaking: true,
+      camera: true,
+    });
     const state = await waitFor(hostSocket.events, (event) => event.t === 'voice.participant.state');
     expect(state.t === 'voice.participant.state' && state.muted).toBe(true);
     expect(state.t === 'voice.participant.state' && state.speaking).toBe(true);
+    expect(state.t === 'voice.participant.state' && state.camera).toBe(true);
+
+    // Camera is independent of microphone state and can be turned off alone.
+    guestSocket.send({
+      t: 'voice.state',
+      roomId: room.id,
+      muted: true,
+      deafened: false,
+      speaking: false,
+      camera: false,
+    });
+    const cameraOff = await waitFor(
+      hostSocket.events,
+      (event) => event.t === 'voice.participant.state' && event.camera === false,
+    );
+    expect(cameraOff.t).toBe('voice.participant.state');
 
     hostSocket.close();
     guestSocket.close();

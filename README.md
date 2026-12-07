@@ -6,14 +6,16 @@ A free Windows desktop app where friends gather in rooms, talk over voice, watch
 host's game live and take turns controlling it. No subscriptions, no ads, no
 premium tier.
 
-> **Status: `0.7.0-alpha.1`** — the permanent interface, the local workspace, the
-> self-hostable networking service, **real WebRTC voice**, **live game/window
-> streaming**, **host-approved remote keyboard/mouse control with player
-> handoff**, the **M6 reliability pass**, the **M7 release pipeline** and the
-> **P0 signaling deployment fix** (a bundled local server that starts with the
-> app, plus an explicit remote-server mode) are working. Gamepad forwarding and
-> multiple simultaneous controllers are future milestones; anything absent is
-> visibly marked as such in the app.
+> **Status: `0.7.1-alpha.1`** — the permanent interface, the local workspace, the
+> self-hostable networking service, **real WebRTC voice**, **opt-in camera in
+> Room/Group/Server Voice**, **live game/window streaming**, **host-approved
+> remote keyboard/mouse control with player handoff**, the **M6 reliability
+> pass**, the **M7 release pipeline** and the **P0 signaling deployment fix** (a
+> bundled local server that starts with the app, plus an explicit remote-server
+> mode) are working. Camera hardware has not been physically verified; gamepad
+> forwarding and multiple simultaneous controllers are future milestones.
+> Window tabs, PiP and file transfer are approved but not implemented. Anything
+> absent is visibly marked as such in the app.
 
 ---
 
@@ -30,11 +32,13 @@ premium tier.
 | Server contract | Provider-independent (`shared/contract.ts`): capabilities handshake, protocol version check at sign-in *and* at the WebSocket, effective limits read from the server, stable error codes. Two adapters implement it — the Bun service below and the Cloudflare one. See `docs/SERVER_CONTRACT.md`. |
 | Group size | A group is **3 people including the host**, enforced by the server on membership (and therefore on voice, spectators and control). Configurable per deployment. |
 | Room voice (M3) | Working WebRTC/Opus mesh for the whole group (3 people): real capture, mute/deafen, push-to-talk, mic and output selection, input meter, real speaking and connection states, ICE restart and signaling reconnection |
+| Camera in voice (M7 camera amendment) | Implemented opt-in camera for Room, Group and Server Voice: off by default and after reconnect, one video transceiver on the existing voice peer, no second peer connection, independent of screenshare, camera tiles separate from the stream stage, permission/device errors leave voice connected. Tested with simulated media; physical camera and two-machine video are not yet verified. |
 | Game/window streaming (M4) | Working real capture through WebView2 + Windows Graphics Capture, live WebRTC video to up to 2 viewers (the rest of a 3-person group), window or entire-display source, adaptive Auto/Smooth/Balanced/Quality presets, real encoder/viewer stats, voice unaffected |
 | Cloudflare backend | Working adapter in `cloudflare/`: Workers + two Durable Object classes (one `SessionHub` per user, one `RoomHub` per room; hibernating sockets) + D1 with versioned migrations, short-lived session and TURN credentials, PBKDF2-SHA256 passwords, rate limiting, and a TURN budget gate that can read real egress from Cloudflare analytics. Verified locally under workerd, not deployed. |
 | Remote input and control handoff (M5) | Working: real Win32 `SendInput` for keyboard, mouse buttons, movement and wheel; host-selected target window, one controller at a time with a FIFO queue, explicit approval, instant revoke/retake, emergency stop (`Ctrl+Alt+F12`), automatic release on every disconnect/stream-stop/app-exit path. Focus-based, not a security sandbox. |
 | Reliability and soak (M6) | Working: reconnect matrix, stream/voice/control lifecycle cleanup, revoked-session detection, 35-minute two-pair soak, CPU/memory profiles and an installer upgrade test. Results and limitations in `docs/M6_VERIFICATION.md`. |
 | Gamepad forwarding | **Not built** — requires a privileged virtual-gamepad driver; documented future work |
+| Window tabs, PiP and file transfer | **Not built** — approved as M11, M12 and M13; no tab container, second window or transfer code exists |
 | Release pipeline (M7) | Working: tag-driven release workflow, version/tag validation, full test gates, two-stage signing hook, checksum and signature verification, generated release notes and draft-then-publish GitHub Releases. Builds are **unsigned** until a certificate is configured. |
 
 Meldrift does not show fake peers, fake latency or a fake "connected" state. A

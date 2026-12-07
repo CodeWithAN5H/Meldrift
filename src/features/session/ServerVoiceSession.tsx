@@ -1,12 +1,13 @@
-import { Headphones, Loader2, ShieldCheck, Users } from 'lucide-react';
+import { Headphones, Loader2, Users, Video } from 'lucide-react';
 import { useVoiceRoom } from '@/state/voiceRoom';
 import { SessionControlBar } from './SessionControls';
-import { VoiceTile, useSessionPeople } from './SessionParts';
+import { CameraGrid, VoiceTile, useSessionPeople } from './SessionParts';
 import './session.css';
 
 /**
- * Server Voice is intentionally voice-only. It shares the roster and controls
- * with Room/Group sessions but never mounts StreamStage or ControlPanel.
+ * Server Voice is voice plus the approved opt-in camera. It shares the roster
+ * and controls with Room/Group sessions but never mounts StreamStage,
+ * screenshare or remote control.
  */
 export function ServerVoiceSession({
   channelId,
@@ -24,6 +25,7 @@ export function ServerVoiceSession({
   const inVoice = useVoiceRoom((state) => state.roomId === channelId);
   const status = useVoiceRoom((state) => (state.roomId === channelId ? state.status : 'idle'));
   const people = useSessionPeople(channelId, ownerId);
+  const cameras = people.filter((person) => person.camera);
 
   return (
     <section className="md-voice-session" aria-label={`${channelName} voice channel`}>
@@ -42,7 +44,7 @@ export function ServerVoiceSession({
           </p>
         </div>
         <span className="md-voice-session__badge">
-          <ShieldCheck size={11} /> Voice only
+          <Video size={11} /> Voice + camera
         </span>
         <span
           className="md-voice-session__state"
@@ -65,9 +67,17 @@ export function ServerVoiceSession({
       </header>
 
       <div className="md-voice-session__body">
-        <div className="md-voice-session__grid" aria-label="People in this voice channel">
+        <div
+          className="md-voice-session__grid"
+          data-camera={cameras.length > 0}
+          aria-label="People in this voice channel"
+        >
           {people.length > 0 ? (
-            people.map((person) => <VoiceTile key={person.userId} person={person} size="large" />)
+            cameras.length > 0 ? (
+              <CameraGrid people={people} variant="server" />
+            ) : (
+              people.map((person) => <VoiceTile key={person.userId} person={person} size="large" />)
+            )
           ) : (
             <div className="md-voice-session__empty">
               <span className="md-voice-session__emptyicon">
@@ -88,12 +98,19 @@ export function ServerVoiceSession({
             <span className="md-eyebrow">Audio</span>
             <p>Peer-to-peer Opus · encrypted with DTLS-SRTP</p>
           </div>
+          <div className="md-voice-session__detail">
+            <span className="md-eyebrow">Camera</span>
+            <p>
+              Opt-in and off by default. Separate from microphone audio and never started on reconnect.
+            </p>
+          </div>
           <p className="md-voice-session__note">
-            Server Voice has no screen sharing or remote control. Those stay in Rooms and Group Voice.
+            Server Voice has camera but no screen sharing or remote control. Those stay in Rooms and
+            Group Voice. Camera and a shared screen are separate tracks.
           </p>
           {status === 'reconnecting' ? (
             <p className="md-voice-session__notice" role="status">
-              <Loader2 size={11} className="md-spin" /> Reconnecting after a network change.
+              <Loader2 size={11} className="md-spin" /> Reconnecting. Camera is off until you enable it.
             </p>
           ) : null}
         </aside>

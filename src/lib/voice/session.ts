@@ -25,9 +25,13 @@ export type OutgoingVoiceSignal =
 export interface MeshDeps {
   iceServers: RTCIceServer[];
   localStream: () => MediaStream | null;
+  /** Camera track is optional and never captured by the mesh itself. */
+  localCameraTrack?: () => MediaStreamTrack | null;
   send: (event: OutgoingVoiceSignal) => void;
   onPeerState: (userId: string, state: VoiceConnectionState) => void;
   onRemoteLevel: (userId: string, level: number) => void;
+  /** Video arrives on the existing peer connection, never a second one. */
+  onRemoteVideo?: (userId: string, stream: MediaStream | null) => void;
   onAudioError: (message: string) => void;
   /** Optional: how long the media path took to connect, for diagnostics. */
   onPeerConnected?: (userId: string, ms: number) => void;
@@ -208,6 +212,20 @@ export class VoiceMesh {
     }
   }
 
+  /**
+   * Applies the opt-in camera track to every already-negotiated video
+   * transceiver. Passing null disables the camera without renegotiating the
+   * peer or touching microphone audio, streaming or control.
+   */
+  replaceCameraTrack(track: MediaStreamTrack | null): void {
+    for (const peer of this.peers.values()) {
+      const sender = this.videoSender(peer.pc);
+      if (!sender) continue;
+      void sender.replaceTrack(track).catch(() => undefined);
+      if (track) void this.tuneCamera(sender);
+    }
+  }
+
   setDeafened(deafened: boolean): void {
     this.deafened = deafened;
     for (const peer of this.peers.values()) {
@@ -248,6 +266,7 @@ export class VoiceMesh {
       peer.audio.srcObject = null;
       peer.audio.remove();
     }
+    this.deps.onRemoteVideo?.(userId, null);
     if (this.peers.size === 0) this.stopMonitor();
   }
 
@@ -300,6 +319,16 @@ export class VoiceMesh {
       pc.addTrack(track, stream ?? new MediaStream([track]));
     }
 
+    // Reserve the camera m-line once, before the first offer. Replacing the
+    // sender track later needs no renegotiation, so toggling camera cannot
+    // disturb audio or an active screen stream.
+    const videoTransceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
+    const cameraTrack = this.deps.localCameraTrack?.() ?? null;
+    if (cameraTrack) {
+      void videoTransceiver.sender.replaceTrack(cameraTrack).catch(() => undefined);
+      void this.tuneCamera(videoTransceiver.sender);
+    }
+
     const peer: Peer = {
       userId,
       pc,
@@ -331,6 +360,14 @@ export class VoiceMesh {
     };
 
     pc.ontrack = (event) => {
+      if (event.track.kind === 'video') {
+        const remote = event.streams[0] ?? new MediaStream([event.track]);
+        this.deps.onRemoteVideo?.(userId, remote);
+        event.track.addEventListener('ended', () => this.deps.onRemoteVideo?.(userId, null), {
+          once: true,
+        });
+        return;
+      }
       const remote = event.streams[0] ?? new MediaStream([event.track]);
       this.attachRemote(peer, remote);
     };
@@ -410,6 +447,30 @@ export class VoiceMesh {
       await sender.setParameters(params);
     } catch {
       // Not all WebRTC implementations expose mutable sender parameters.
+    }
+  }
+
+  private videoSender(pc: RTCPeerConnection): RTCRtpSender | null {
+    const transceiver = pc
+      .getTransceivers()
+      .find((item) => item.receiver.track.kind === 'video' || item.sender.track?.kind === 'video');
+    if (transceiver) return transceiver.sender;
+    return pc.getSenders().find((item) => item.track?.kind === 'video') ?? null;
+  }
+
+  /** Camera is motion video: cap it below game-stream quality. */
+  private async tuneCamera(sender: RTCRtpSender): Promise<void> {
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+      for (const encoding of params.encodings) {
+        encoding.maxBitrate = 900_000;
+        encoding.maxFramerate = 30;
+        (encoding as RTCRtpEncodingParameters & { scaleResolutionDownBy?: number }).scaleResolutionDownBy = 1;
+      }
+      await sender.setParameters(params);
+    } catch {
+      // Sender parameters are advisory; capture still works without them.
     }
   }
 

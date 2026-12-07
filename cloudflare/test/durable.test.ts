@@ -620,9 +620,42 @@ describe('RoomHub state restoration after eviction', () => {
     const second = await roomEvent(c, 'room-1', BOB, 2, { t: 'voice.join', roomId: 'room-1' });
     if (second?.t !== 'voice.joined') throw new Error('expected voice.joined');
     expect(second.participants.map((entry) => entry.userId)).toEqual(['alice']);
+    expect(second.participants[0]?.camera).toBe(false);
 
     const usage = await roomOf(c, 'room-1').fetch('https://room/usage');
     expect(await usage.json()).toMatchObject({ live: { voiceMembers: 2 } });
+  });
+
+  it('broadcasts camera state independently from microphone state', async () => {
+    const c = cluster();
+    const bob = await mount(c, BOB);
+    await roomEvent(c, 'room-1', ALICE, 1, { t: 'voice.join', roomId: 'room-1' });
+    await roomEvent(c, 'room-1', BOB, 2, { t: 'voice.join', roomId: 'room-1' });
+
+    await roomEvent(c, 'room-1', ALICE, 1, {
+      t: 'voice.state',
+      roomId: 'room-1',
+      muted: true,
+      deafened: false,
+      speaking: false,
+      camera: true,
+    });
+    const on = bob.events().find((event) => event.t === 'voice.participant.state');
+    expect(on?.t === 'voice.participant.state' && on.camera).toBe(true);
+    expect(on?.t === 'voice.participant.state' && on.muted).toBe(true);
+
+    await roomEvent(c, 'room-1', ALICE, 1, {
+      t: 'voice.state',
+      roomId: 'room-1',
+      muted: true,
+      deafened: false,
+      speaking: false,
+      camera: false,
+    });
+    const off = bob.events().filter(
+      (event) => event.t === 'voice.participant.state' && event.camera === false,
+    );
+    expect(off).toHaveLength(1);
   });
 
   it('clears storage when the room empties again', async () => {

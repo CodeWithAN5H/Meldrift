@@ -113,13 +113,24 @@ describe('speaking detection', () => {
 /* ---- Mesh with fakes ---------------------------------------------------- */
 
 class FakeSender {
-  track: { kind: string } | null = { kind: 'audio' };
+  track: { kind: string } | null;
+
+  constructor(kind: string | null = 'audio') {
+    this.track = kind ? { kind } : null;
+  }
+
   replacements: Array<unknown> = [];
   replaceTrack = vi.fn(async (track: unknown) => {
     this.replacements.push(track);
+    this.track = track as { kind: string } | null;
   });
   getParameters = () => ({ encodings: [{}] });
   setParameters = vi.fn(async () => undefined);
+}
+
+interface FakeTransceiver {
+  sender: FakeSender;
+  receiver: { track: { kind: string } };
 }
 
 class FakePeerConnection {
@@ -132,7 +143,8 @@ class FakePeerConnection {
   remoteDescription: { type: string; sdp: string } | null = null;
   addedCandidates: unknown[] = [];
   closed = false;
-  senders = [new FakeSender()];
+  senders = [new FakeSender('audio')];
+  transceivers: FakeTransceiver[] = [];
   config: RTCConfiguration;
 
   constructor(config: RTCConfiguration) {
@@ -141,7 +153,15 @@ class FakePeerConnection {
   }
 
   addTrack = vi.fn();
+  addTransceiver = vi.fn((kind: string) => {
+    const sender = new FakeSender(null);
+    const transceiver: FakeTransceiver = { sender, receiver: { track: { kind } } };
+    this.senders.push(sender);
+    this.transceivers.push(transceiver);
+    return transceiver;
+  });
   getSenders = () => this.senders;
+  getTransceivers = () => this.transceivers;
   createOffer = vi.fn(async () => ({ type: 'offer', sdp: 'offer-sdp' }));
   createAnswer = vi.fn(async () => ({ type: 'answer', sdp: 'answer-sdp' }));
   setLocalDescription = vi.fn(async (description: { type: string; sdp: string }) => {
@@ -179,13 +199,16 @@ function makeMesh() {
   const audios: FakeAudio[] = [];
   const monitors: Array<RemoteMonitor & { value: number }> = [];
   const levels: Array<{ userId: string; level: number }> = [];
+  const videos: Array<{ userId: string; stream: MediaStream | null }> = [];
 
   const mesh = new VoiceMesh({
     iceServers: [{ urls: ['stun:stun.example.org'] }],
     localStream: () => localStream,
+    localCameraTrack: () => null,
     send: (event) => sent.push(event),
     onPeerState: vi.fn(),
     onRemoteLevel: (userId, level) => levels.push({ userId, level }),
+    onRemoteVideo: (userId, stream) => videos.push({ userId, stream }),
     onAudioError: vi.fn(),
     createPeerConnection: (config) => new FakePeerConnection(config) as unknown as RTCPeerConnection,
     createAudioElement: () => {
@@ -205,7 +228,7 @@ function makeMesh() {
     },
   });
 
-  return { mesh, sent, audios, monitors, levels };
+  return { mesh, sent, audios, monitors, levels, videos };
 }
 
 describe('voice mesh', () => {
@@ -290,6 +313,36 @@ describe('voice mesh', () => {
     mesh.closeAll();
     expect(audio.remove).toHaveBeenCalled();
     expect(audio.srcObject).toBeNull();
+  });
+
+  it('reserves one video transceiver per peer and replaces only the camera sender', async () => {
+    const { mesh, videos } = makeMesh();
+    await mesh.offerTo('peer-a');
+    const pc = FakePeerConnection.instances[0];
+
+    expect(pc.addTransceiver).toHaveBeenCalledTimes(1);
+    expect(pc.addTransceiver).toHaveBeenCalledWith('video', { direction: 'sendrecv' });
+    const cameraTrack = {
+      kind: 'video',
+      addEventListener: vi.fn(),
+    } as unknown as MediaStreamTrack;
+    mesh.replaceCameraTrack(cameraTrack);
+    expect(pc.transceivers[0].sender.track).toBe(cameraTrack);
+    // The microphone sender is untouched.
+    expect(pc.senders[0].track).toEqual({ kind: 'audio' });
+
+    const remoteVideo = { id: 'remote-video' } as unknown as MediaStream;
+    const remoteTrack = {
+      kind: 'video',
+      addEventListener: vi.fn(),
+    } as unknown as MediaStreamTrack;
+    pc.ontrack?.({ streams: [remoteVideo], track: remoteTrack });
+    expect(videos.at(-1)).toEqual({ userId: 'peer-a', stream: remoteVideo });
+
+    mesh.replaceCameraTrack(null);
+    expect(pc.transceivers[0].sender.track).toBeNull();
+    mesh.closeAll();
+    expect(videos.at(-1)).toEqual({ userId: 'peer-a', stream: null });
   });
 
   it('retains current participants and closes peers missing from a new roster', async () => {

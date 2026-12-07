@@ -38,6 +38,7 @@ specification or a prototype: **no production code has been changed.**
 | `stage8/M5C-GROUPS-AMENDMENT.md` | M5c Groups amendment: ownership/membership, hashed single-use invites, the shared message store, Group Voice, screenshare and remote-control reuse | Approved amendment; implemented on `deepseek/redesign` |
 | `stage8/M5A-SEARCH-AMENDMENT.md` | M5a in-memory conversation search: indexing/update rules, live authorization, bounded memory, snippets, navigation and states | Approved amendment; implemented on `deepseek/redesign` |
 | `stage8/M5B-SEARCH-PERSISTENCE.md` | M5b persistent FTS5 search: triggers, backfill, Bun/D1 compatibility, permission SQL, migration and rollback | Approved amendment; implemented on `deepseek/redesign` |
+| `stage8/M7-CAMERA-AND-PRODUCT-AMENDMENT.md` | M7 camera in Room/Group/Server Voice, plus approved lock, Games, tabs, PiP, transfer and leave decisions | Approved 2026-12-07; camera implemented, later milestones planned |
 
 **Status vocabulary.** Nothing in this package is production-verified. Captures
 were made and visually inspected; prototype interactions were exercised; none of
@@ -45,10 +46,10 @@ that proves a feature works in the real application. Stage 7 completed the final
 prototype pass and recorded it in `stage7/VALIDATION.md`. Stage 8 consolidated
 the final design review, implementation dependencies and project-sharing
 preparation in `stage8/FINAL-REVIEW.md` and `CONTRIBUTING.md`. Production work
-is now limited to the approved M5a, M5b, M5c and M5d amendments on
-`deepseek/redesign`; the pre-existing M8 work remains untouched. The gated
-milestones (M7 and M9 in `09-ROADMAP.md`) are not implemented, and M10 is the
-only step that can mark production verification.
+is now limited to the approved amendments on `deepseek/redesign`: M5a, M5b, M5c,
+M5d, the M6 active-session UI and M7 camera. M9 Windows lock, M11 window tabs,
+M12 PiP and M13 file transfer are approved milestones but **not implemented**.
+M10 is the final verification step and must be re-run after M11–M13.
 
 `concept-a/`, `concept-b/`, `concept-c/`, `final/` hold the earlier Stage 2–3
 exploration that led to Concept A. They are kept for traceability, not for
@@ -68,7 +69,7 @@ Three conversation kinds must stay visibly distinct:
 | Kind | What it is | Visual treatment |
 | --- | --- | --- |
 | **Private messages** | One-to-one DMs, and group DMs created explicitly | Friend avatar + presence dot; DM rail in the context panel |
-| **Groups** | Private invitation-only groups outside a server (implemented as M5c) | Group mark (stacked initials); no channels; voice, screenshare and remote control; camera gated M7 |
+| **Groups** | Private invitation-only groups outside a server (implemented as M5c) | Group mark (stacked initials); no channels; voice, screenshare, opt-in camera (M7) and remote control |
 | **Servers** | Persistent spaces with Text and Voice channels | Square mark with initial; channel list; members panel |
 
 A server is not a group and a DM is not a channel. The rail, the tab strip and
@@ -84,7 +85,9 @@ These are design constraints, not suggestions. Each is verified in
 1. Restoring a workspace never auto-joins voice.
 2. The microphone starts muted and the camera starts off.
 3. Camera calls support at most three participants in the initial release.
-   **Not implemented today** (voice is audio-only); gated M7.
+   **Implemented as opt-in M7 camera** in Room, Group and Server Voice; off by
+   default, independent of screenshare. Physical-camera verification is
+   reported separately.
 4. Audio-only voice capacity is performance-dependent and is not promised as a
    fixed number in the UI.
 5. One remote controller controls a broadcaster at a time.
@@ -96,8 +99,9 @@ These are design constraints, not suggestions. Each is verified in
 10. Viewers never hear their own voices echoed through shared system audio.
 11. Voice-chat playback is excluded from shared game/system audio.
 12. There is no built-in stream recording in the initial release.
-13. File transfers have no arbitrary app-level size cap. **Not implemented
-    today** (proposed only); no transfer code exists.
+13. File transfers have no arbitrary app-level size cap. **Approved M13, not
+    implemented yet**; P2P first, explicit acceptance, progress and interrupted-
+    transfer handling are required.
 14. Windows-first desktop experience.
 15. Prefer less complexity and lower overhead over extra features.
 
@@ -149,13 +153,13 @@ context menus and four dialogs (Create room, Leave server, Add friend, Block
 user). Navigation is hash-routed; `Ctrl K`, `Ctrl ,` and `Esc` work; toggles,
 chips and radios respond; dialog actions show a simulated toast.
 
-Still unresolved (proposed decisions, not applied): window tabs, the Groups data
-model (plan in `06` §6.1), a picture-in-picture window, Games placement,
-camera-in-voice media work (gated M7), Windows lock handling (gated M9, **not
-implemented**), persistent FTS5 search (M5b implemented) and file
-transfer (proposed only). The stream viewer cap is **resolved**: one host + two
-viewers, host not counted; `docs/STREAMING.md` is stale. Details and the full
-list are in `06-FEASIBILITY.md` §5/§6 and `08-QA-CHECKLIST.md` §10.
+Still pending implementation: Windows lock handling (approved M9), window tabs
+(M11), a real second-window PiP (M12) and file transfer (M13). Camera-in-voice is
+implemented as M7; persistent FTS5 search is M5b; Groups are M5c and use a
+persistent text model with voice, screenshare and remote-control handoff. Games
+is a separate main navigation destination. The stream viewer cap is **resolved**:
+one host + two viewers, host not counted; `docs/STREAMING.md` is stale. Details
+are in `stage8/M7-CAMERA-AND-PRODUCT-AMENDMENT.md` and `09-ROADMAP.md`.
 
 Stage 6 captures were reviewed for layout on the changed screens; Add friend,
 Block and most 1280 variants were captured but not visually re-inspected. The

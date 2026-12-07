@@ -1,4 +1,5 @@
-import { Crown, Headphones, Mic, MicOff, VolumeX } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { Crown, Headphones, Mic, MicOff, Video, VideoOff, VolumeX } from 'lucide-react';
 import { Avatar } from '@/components/ui';
 import { describeConnection } from '@/lib/voice/model';
 import { useVoiceRoom } from '@/state/voiceRoom';
@@ -16,6 +17,8 @@ export interface SessionPerson {
   deafened: boolean;
   speaking: boolean;
   connection: string;
+  camera: boolean;
+  cameraStream: MediaStream | null;
 }
 
 /** The real voice roster, including the local participant when connected. */
@@ -25,6 +28,15 @@ export function useSessionPeople(scopeId: string, hostId?: string): SessionPerso
   const muted = useVoiceRoom((state) => (state.roomId === scopeId ? state.muted : false));
   const deafened = useVoiceRoom((state) => (state.roomId === scopeId ? state.deafened : false));
   const speaking = useVoiceRoom((state) => (state.roomId === scopeId ? state.speaking : false));
+  const cameraEnabled = useVoiceRoom((state) =>
+    state.roomId === scopeId ? state.cameraEnabled : false,
+  );
+  const localCameraStream = useVoiceRoom((state) =>
+    state.roomId === scopeId ? state.localCameraStream : null,
+  );
+  const remoteCameras = useVoiceRoom((state) =>
+    state.roomId === scopeId ? state.remoteCameras : EMPTY_PARTICIPANTS,
+  );
   const participants = useVoiceRoom((state) =>
     state.roomId === scopeId ? state.participants : EMPTY_PARTICIPANTS,
   );
@@ -42,6 +54,8 @@ export function useSessionPeople(scopeId: string, hostId?: string): SessionPerso
       deafened,
       speaking: speaking && !muted,
       connection: 'Connected',
+      camera: cameraEnabled,
+      cameraStream: localCameraStream,
     },
     ...Object.values(participants).map((person) => ({
       userId: person.userId,
@@ -53,6 +67,8 @@ export function useSessionPeople(scopeId: string, hostId?: string): SessionPerso
       deafened: person.deafened,
       speaking: (person.audible || person.speaking) && !person.muted,
       connection: describeConnection(person.connection),
+      camera: person.camera,
+      cameraStream: remoteCameras[person.userId] ?? null,
     })),
   ];
 }
@@ -121,6 +137,9 @@ export function VoiceTile({
         <span className="md-voicetile__name">
           {person.displayName}
           {person.self ? ' · You' : ''}
+          {person.camera ? (
+            <Video size={10} className="md-voicetile__camera" aria-label="Camera on" />
+          ) : null}
           {person.host ? (
             <Crown size={10} className="md-voicetile__crown" aria-label="Host" />
           ) : null}
@@ -138,6 +157,76 @@ export function VoiceTile({
   );
 }
 
+function CameraTile({ person }: { person: SessionPerson }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const stream = person.cameraStream;
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.srcObject !== stream) video.srcObject = stream;
+    if (stream) void video.play().catch(() => undefined);
+    return () => {
+      if (video.srcObject === stream) video.srcObject = null;
+    };
+  }, [stream]);
+
+  return (
+    <div
+      className="md-cameratile"
+      data-speaking={person.speaking}
+      data-camera={person.camera}
+      aria-label={`${person.displayName}, ${person.camera ? 'camera on' : 'camera off'}${person.host ? ', host' : ''}`}
+    >
+      <video ref={videoRef} autoPlay muted playsInline aria-hidden="true" />
+      {!stream ? (
+        <span className="md-cameratile__fallback">
+          <Avatar name={person.displayName} color={person.avatarColor} size={42} />
+          <span>{person.camera ? 'Camera connecting…' : 'Camera off'}</span>
+        </span>
+      ) : null}
+      <span className="md-cameratile__label">
+        <span className="md-cameratile__name">
+          {person.displayName}
+          {person.self ? ' · You' : ''}
+          {person.host ? <Crown size={10} className="md-voicetile__crown" aria-label="Host" /> : null}
+        </span>
+        <span className="md-cameratile__meta">
+          {person.camera ? <Video size={10} /> : <VideoOff size={10} />}
+          {person.camera ? (person.muted ? 'Camera · mic off' : 'Camera') : 'Camera off'}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Camera people are rendered separately from the stream stage. The label is
+ * always "Camera", never "live", so a camera is not mistaken for a shared
+ * screen. Non-camera people get an honest avatar tile in mixed Server grids.
+ */
+export function CameraGrid({
+  people,
+  variant = 'stage',
+}: {
+  people: SessionPerson[];
+  variant?: 'stage' | 'strip' | 'server';
+}) {
+  if (people.length === 0) return null;
+  return (
+    <div
+      className="md-cameragrid"
+      data-variant={variant}
+      data-count={Math.min(people.length, 3)}
+      aria-label={`${people.filter((person) => person.camera).length} camera${people.filter((person) => person.camera).length === 1 ? '' : 's'} on`}
+    >
+      {people.map((person) => (
+        <CameraTile key={person.userId} person={person} />
+      ))}
+    </div>
+  );
+}
+
 export function SessionIdle({ name, joined }: { name: string; joined: boolean }) {
   return (
     <div className="md-sessionidle">
@@ -150,8 +239,8 @@ export function SessionIdle({ name, joined }: { name: string; joined: boolean })
         </p>
         <p className="md-sessionidle__text">
           {joined
-            ? 'Share a window or display from the session stage. Voice stays on while you move around Meldrift.'
-            : 'Join voice to talk with everyone here. Nothing connects automatically.'}
+            ? 'Share a window or display from the session stage. Voice stays on while you move around Meldrift. Camera stays off until you turn it on.'
+            : 'Join voice to talk with everyone here. Nothing connects automatically, and your camera stays off.'}
         </p>
       </div>
     </div>
