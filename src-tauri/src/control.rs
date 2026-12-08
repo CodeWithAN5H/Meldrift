@@ -199,6 +199,9 @@ pub fn control_targets() -> Result<Vec<ControlTarget>, String> {
 
 #[tauri::command]
 pub fn control_arm(app: tauri::AppHandle, id: String) -> Result<ArmedTarget, String> {
+    if !crate::session::supported() {
+        return Err("Windows session lock detection is unavailable, so remote control cannot be armed.".into());
+    }
     if crate::session::is_locked() {
         return Err("Windows is locked. Remote control can be granted after you unlock.".into());
     }
@@ -214,6 +217,9 @@ pub fn control_end() -> Result<(), String> {
 #[tauri::command]
 pub fn control_inject(batch: InputBatch) -> Result<(), String> {
     validate_batch(&batch)?;
+    if !crate::session::supported() {
+        return Err("Windows session lock detection is unavailable, so remote input was not sent.".into());
+    }
     if crate::session::is_locked() {
         return Err("Windows is locked, so remote input was not sent.".into());
     }
@@ -227,6 +233,9 @@ pub fn control_armed() -> Result<Option<ArmedTarget>, String> {
 
 #[tauri::command]
 pub fn control_resume() -> Result<ArmedTarget, String> {
+    if !crate::session::supported() {
+        return Err("Windows session lock detection is unavailable, so remote control cannot resume.".into());
+    }
     if crate::session::is_locked() {
         return Err("Windows is locked. Remote control stays revoked until you unlock and grant it again.".into());
     }

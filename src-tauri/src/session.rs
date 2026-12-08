@@ -271,7 +271,7 @@ mod platform {
     }
 
     pub fn init(app: &tauri::AppHandle) {
-        SUPPORTED.store(true, Ordering::Relaxed);
+        SUPPORTED.store(false, Ordering::Relaxed);
         let app = app.clone();
         // Query synchronously before the webview can arm remote control or open
         // the microphone. The spawned thread below repeats this check after
@@ -309,6 +309,7 @@ mod platform {
                 DestroyWindow(hwnd);
                 return;
             }
+            SUPPORTED.store(true, Ordering::Relaxed);
 
             // A launch while the workstation is already locked must start in
             // the safe state; no unlock event is coming for the initial state.
@@ -361,6 +362,7 @@ mod platform {
 
             WTSUnRegisterSessionNotification(hwnd);
             DestroyWindow(hwnd);
+            SUPPORTED.store(false, Ordering::Relaxed);
             THREAD_ID.store(0, Ordering::Relaxed);
         });
     }
