@@ -9,6 +9,7 @@ import { getVoiceTransport } from '@/lib/voice/transport';
 import { toIceServers } from '@/lib/voice/model';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
+import { useSessionLock } from '@/state/sessionLock';
 import {
   HeldInput,
   INPUT_FLUSH_MS,
@@ -65,6 +66,9 @@ export interface ControlRoomState {
    * a click resumes control instead of forcing a new request.
    */
   inputPaused: boolean;
+  /** Set by Windows lock; cleared only by a fresh explicit control action. */
+  lockSuspended: boolean;
+  suspendForLock: (reason: string) => void;
   pauseInput: (reason?: string) => void;
   resumeInput: () => void;
   busy: boolean;
@@ -158,20 +162,10 @@ function installDesktopListeners(): void {
     .then((off) => listeners.push(off));
   void controlDesktop
     .onInvalidated((reason) => {
-      const state = useControlRoom.getState();
-      if (!state.roomId) return;
-      closeHostSession();
-      void controlDesktop.end().catch(() => undefined);
-      useControlRoom.setState({
-        armed: null,
-        grant: null,
-        local: 'idle',
-        notice: reason,
-        error: reason,
-      });
-      // The target is gone; the grant must not survive it.
-      send({ t: 'control.revoke', roomId: state.roomId });
-      useUi.getState().pushToast(reason, 'error');
+      // Rust has already released held input and disarmed the target. This path
+      // is the safety net when the system lock event is delayed or the webview
+      // was reloaded mid-transition; it is idempotent with the lock bridge.
+      useControlRoom.getState().suspendForLock(reason);
     })
     .then((off) => listeners.push(off));
   void controlDesktop
@@ -242,7 +236,54 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   latencyMs: null,
   heldCount: 0,
   inputPaused: false,
+  lockSuspended: false,
   busy: false,
+
+  suspendForLock: (reason) => {
+    const state = get();
+    if (state.lockSuspended) return;
+
+    // Controller side: release every held key/button before closing the data
+    // channel. The host also releases its own bookkeeping in Rust, so a lost
+    // release frame cannot leave a key down.
+    if (controllerSession) {
+      releaseAllInputs();
+      if (state.roomId) send({ t: 'control.release', roomId: state.roomId });
+      stopControllerSession();
+    }
+    // Host side: close the input channel, clear the pump, and revoke the grant.
+    // Disable the permission too, even if no grant was active yet.
+    if (hostSession || state.armed || state.grant || state.session?.enabled) {
+      closeHostSession();
+      if (state.armed) void controlDesktop.end().catch(() => undefined);
+      if (state.roomId) {
+        send({ t: 'control.revoke', roomId: state.roomId });
+        // The server ignores this from a non-host. Sending it here closes the
+        // permission as well as the active grant, so a new approval is required.
+        send({ t: 'control.enable', roomId: state.roomId, enabled: false });
+      }
+    }
+    set({
+      armed: null,
+      grant: null,
+      local: 'revoked',
+      latencyMs: null,
+      heldCount: 0,
+      inputPaused: false,
+      lockSuspended: true,
+      session: state.session
+        ? {
+            ...state.session,
+            enabled: false,
+            controller: null,
+            controllerActive: false,
+            queue: [],
+          }
+        : null,
+      notice: reason,
+      error: null,
+    });
+  },
 
   pauseInput: (reason) => {
     if (get().local !== 'active' || get().inputPaused) return;
@@ -280,6 +321,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       latencyMs: null,
       heldCount: 0,
       inputPaused: false,
+      lockSuspended: false,
       busy: false,
     });
     get().sync();
@@ -309,6 +351,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       latencyMs: null,
       heldCount: 0,
       inputPaused: false,
+      lockSuspended: false,
       busy: false,
     });
   },
@@ -338,7 +381,8 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
 
   enable: async () => {
     const state = get();
-    if (!state.roomId) return false;
+    if (!state.roomId || useSessionLock.getState().locked) return false;
+    set({ lockSuspended: false });
     if (!controlDesktop.available()) {
       set({ error: 'Remote control needs the Windows desktop app.' });
       return false;
@@ -374,9 +418,11 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
 
   request: () => {
     const state = get();
-    if (!state.roomId || !state.session?.enabled) return;
+    if (!state.roomId || !state.session?.enabled || useSessionLock.getState().locked) return;
+    // A new request is fresh consent: it is allowed only after the host has
+    // explicitly re-enabled control following an unlock.
     if (!send({ t: 'control.request', roomId: state.roomId })) return;
-    set({ local: 'requesting', error: null, notice: null });
+    set({ local: 'requesting', error: null, notice: null, lockSuspended: false });
   },
 
   cancel: () => {
@@ -388,6 +434,8 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   approve: async (userId) => {
     const state = get();
     if (!state.roomId || !state.session) return;
+    if (useSessionLock.getState().locked) return;
+    set({ lockSuspended: false });
     if (!controlDesktop.available()) {
       set({ error: 'Remote control needs the Windows desktop app.' });
       return;
@@ -408,6 +456,11 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       // Arming focuses the game and verifies it; it happens before approval so
       // no grant ever exists without a valid Windows target.
       const armed = await controlDesktop.arm(target.id);
+      if (useSessionLock.getState().locked) {
+        void controlDesktop.end().catch(() => undefined);
+        set({ busy: false, armed: null });
+        return;
+      }
       set({ armed });
     } catch (error) {
       const message = messageOf(error);
@@ -459,7 +512,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
 
   startControlling: async () => {
     const state = get();
-    if (!state.grant || controllerSession) return;
+    if (!state.grant || controllerSession || useSessionLock.getState().locked) return;
     const transport = getVoiceTransport();
     if (!transport) {
       set({ error: 'Sign in to the server to control a game.', local: 'error' });
@@ -540,6 +593,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       grant: null,
       local: 'idle',
       heldCount: 0,
+      lockSuspended: false,
       notice: 'Emergency stop: remote control is off.',
     });
     useUi.getState().pushToast('Emergency stop — remote control is off', 'error');
@@ -623,6 +677,22 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       case 'control.granted': {
         const grant = event.grant;
         if (grant.roomId !== get().roomId) return;
+        if (useSessionLock.getState().locked) {
+          // A grant that was already in flight when Windows locked must not arm
+          // a target or create a data channel after the lock.
+          send({ t: 'control.revoke', roomId: grant.roomId });
+          send({ t: 'control.enable', roomId: grant.roomId, enabled: false });
+          set({
+            grant: null,
+            armed: null,
+            local: 'revoked',
+            lockSuspended: true,
+            session: get().session
+              ? { ...get().session!, enabled: false, controller: null, controllerActive: false, queue: [] }
+              : null,
+          });
+          return;
+        }
         const self = selfId();
         const isHost = get().session?.host.userId === self;
 

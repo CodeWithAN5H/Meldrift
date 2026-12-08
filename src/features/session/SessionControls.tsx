@@ -48,6 +48,10 @@ export function SessionControlBar({
   const status = useVoiceRoom((state) => (state.roomId === scopeId ? state.status : 'idle'));
   const joining = useVoiceRoom((state) => state.joining && state.roomId === scopeId);
   const muted = useVoiceRoom((state) => (state.roomId === scopeId ? state.muted : false));
+  const micSuspended = useVoiceRoom((state) =>
+    state.roomId === scopeId ? state.micSuspended : false,
+  );
+  const resumeMicrophone = useVoiceRoom((state) => state.resumeMicrophone);
   const deafened = useVoiceRoom((state) => (state.roomId === scopeId ? state.deafened : false));
   const error = useVoiceRoom((state) => (state.roomId === scopeId ? state.error : null));
   const cameraEnabled = useVoiceRoom((state) =>
@@ -131,13 +135,21 @@ export function SessionControlBar({
       <button
         type="button"
         className="md-sessionctl__round"
-        data-muted={muted}
-        aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
-        aria-pressed={muted}
-        title={muted ? 'Unmute microphone (Ctrl+Shift+M)' : 'Mute microphone (Ctrl+Shift+M)'}
-        onClick={toggleMuted}
+        data-muted={muted || micSuspended}
+        aria-label={
+          micSuspended ? 'Re-enable microphone' : muted ? 'Unmute microphone' : 'Mute microphone'
+        }
+        aria-pressed={muted || micSuspended}
+        title={
+          micSuspended
+            ? 'Microphone paused after Windows lock. Click to re-enable.'
+            : muted
+              ? 'Unmute microphone (Ctrl+Shift+M)'
+              : 'Mute microphone (Ctrl+Shift+M)'
+        }
+        onClick={micSuspended ? () => void resumeMicrophone() : toggleMuted}
       >
-        {muted ? <MicOff size={15} /> : <Mic size={15} />}
+        {muted || micSuspended ? <MicOff size={15} /> : <Mic size={15} />}
       </button>
       <button
         type="button"
@@ -232,6 +244,10 @@ export function SessionControlBar({
         {cameraError ? (
           <>
             <VideoOff size={11} /> {cameraError}
+          </>
+        ) : micSuspended ? (
+          <>
+            <MicOff size={11} /> Microphone paused after Windows lock
           </>
         ) : error ? (
           error

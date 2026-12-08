@@ -205,11 +205,23 @@ export class VoiceMesh {
     }
   }
 
-  replaceTrack(track: MediaStreamTrack): void {
+  replaceTrack(track: MediaStreamTrack | null): void {
     for (const peer of this.peers.values()) {
-      const sender = peer.pc.getSenders().find((item) => item.track?.kind === 'audio');
+      const sender = this.audioSender(peer.pc);
       if (sender) void sender.replaceTrack(track).catch(() => undefined);
     }
+  }
+
+  /**
+   * Finds the microphone sender even when its current track is null. Looking at
+   * `sender.track.kind` fails after a lock suspension replaces the track with
+   * null, which would leave the microphone permanently detached on resume.
+   */
+  private audioSender(pc: RTCPeerConnection): RTCRtpSender | null {
+    const transceivers = pc.getTransceivers?.() ?? [];
+    const audio = transceivers.find((item) => item.receiver.track?.kind === 'audio');
+    if (audio) return audio.sender;
+    return pc.getSenders().find((item) => item.track?.kind === 'audio') ?? null;
   }
 
   /**
@@ -317,6 +329,11 @@ export class VoiceMesh {
     const track = stream?.getAudioTracks()[0] ?? null;
     if (track) {
       pc.addTrack(track, stream ?? new MediaStream([track]));
+    } else {
+      // While Windows is locked the microphone is stopped, but the voice
+      // membership stays connected. Reserve the audio m-line so resuming the
+      // microphone replaces a track instead of needing a renegotiation.
+      pc.addTransceiver?.('audio', { direction: 'sendrecv' });
     }
 
     // Reserve the camera m-line once, before the first offer. Replacing the

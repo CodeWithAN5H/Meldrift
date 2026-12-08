@@ -4,12 +4,15 @@ import { useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useSignaling } from '@/state/signaling';
 import { useUi, type View } from '@/state/ui';
+import { useSessionLock } from '@/state/sessionLock';
 import { useVoice } from '@/state/voice';
 import { useVoiceRoom } from '@/state/voiceRoom';
 import { isTauri } from '@/lib/ipc';
 import { MeldriftMark } from '@/icons/MeldriftMark';
 import { Spinner } from '@/components/ui';
 import { TitleBar } from './TitleBar';
+import { SessionLockBanner } from './SessionLockBanner';
+import { useSessionLockBridge } from './useSessionLockBridge';
 import { ToastHost } from './ToastHost';
 import { NavRail } from './NavRail';
 import { RoomSidebar } from '@/features/sidebar/RoomSidebar';
@@ -62,6 +65,7 @@ export function App() {
 
   useGlobalShortcuts();
   usePushToTalk();
+  useSessionLockBridge();
 
   if (!ready) return <Splash />;
   if (bootError) return <BootError message={bootError} onRetry={() => void init()} />;
@@ -92,6 +96,7 @@ function useCompactSidebar(): boolean {
 
 function Shell() {
   const view = useUi((state) => state.view);
+  const lockBanner = useSessionLock((state) => state.locked || state.recovery);
   const contextOpen = useUi((state) => state.contextOpen);
   const sidebarCollapsed = useWorkspace((state) => state.settings.sidebarCollapsed);
   const sidebarWidth = useWorkspace((state) => state.settings.sidebarWidth);
@@ -104,9 +109,10 @@ function Shell() {
   const serverView = view.kind === 'server' ? view : null;
 
   return (
-    <div className="md-shell">
+    <div className="md-shell" data-lockbanner={lockBanner ? 'true' : 'false'}>
       <NavRail />
       <TitleBar />
+      <SessionLockBanner />
       <div
         className="md-body"
         data-context={(view.kind === 'room' || view.kind === 'server') && contextOpen}

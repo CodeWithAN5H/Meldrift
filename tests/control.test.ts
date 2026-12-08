@@ -533,4 +533,32 @@ describe('injection pump', () => {
     await two;
     expect(events).toEqual(['start:1', 'end:1', 'start:2', 'end:2']);
   });
+
+  it('clears queued input when control is revoked so nothing runs after unlock', async () => {
+    const events: string[] = [];
+    let releaseFirst: () => void = () => {};
+    const first = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const pump = new InjectionPump(
+      async (item) => {
+        events.push(`start:${item.seq}`);
+        if (item.seq === 1) await first;
+        events.push(`end:${item.seq}`);
+      },
+      vi.fn(),
+    );
+
+    const active = pump.push(frame(1));
+    await Promise.resolve();
+    const queued = pump.push(frame(2));
+    pump.clear();
+    await queued;
+    releaseFirst();
+    await active;
+
+    // Sequence 2 was resolved by clear(), never injected after the grant died.
+    expect(events).toEqual(['start:1', 'end:1']);
+    expect(pump.depth).toBe(0);
+  });
 });

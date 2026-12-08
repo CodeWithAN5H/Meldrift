@@ -2,6 +2,7 @@ mod commands;
 mod control;
 mod db;
 mod models;
+mod session;
 mod signaling;
 mod startup;
 
@@ -77,7 +78,9 @@ pub fn run() {
             // Input injection and the Ctrl+Alt+F12 emergency stop only exist
             // while the desktop app is running.
             control::init(app.handle());
+            session::init(app.handle());
             startup::log("control hooks ready");
+            startup::log("Windows session lock hooks ready");
             if let Some(window) = app.get_webview_window("main") {
                 startup::log(&format!(
                     "main window created hidden, visible={:?}",
@@ -119,11 +122,16 @@ pub fn run() {
                 payload.url()
             ));
             PAGE_LOADED.store(true, Ordering::Relaxed);
+            // A page reload may happen while Windows is already locked. The
+            // command query is authoritative, and this announcement covers the
+            // case where the lock happened while the page was being created.
+            session::announce(webview.app_handle());
             reveal(&webview.window());
         })
         // A closing window must never leave a remotely held key down.
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                session::shutdown();
                 control::shutdown();
                 signaling::shutdown(window.app_handle());
             }
@@ -159,6 +167,7 @@ pub fn run() {
             signaling::signaling_stop,
             signaling::signaling_set_mode,
             signaling::signaling_diagnostics,
+            session::session_lock_state,
         ])
         .build(tauri::generate_context!());
 
@@ -172,6 +181,7 @@ pub fn run() {
 
     app.run(|_app, event| {
         if let tauri::RunEvent::Exit = event {
+            session::shutdown();
             control::shutdown();
             signaling::shutdown(_app);
         }

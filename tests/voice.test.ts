@@ -396,6 +396,31 @@ describe('voice mesh', () => {
 
     const sender = FakePeerConnection.instances[0].senders[0];
     expect(sender.replacements).toEqual([replacement]);
+
+    // Windows lock removes the microphone track without leaving the channel.
+    mesh.replaceTrack(null);
+    expect(sender.replacements).toEqual([replacement, null]);
+    mesh.closeAll();
+  });
+
+  it('reserves an audio transceiver for a peer that joins while the mic is suspended', async () => {
+    FakePeerConnection.instances = [];
+    const mesh = new VoiceMesh({
+      iceServers: [],
+      // A locked/suspended microphone has no outbound stream yet.
+      localStream: () => null,
+      send: vi.fn(),
+      onPeerState: vi.fn(),
+      onRemoteLevel: vi.fn(),
+      onAudioError: vi.fn(),
+      createPeerConnection: (config) =>
+        new FakePeerConnection(config) as unknown as RTCPeerConnection,
+    });
+
+    await mesh.offerTo('peer-a');
+    const pc = FakePeerConnection.instances[0];
+    expect(pc.addTransceiver).toHaveBeenCalledWith('audio', { direction: 'sendrecv' });
+    expect(pc.addTransceiver).toHaveBeenCalledWith('video', { direction: 'sendrecv' });
     mesh.closeAll();
   });
 

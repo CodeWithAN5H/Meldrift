@@ -166,6 +166,8 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
   const watching = useStreamRoom((state) => state.watching);
   const hostPhase = useStreamRoom((state) => state.hostPhase);
   const viewerPhase = useStreamRoom((state) => state.viewerPhase);
+  const pausedShare = useStreamRoom((state) => state.pausedShare);
+  const resumePausedShare = useStreamRoom((state) => state.resumePausedShare);
   const previewStream = useStreamRoom((state) => state.previewStream);
   const remoteStream = useStreamRoom((state) => state.remoteStream);
   const viewers = useStreamRoom((state) => state.viewers);
@@ -531,6 +533,7 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
   }
 
   const owner = scope.canHost;
+  const sharePaused = Boolean(pausedShare && pausedShare.roomId === scope.id);
   return (
     <div className="md-stage">
       {chrome}
@@ -539,14 +542,34 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
           <Gamepad2 size={24} />
         </span>
         <h2 className="md-stage__title">
-          {owner ? `Share your screen with ${scope.name}` : 'No one is streaming yet'}
+          {sharePaused
+            ? 'Screen sharing paused'
+            : owner
+              ? `Share your screen with ${scope.name}`
+              : 'No one is streaming yet'}
         </h2>
         <p className="md-stage__text">
-          {owner
-            ? 'Pick a game window or an entire display. Windows shows the real window list; nothing is captured until you choose a source.'
-            : 'When someone starts sharing, it appears here. You can watch without leaving voice.'}
+          {sharePaused
+            ? 'Windows was locked, so capture and viewer connections stopped. Nothing restarts until you choose Resume sharing.'
+            : owner
+              ? 'Pick a game window or an entire display. Windows shows the real window list; nothing is captured until you choose a source.'
+              : 'When someone starts sharing, it appears here. You can watch without leaving voice.'}
         </p>
-        {owner ? (
+        {sharePaused ? (
+          <div className="md-stream__startrow">
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<MonitorUp size={14} />}
+              disabled={!online}
+              title={online ? 'Start a fresh share' : 'Reconnect to your server first'}
+              onClick={() => void resumePausedShare()}
+            >
+              Resume sharing
+            </Button>
+          </div>
+        ) : null}
+        {owner && !sharePaused ? (
           <div className="md-stream__startrow">
             <Button
               variant="primary"

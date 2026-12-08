@@ -37,6 +37,8 @@ export function SessionDock({ view }: { view: View }) {
   const voiceName = useVoiceRoom((state) => state.roomName);
   const voiceStatus = useVoiceRoom((state) => state.status);
   const muted = useVoiceRoom((state) => state.muted);
+  const micSuspended = useVoiceRoom((state) => state.micSuspended);
+  const resumeMicrophone = useVoiceRoom((state) => state.resumeMicrophone);
   const deafened = useVoiceRoom((state) => state.deafened);
   const cameraEnabled = useVoiceRoom((state) => state.cameraEnabled);
   const cameraStarting = useVoiceRoom((state) => state.cameraStarting);
@@ -84,11 +86,13 @@ export function SessionDock({ view }: { view: View }) {
   const state =
     voiceStatus === 'reconnecting'
       ? 'Reconnecting voice'
-      : inVoice
-        ? `${count} in voice`
-        : live
-          ? 'Stream live'
-          : 'Session active';
+      : micSuspended
+        ? 'Microphone paused'
+        : inVoice
+          ? `${count} in voice`
+          : live
+            ? 'Stream live'
+            : 'Session active';
 
   if (collapsed) {
     return (
@@ -139,12 +143,21 @@ export function SessionDock({ view }: { view: View }) {
           <button
             type="button"
             className="md-sessiondock__round"
-            data-muted={muted}
-            aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
-            aria-pressed={muted}
-            onClick={toggleMuted}
+            data-muted={muted || micSuspended}
+            aria-label={
+              micSuspended ? 'Re-enable microphone' : muted ? 'Unmute microphone' : 'Mute microphone'
+            }
+            aria-pressed={muted || micSuspended}
+            title={
+              micSuspended
+                ? 'Microphone paused after Windows lock. Click to re-enable.'
+                : muted
+                  ? 'Unmute microphone'
+                  : 'Mute microphone'
+            }
+            onClick={micSuspended ? () => void resumeMicrophone() : toggleMuted}
           >
-            {muted ? <MicOff size={15} /> : <Mic size={15} />}
+            {muted || micSuspended ? <MicOff size={15} /> : <Mic size={15} />}
           </button>
           <button
             type="button"

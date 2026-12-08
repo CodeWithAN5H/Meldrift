@@ -12,6 +12,7 @@ import { getVoiceTransport } from '@/lib/voice/transport';
 import { toIceServers } from '@/lib/voice/model';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
+import { useSessionLock } from '@/state/sessionLock';
 import {
   adaptEncoding,
   describeCaptureError,
@@ -45,8 +46,15 @@ import {
    clears the stream instead of showing a frozen frame.
    -------------------------------------------------------------------------- */
 
-export type HostPhase = 'idle' | 'starting' | 'live' | 'error';
+export type HostPhase = 'idle' | 'starting' | 'live' | 'paused' | 'error';
 export type ViewerPhase = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'error';
+
+/** Enough state to offer an explicit restart, never an automatic one. */
+export interface PausedShare {
+  roomId: string;
+  mode: StreamMode;
+  preset: StreamPreset;
+}
 
 export interface HostRuntime {
   bitrateKbps: number;
@@ -75,6 +83,7 @@ export interface StreamRoomState {
   watching: boolean;
   hostPhase: HostPhase;
   viewerPhase: ViewerPhase;
+  pausedShare: PausedShare | null;
   mode: StreamMode;
   preset: StreamPreset;
   error: string | null;
@@ -95,6 +104,10 @@ export interface StreamRoomState {
   startHosting: (input: { roomId: string; mode: StreamMode; preset: StreamPreset }) => Promise<boolean>;
   switchSource: (input: { roomId: string; mode: StreamMode; preset: StreamPreset }) => Promise<boolean>;
   stopHosting: (reason?: string) => void;
+  /** Stops capture without notifying viewers twice; keeps restart parameters. */
+  suspendForLock: (reason: string) => void;
+  /** Explicit user action only. Never called by unlock handling. */
+  resumePausedShare: () => Promise<boolean>;
   watch: () => void;
   unwatch: () => void;
   setPreset: (preset: StreamPreset) => void;
@@ -112,6 +125,7 @@ let captureStream: MediaStream | null = null;
 let captureTrack: MediaStreamTrack | null = null;
 let captureAudio: MediaStreamTrack | null = null;
 let audioEndedHandler: (() => void) | null = null;
+let hostGeneration = 0;
 /** Adaptive low-latency playout buffer for this viewer connection. */
 let viewerPlayoutMs = 20;
 let stoppingCapture = false;
@@ -196,6 +210,7 @@ function closeViewerSession(): void {
 }
 
 function hostFailure(message: string): void {
+  hostGeneration += 1;
   clearTimers();
   hostSession?.closeAll();
   hostSession = null;
@@ -213,10 +228,12 @@ function hostFailure(message: string): void {
     hostRuntime: null,
     session: null,
     viewers: [],
+    pausedShare: null,
   });
 }
 
 function teardownHost(options: { notifyServer: boolean; reason?: string }): void {
+  hostGeneration += 1;
   const state = useStreamRoom.getState();
   clearTimers();
   hostSession?.closeAll();
@@ -242,6 +259,7 @@ function teardownHost(options: { notifyServer: boolean; reason?: string }): void
     hasSystemAudio: false,
     hasRemoteAudio: false,
     systemAudioMuted: false,
+    pausedShare: null,
   });
 }
 
@@ -405,6 +423,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
   watching: false,
   hostPhase: 'idle',
   viewerPhase: 'idle',
+  pausedShare: null,
   mode: 'window',
   preset: 'auto',
   error: null,
@@ -431,6 +450,10 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
   startHosting: async ({ roomId, mode, preset }) => {
     const current = get();
     if (current.hosting) return false;
+    if (useSessionLock.getState().locked) {
+      useUi.getState().pushToast('Windows is locked. Screen sharing can start after you unlock.', 'info');
+      return false;
+    }
     const transport = getVoiceTransport();
     if (!transport) {
       useUi.getState().pushToast('Sign in to share a screen', 'error');
@@ -467,8 +490,10 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       hasSystemAudio: false,
       hasRemoteAudio: false,
       systemAudioMuted: false,
+      pausedShare: null,
     });
     encodeState = initialEncodeState(preset, ceiling());
+    const generation = (hostGeneration += 1);
 
     let stream: MediaStream;
     try {
@@ -480,7 +505,28 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       return false;
     }
 
+    // The lock handler increments the generation and stops any capture that was
+    // already open. Never install the stream returned by a picker that outlived
+    // the lock transition.
+    if (generation !== hostGeneration || useSessionLock.getState().locked) {
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Already stopped.
+        }
+      });
+      if (useSessionLock.getState().locked) {
+        set({ hosting: false, hostPhase: 'paused', notice: 'Windows locked. Sharing stays paused until you resume it.' });
+      }
+      return false;
+    }
+
     applyHostTrack(stream, mode, preset);
+    if (generation !== hostGeneration) {
+      stopCaptureStream();
+      return false;
+    }
     hostSession = new StreamHostSession({
       iceServers: toIceServers(transport.iceServers, {
         stunUrl: useWorkspace.getState().settings.voiceStunUrl,
@@ -501,6 +547,14 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       onError: (message) => useUi.getState().pushToast(message, 'error'),
     });
     await hostSession.applyEncoding(encodeState, preset);
+    if (generation !== hostGeneration || useSessionLock.getState().locked) {
+      hostSession?.closeAll();
+      hostSession = null;
+      stoppingCapture = true;
+      stopCaptureStream();
+      stoppingCapture = false;
+      return false;
+    }
     startHostStats();
 
     if (!send({ t: 'stream.start', roomId, mode, preset })) {
@@ -522,6 +576,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       return get().startHosting({ roomId, mode, preset });
     }
     if (current.hostPhase !== 'live') return false;
+    const generation = hostGeneration;
 
     let stream: MediaStream;
     try {
@@ -530,6 +585,17 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       stream = await captureDisplay(mode, preset);
     } catch (error) {
       useUi.getState().pushToast(describeCaptureError(error), 'info');
+      return false;
+    }
+
+    if (generation !== hostGeneration || useSessionLock.getState().locked || !hostSession) {
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Already stopped.
+        }
+      });
       return false;
     }
 
@@ -561,7 +627,40 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
   stopHosting: (reason) => {
     const wasHosting = get().hosting;
     teardownHost({ notifyServer: wasHosting, reason: reason || undefined });
-    if (wasHosting) useUi.getState().pushToast('Stream stopped');
+    if (wasHosting && !reason) useUi.getState().pushToast('Stream stopped');
+  },
+
+  suspendForLock: (reason) => {
+    const state = get();
+    if (!state.hosting) {
+      if (state.pausedShare) set({ notice: reason, hostPhase: 'paused' });
+      return;
+    }
+    const paused: PausedShare = {
+      roomId: state.roomId ?? '',
+      mode: state.mode,
+      preset: state.preset,
+    };
+    // Notify the server and close every viewer connection before releasing the
+    // capture. A locked host must not leave a frozen or black live stream.
+    teardownHost({ notifyServer: true });
+    set({
+      pausedShare: paused,
+      hostPhase: 'paused',
+      notice: reason,
+      error: null,
+    });
+  },
+
+  resumePausedShare: async () => {
+    const state = get();
+    const paused = state.pausedShare;
+    if (!paused || useSessionLock.getState().locked) return false;
+    if (paused.roomId !== state.roomId) {
+      set({ pausedShare: null });
+      return false;
+    }
+    return get().startHosting(paused);
   },
 
   watch: () => {
@@ -644,6 +743,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       watching: false,
       hostPhase: 'idle',
       viewerPhase: 'idle',
+      pausedShare: null,
       error: null,
       notice: null,
       previewStream: null,
@@ -673,6 +773,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       watching: false,
       hostPhase: 'idle',
       viewerPhase: 'idle',
+      pausedShare: null,
       error: null,
       notice: null,
       previewStream: null,
@@ -907,6 +1008,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       watching: false,
       hostPhase: 'idle',
       viewerPhase: 'idle',
+      pausedShare: null,
       error: null,
       notice: null,
       previewStream: null,

@@ -14,6 +14,7 @@ import { getVoiceTransport } from '@/lib/voice/transport';
 import { useWorkspace } from '@/state/workspace';
 import { useVoice } from '@/state/voice';
 import { useUi } from '@/state/ui';
+import { useSessionLock } from '@/state/sessionLock';
 import { diagnostics } from '@/lib/diagnostics';
 
 /* --------------------------------------------------------------------------
@@ -46,6 +47,11 @@ interface VoiceRoomState {
   speaking: boolean;
   /** Camera is opt-in and starts false on every join and reconnect. */
   cameraEnabled: boolean;
+  /**
+   * True after Windows locked. Voice membership may stay connected, but no
+   * microphone track exists and no automatic path may reopen it.
+   */
+  micSuspended: boolean;
   cameraStarting: boolean;
   cameraError: string | null;
   localCameraStream: MediaStream | null;
@@ -58,6 +64,9 @@ interface VoiceRoomState {
   toggleCamera: () => Promise<void>;
   startCamera: () => Promise<void>;
   stopCamera: (reason?: string | null) => void;
+  suspendMicrophoneForLock: (reason: string) => Promise<void>;
+  suspendCameraForLock: (reason: string) => void;
+  resumeMicrophone: () => Promise<void>;
   handleCameraDeviceChange: () => Promise<void>;
   /** Called by the push-to-talk binding: true means the mic may transmit. */
   applyTransmit: (live: boolean) => void;
@@ -101,9 +110,9 @@ function sendState(force = false): void {
   send({
     t: 'voice.state',
     roomId: state.roomId,
-    muted: state.muted,
+    muted: state.muted || state.micSuspended,
     deafened: state.deafened,
-    speaking: state.speaking && !state.muted,
+    speaking: state.speaking && !state.muted && !state.micSuspended,
     camera: state.cameraEnabled,
   });
 }
@@ -253,6 +262,7 @@ function teardown(reason: string | null): void {
     localCameraStream: null,
     remoteCameras: {},
     participants: {},
+    micSuspended: false,
   });
 }
 
@@ -272,10 +282,17 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
   localCameraStream: null,
   remoteCameras: {},
   participants: {},
+  micSuspended: false,
 
   join: async (roomId, channelName) => {
     const current = get();
     if (current.roomId === roomId && (current.joining || joined)) return;
+    // A locked workstation may keep the existing membership, but it must not
+    // open a new microphone capture for a join that is only now starting.
+    if (useSessionLock.getState().locked) {
+      useUi.getState().pushToast('Windows is locked. Voice can start after you unlock.', 'info');
+      return;
+    }
     if (current.roomId) get().leave();
 
     const transport = getVoiceTransport();
@@ -309,6 +326,7 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       cameraError: null,
       localCameraStream: null,
       remoteCameras: {},
+      micSuspended: false,
     });
     joined = false;
 
@@ -324,6 +342,11 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
     // A leave (or a second join) that happened while the microphone was opening
     // wins: this attempt must not create a mesh or join the server.
     if (generation !== voiceGeneration) return;
+    if (useSessionLock.getState().locked) {
+      await voiceEngine.stop();
+      teardown('Windows locked before voice could start.');
+      return;
+    }
 
     mesh = buildMesh();
     const settings = useWorkspace.getState().settings;
@@ -354,6 +377,12 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
   },
 
   toggleMuted: () => {
+    if (get().micSuspended) {
+      // Unmuting after a lock is an explicit request to reopen capture; merely
+      // flipping the flag would show a live microphone that is not there.
+      if (get().muted) void get().resumeMicrophone();
+      return;
+    }
     const next = !get().muted;
     set({ muted: next, ...(next ? { speaking: false } : {}) });
     voiceEngine.setMuted(next);
@@ -381,6 +410,10 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       useUi.getState().pushToast('Join voice before turning on the camera', 'info');
       return;
     }
+    if (useSessionLock.getState().locked) {
+      useUi.getState().pushToast('Windows is locked. The camera can start after you unlock.', 'info');
+      return;
+    }
     if (state.cameraEnabled || state.cameraStarting) return;
 
     cameraEngine.onTrackEnded = () => {
@@ -396,6 +429,11 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       // A leave or newer join owns the state now; never clear its camera state
       // or install a track belonging to the abandoned session.
       if (generation !== voiceGeneration) return;
+      if (useSessionLock.getState().locked) {
+        cameraEngine.stop();
+        set({ cameraStarting: false, cameraEnabled: false, localCameraStream: null });
+        return;
+      }
       if (!stream || !joined) {
         cameraEngine.stop();
         set({ cameraStarting: false });
@@ -423,6 +461,77 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
         cameraError: message,
       });
       sendState(true);
+      useUi.getState().pushToast(message, 'error');
+    }
+  },
+
+  suspendMicrophoneForLock: async (reason) => {
+    const state = get();
+    const wasCapturing = voiceEngine.active || state.micSuspended;
+    voiceEngine.onTrackEnded = null;
+    await voiceEngine.stop();
+    // Remove the microphone sender from every peer while keeping the voice
+    // membership, player roster and data channel intact. The next explicit
+    // resume replaces this sender track without renegotiating the call.
+    mesh?.replaceTrack(null);
+    useVoice.setState({
+      capturing: false,
+      activeInputLabel: null,
+      micEnabled: false,
+      pushToTalkHeld: false,
+    });
+    set({
+      micSuspended: true,
+      muted: true,
+      speaking: false,
+      cameraEnabled: false,
+      cameraStarting: false,
+      localCameraStream: null,
+      cameraError: null,
+    });
+    if (wasCapturing && joined) sendState(true);
+    void reason;
+  },
+
+  suspendCameraForLock: (reason) => {
+    const state = get();
+    if (state.cameraEnabled || state.cameraStarting || cameraEngine.active) {
+      // The banner, not a camera error, explains the lock. Clearing the error
+      // keeps a normal recovery from looking like a device failure.
+      state.stopCamera();
+    }
+    set({ micSuspended: true });
+    void reason;
+  },
+
+  resumeMicrophone: async () => {
+    const state = get();
+    if (useSessionLock.getState().locked) return;
+    if (!state.roomId) return;
+    if (!joined) {
+      // The socket may have dropped while locked. Rejoining is explicit and
+      // starts in the muted/suspended state until the user speaks.
+      await get().join(state.roomId, state.roomName ?? undefined);
+      return;
+    }
+    try {
+      await startCapture();
+      if (useSessionLock.getState().locked) {
+        await voiceEngine.stop();
+        mesh?.replaceTrack(null);
+        set({ micSuspended: true, muted: true });
+        return;
+      }
+      mesh?.replaceTrack(voiceEngine.outboundTrack);
+      const settings = useWorkspace.getState().settings;
+      const live = !settings.pushToTalk || useVoice.getState().pushToTalkHeld;
+      voiceEngine.setMuted(!live);
+      useVoice.setState({ micEnabled: true });
+      set({ micSuspended: false, muted: false, speaking: false });
+      sendState(true);
+    } catch (error) {
+      const message = describeMediaError(error);
+      set({ error: message, micSuspended: true, muted: true });
       useUi.getState().pushToast(message, 'error');
     }
   },
@@ -612,6 +721,12 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
     const state = get();
     if (!state.roomId) return;
     if (status === 'online') {
+      if (useSessionLock.getState().locked) {
+        // The server socket recovered, but starting capture before unlock would
+        // violate the lock guarantee. The banner offers an explicit rejoin.
+        if (!joined) set({ status: 'reconnecting' });
+        return;
+      }
       if (!joined) {
         // The socket came back but the server lost voice membership on close.
         rejoinPending = true;
@@ -671,6 +786,7 @@ useWorkspace.subscribe((state, previous) => {
   if (state.settings === previous.settings) return;
   const current = useVoiceRoom.getState();
   if (!current.roomId) return;
+  if (useSessionLock.getState().locked) return;
 
   if (state.settings.outputVolume !== previous.settings.outputVolume) {
     mesh?.setVolume(state.settings.outputVolume / 100);
@@ -687,6 +803,11 @@ useWorkspace.subscribe((state, previous) => {
     void (async () => {
       try {
         await startCapture();
+        if (useSessionLock.getState().locked) {
+          await voiceEngine.stop();
+          mesh?.replaceTrack(null);
+          return;
+        }
         const track = voiceEngine.outboundTrack;
         if (track) mesh?.replaceTrack(track);
       } catch (error) {

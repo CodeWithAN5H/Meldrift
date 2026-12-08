@@ -181,6 +181,13 @@ pub fn init(app: &tauri::AppHandle) {
     platform::init(app);
 }
 
+/// Windows locked or went to sleep. This runs before the webview is notified so
+/// queued frames cannot be injected after the lock and every held key/button is
+/// released immediately. The webview still revokes the server grant itself.
+pub fn on_session_lock(reason: &str) {
+    platform::lock(reason);
+}
+
 pub fn shutdown() {
     platform::shutdown();
 }
@@ -192,6 +199,9 @@ pub fn control_targets() -> Result<Vec<ControlTarget>, String> {
 
 #[tauri::command]
 pub fn control_arm(app: tauri::AppHandle, id: String) -> Result<ArmedTarget, String> {
+    if crate::session::is_locked() {
+        return Err("Windows is locked. Remote control can be granted after you unlock.".into());
+    }
     platform::arm(&app, &id)
 }
 
@@ -204,6 +214,9 @@ pub fn control_end() -> Result<(), String> {
 #[tauri::command]
 pub fn control_inject(batch: InputBatch) -> Result<(), String> {
     validate_batch(&batch)?;
+    if crate::session::is_locked() {
+        return Err("Windows is locked, so remote input was not sent.".into());
+    }
     platform::inject(&batch)
 }
 
@@ -214,6 +227,9 @@ pub fn control_armed() -> Result<Option<ArmedTarget>, String> {
 
 #[tauri::command]
 pub fn control_resume() -> Result<ArmedTarget, String> {
+    if crate::session::is_locked() {
+        return Err("Windows is locked. Remote control stays revoked until you unlock and grant it again.".into());
+    }
     platform::resume()
 }
 
@@ -471,6 +487,32 @@ mod platform {
         release_all(&mut guard);
         guard.armed = None;
         guard.generation += 1;
+    }
+
+    /// Fail closed before the frontend sees the lock event. The current grant is
+    /// invalidated in Rust, not merely hidden in UI state, so an unresponsive
+    /// webview cannot inject a held key or queued frame after unlock.
+    pub fn lock(reason: &str) {
+        unclip_cursor();
+        let (had_armed, releases) = {
+            let mut guard = match state().lock() {
+                Ok(guard) => guard,
+                Err(poison) => poison.into_inner(),
+            };
+            disarm(&mut guard)
+        };
+        if !releases.is_empty() {
+            unsafe {
+                let _ = dispatch(&releases);
+            }
+        }
+        if had_armed {
+            if let Ok(slot) = app_handle().lock() {
+                if let Some(app) = slot.as_ref() {
+                    emit(app, "control://invalidated", reason);
+                }
+            }
+        }
     }
 
     fn title_of(hwnd: Hwnd) -> String {
@@ -975,6 +1017,17 @@ mod platform {
         }
     }
 
+    /// Invalidates the armed target and releases held input in one step. Used by
+    /// a Windows lock; the generation bump makes any frame that was already in
+    /// flight fail the next armed/focus check, including after unlock.
+    fn disarm(state: &mut State) -> (bool, Vec<Input>) {
+        let had_armed = state.armed.is_some();
+        let releases = take_release_inputs(state);
+        state.armed = None;
+        state.generation += 1;
+        (had_armed, releases)
+    }
+
     pub fn end() {
         unclip_cursor();
         let mut guard = match state().lock() {
@@ -1168,6 +1221,35 @@ mod platform {
 
         /// Revoke, pause, emergency stop and shutdown all funnel through
         /// `release_all`; nothing may stay held afterwards.
+        #[test]
+        fn lock_disarms_the_grant_and_releases_held_input() {
+            let mut state = State::default();
+            state.armed = Some(Armed {
+                hwnd: 1,
+                title: "Game".into(),
+                process: "game.exe".into(),
+                generation: 1,
+                paused: false,
+            });
+            state.generation = 1;
+            state.held.keys.insert(0x11, (0x57, false));
+            state.held.buttons.insert(1);
+
+            let (had_armed, releases) = disarm(&mut state);
+            assert!(had_armed);
+            assert_eq!(releases.len(), 2);
+            assert!(state.armed.is_none());
+            assert_eq!(state.generation, 2);
+            assert!(state.held.keys.is_empty());
+            assert!(state.held.buttons.is_empty());
+
+            // A second lock notification must not claim a grant still exists.
+            let (had_armed, releases) = disarm(&mut state);
+            assert!(!had_armed);
+            assert!(releases.is_empty());
+            assert_eq!(state.generation, 3);
+        }
+
         #[test]
         fn releasing_drains_every_held_key_and_button() {
             let mut state = State::default();
@@ -1408,6 +1490,7 @@ mod platform {
 
     pub fn init(_app: &tauri::AppHandle) {}
     pub fn shutdown() {}
+    pub fn lock(_reason: &str) {}
 
     pub fn targets() -> Result<Vec<ControlTarget>, String> {
         Err("Remote control is Windows-only in this build.".into())
