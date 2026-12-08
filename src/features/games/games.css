@@ -29,16 +29,10 @@
   width: 68px;
   height: 68px;
   flex: none;
-  border-radius: var(--r-lg);
-  color: #fff;
-  background:
-    radial-gradient(80% 80% at 20% 10%, rgba(255, 255, 255, 0.24), transparent 60%),
-    linear-gradient(
-      145deg,
-      color-mix(in srgb, var(--tile-a) 78%, #1a1026),
-      color-mix(in srgb, var(--tile-a) 30%, #070809)
-    );
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: var(--r-md);
+  color: color-mix(in srgb, var(--tile-a) 74%, var(--text-primary));
+  background: color-mix(in srgb, var(--tile-a) 13%, var(--surface-raised));
+  border: 1px solid color-mix(in srgb, var(--tile-a) 28%, var(--line));
 }
 
 .md-gamecard__body {

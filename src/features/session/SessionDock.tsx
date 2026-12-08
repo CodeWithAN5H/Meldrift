@@ -51,17 +51,28 @@ export function SessionDock({ view }: { view: View }) {
   const hosting = useStreamRoom((state) => state.hosting);
   const watching = useStreamRoom((state) => state.watching);
   const controlId = useControlRoom((state) => state.roomId);
+  const controlSession = useControlRoom((state) => state.session);
 
   const [collapsed, setCollapsed] = useState(false);
-  const scopeId = voiceId ?? streamId ?? controlId;
+  // A room id can outlive its session while the user browses. Only show the
+  // dock for a live voice/stream/control session, never for stale scope ids.
+  const scopeId = voiceId ?? (streamSession ? streamId : null) ?? (controlSession ? controlId : null);
   const ownsView =
     sessionOwnsView(view, voiceId) ||
-    sessionOwnsView(view, streamId) ||
-    sessionOwnsView(view, controlId);
+    sessionOwnsView(view, streamSession ? streamId : null) ||
+    sessionOwnsView(view, controlSession ? controlId : null);
   const destination = sessionDestination(scopeId, rooms, groups, servers);
 
   useEffect(() => {
     setCollapsed(false);
+  }, [scopeId, ownsView]);
+
+  // Reserve the bottom strip the floating dock occupies so it never covers a
+  // chat composer or the send button.
+  useEffect(() => {
+    const visible = Boolean(scopeId) && !ownsView;
+    document.body.toggleAttribute('data-sessiondock', visible);
+    return () => document.body.removeAttribute('data-sessiondock');
   }, [scopeId, ownsView]);
 
   if (!scopeId || ownsView) return null;

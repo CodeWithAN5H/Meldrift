@@ -4,10 +4,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: linear-gradient(180deg, rgba(19, 16, 28, 0.94) 0%, rgba(15, 13, 22, 0.98) 100%);
-  border: 1px solid var(--line);
-  border-radius: var(--r-2xl);
-  box-shadow: var(--shadow-panel);
+  background: var(--surface-panel);
   overflow: hidden;
 }
 
@@ -34,7 +31,7 @@
   width: 26px;
   height: 26px;
   border-radius: var(--r-sm);
-  background: rgba(255, 255, 255, 0.045);
+  background: var(--surface-raised);
   border: 1px solid var(--line);
   color: var(--text-secondary);
 }
@@ -47,7 +44,7 @@
 
 .md-side__divider {
   height: 1px;
-  background: var(--line);
+  background: var(--line-hairline);
   margin: 12px 2px 12px;
 }
 
@@ -58,7 +55,7 @@
   width: 100%;
   padding: 12px 12px;
   border-radius: var(--r-lg);
-  border: 1px dashed rgba(255, 255, 255, 0.09);
+  border: 1px dashed var(--line-strong);
   color: var(--text-tertiary);
   font-size: var(--fs-sm);
   text-align: left;
@@ -69,8 +66,8 @@
 
 .md-side__empty:hover {
   color: var(--accent-bright);
-  border-color: rgba(132, 169, 184, 0.35);
-  background: rgba(132, 169, 184, 0.06);
+  border-color: var(--line-accent);
+  background: var(--accent-wash);
 }
 
 .md-side__hint {
@@ -95,7 +92,7 @@
   gap: 10px;
   width: 100%;
   padding: 8px 10px;
-  border-radius: var(--r-xl);
+  border-radius: var(--r-md);
   border: 1px solid transparent;
   text-align: left;
   transition: background var(--dur-fast) var(--ease-out),
@@ -104,7 +101,7 @@
 }
 
 .md-roomrow:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-raised);
 }
 
 .md-roomrow:active {
@@ -112,30 +109,21 @@
 }
 
 .md-roomrow[data-active="true"] {
-  background: linear-gradient(
-    100deg,
-    rgba(132, 169, 184, 0.19) 0%,
-    rgba(132, 169, 184, 0.06) 60%,
-    rgba(132, 169, 184, 0.02) 100%
-  );
-  border-color: rgba(132, 169, 184, 0.24);
+  background: var(--surface-raised);
+  border-color: transparent;
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .md-roomrow__tile {
   display: grid;
   place-items: center;
   flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--r-lg);
-  color: #fff;
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--tile-a) 82%, #ffffff 8%) 0%,
-    color-mix(in srgb, var(--tile-a) 42%, #070809) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: 0 6px 14px -10px rgba(0, 0, 0, 0.9);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-md);
+  color: color-mix(in srgb, var(--tile-a) 74%, var(--text-primary));
+  background: color-mix(in srgb, var(--tile-a) 13%, var(--surface-raised));
+  border: 1px solid color-mix(in srgb, var(--tile-a) 28%, var(--line));
 }
 
 .md-roomrow__body {
@@ -169,7 +157,6 @@
   height: 6px;
   border-radius: var(--r-pill);
   background: var(--accent-bright);
-  box-shadow: 0 0 0 3px rgba(132, 169, 184, 0.16);
 }
 
 /* ---- Recent chat ------------------------------------------------------- */
@@ -185,13 +172,13 @@
   gap: 9px;
   width: 100%;
   padding: 8px 8px;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   text-align: left;
   transition: background var(--dur-fast) var(--ease-out);
 }
 
 .md-recent:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-raised);
 }
 
 .md-recent__body {
@@ -334,7 +321,7 @@
   height: 28px;
   border-radius: var(--r-md);
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--surface-raised);
   color: var(--text-secondary);
 }
 
@@ -356,7 +343,7 @@
 
 .md-side__resizer:hover,
 .md-side__resizer:focus-visible {
-  background: color-mix(in srgb, var(--accent, #84a9b8) 34%, transparent);
+  background: var(--accent-wash-strong);
   outline: none;
 }
 

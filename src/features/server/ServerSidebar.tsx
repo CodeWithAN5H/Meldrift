@@ -1,4 +1,4 @@
-import { ChevronDown, Hash, Headphones, Plus, UserPlus } from 'lucide-react';
+import { Hash, Headphones, Plus, UserPlus } from 'lucide-react';
 import { useServer, useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { useVoiceRoom } from '@/state/voiceRoom';
@@ -86,7 +86,6 @@ export function ServerSidebar({
             {server.members.length} {server.members.length === 1 ? 'member' : 'members'}
           </span>
         </div>
-        <ChevronDown size={14} aria-hidden="true" />
       </header>
 
       <div className="md-server-side__scroll">

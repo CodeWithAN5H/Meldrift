@@ -136,7 +136,7 @@
   min-width: 0;
   background: var(--surface-panel);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 
@@ -261,7 +261,7 @@
   border-radius: var(--r-pill);
   background: var(--swatch);
   border: 2px solid transparent;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+  box-shadow: 0 0 0 1px var(--line-strong);
   transition: transform var(--dur-press) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out);
 }
@@ -278,8 +278,8 @@
 
 .md-miccheck {
   padding: 12px;
-  border-radius: var(--r-lg);
-  background: rgba(255, 255, 255, 0.028);
+  border-radius: var(--r-sm);
+  background: var(--surface-sunken);
   border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -333,8 +333,8 @@
   grid-template-columns: auto 1fr;
   gap: 4px 8px;
   padding: 12px;
-  border-radius: var(--r-lg);
-  background: rgba(255, 255, 255, 0.025);
+  border-radius: var(--r-sm);
+  background: var(--surface-sunken);
   border: 1px solid var(--line);
   text-align: left;
   color: var(--text-secondary);
@@ -343,12 +343,12 @@
 }
 
 .md-mode:hover {
-  background: rgba(255, 255, 255, 0.045);
+  background: var(--surface-raised);
 }
 
 .md-mode[data-active="true"] {
-  border-color: rgba(132, 169, 184, 0.4);
-  background: rgba(132, 169, 184, 0.1);
+  border-color: var(--line-accent);
+  background: var(--accent-wash);
   color: var(--accent-bright);
 }
 
@@ -376,8 +376,8 @@
 
 .md-count {
   padding: 12px;
-  border-radius: var(--r-lg);
-  background: rgba(255, 255, 255, 0.025);
+  border-radius: var(--r-sm);
+  background: var(--surface-sunken);
   border: 1px solid var(--line);
 }
 

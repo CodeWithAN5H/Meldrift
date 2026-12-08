@@ -16,7 +16,7 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
 
 /* ---- Button ------------------------------------------------------------ */
 
-type ButtonVariant = 'default' | 'primary' | 'ghost' | 'danger';
+type ButtonVariant = 'default' | 'primary' | 'ghost' | 'danger' | 'danger-strong';
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;

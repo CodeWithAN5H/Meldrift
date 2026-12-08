@@ -77,7 +77,7 @@ let toastSeq = 0;
 export const useUi = create<UiState>((set, get) => ({
   view: { kind: 'home' },
   history: [],
-  contextOpen: true,
+  contextOpen: typeof window === 'undefined' || window.innerWidth > 1258,
   paletteOpen: false,
   searchOpen: false,
   modal: null,

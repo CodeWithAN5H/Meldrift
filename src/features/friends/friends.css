@@ -145,35 +145,7 @@
 
 .md-friends__add {
   margin-left: auto;
-  flex: 1;
-  max-width: 340px;
-  height: 30px;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 0 10px;
-  border-color: var(--line-accent);
-  background: var(--accent-wash);
-  color: var(--text-primary);
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-.md-friends__add:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
-  background: var(--accent-wash-strong);
-}
-
-.md-friends__add svg {
-  color: var(--accent);
-}
-
-.md-friends__add .md-kbd {
-  margin-left: auto;
-  font-size: 8px;
-  letter-spacing: 0.08em;
-  color: var(--accent);
-  border-color: var(--line-accent);
-  background: transparent;
+  flex: none;
 }
 
 .md-friends__searchrow {
@@ -214,17 +186,6 @@
   color: var(--text-primary);
 }
 
-.md-friends__hint {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: 8px;
-  letter-spacing: 0.08em;
-  color: var(--text-tertiary);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 2px 5px;
-}
-
 .md-friends__newgroup {
   display: inline-flex;
   align-items: center;
@@ -240,8 +201,10 @@
   flex: none;
 }
 
-.md-friends__newgroup:disabled {
-  opacity: 0.42;
+.md-friends__newgroup:hover {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border-color: var(--line-strong);
 }
 
 .md-friends__scroll {

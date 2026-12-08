@@ -137,7 +137,7 @@
 .md-composer {
   flex: none;
   padding: 8px 14px 12px;
-  background: linear-gradient(180deg, rgba(8, 9, 11, 0), rgba(8, 9, 11, 0.55));
+  background: var(--bg-app);
 }
 
 .md-composer__field {
@@ -153,8 +153,8 @@
 }
 
 .md-composer__field:focus-within {
-  border-color: rgba(132, 169, 184, 0.4);
-  box-shadow: 0 0 0 3px rgba(132, 169, 184, 0.08);
+  border-color: var(--line-accent);
+  box-shadow: 0 0 0 3px var(--focus-halo);
 }
 
 .md-composer__input {
@@ -199,7 +199,7 @@
 }
 
 .md-composer__icon:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--surface-raised);
   color: var(--text-secondary);
 }
 
@@ -261,5 +261,5 @@
 }
 
 .md-emoji__item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-raised);
 }

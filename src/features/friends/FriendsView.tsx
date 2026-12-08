@@ -12,7 +12,7 @@ import {
 import { useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useUi } from '@/state/ui';
-import { Avatar, Button, EmptyState, IconButton, Kbd } from '@/components/ui';
+import { Avatar, Button, EmptyState, IconButton } from '@/components/ui';
 import type { Friend } from '@/lib/model';
 import './friends.css';
 
@@ -99,7 +99,9 @@ export function FriendsView({ friendId }: { friendId: string | null }) {
         <div className="md-friends__navfoot">
           <span className="md-friends__navdot" aria-hidden="true" />
           <div>
-            <p className="md-friends__navcount">{onlineCount} friends online</p>
+            <p className="md-friends__navcount">
+              {onlineCount} {onlineCount === 1 ? 'friend online' : 'friends online'}
+            </p>
             <p className="md-friends__navhint">
               {online ? 'Presence is live from your server.' : 'Local contacts only.'}
             </p>
@@ -113,10 +115,13 @@ export function FriendsView({ friendId }: { friendId: string | null }) {
           <span className="md-friends__topmeta">
             {friends.length} friends · {onlineCount} online
           </span>
-          <Button className="md-friends__add" onClick={() => openModal('add-friend')}>
-            <UserPlus size={13} />
-            <span>Add friend by username</span>
-            <Kbd>Enter</Kbd>
+          <Button
+            className="md-friends__add"
+            variant="primary"
+            icon={<UserPlus size={14} />}
+            onClick={() => openModal('add-friend')}
+          >
+            Add friend
           </Button>
         </header>
 
@@ -129,13 +134,11 @@ export function FriendsView({ friendId }: { friendId: string | null }) {
               placeholder="Search friends"
               aria-label="Search friends"
             />
-            <span className="md-friends__hint">Ctrl K</span>
           </label>
           <button
             type="button"
             className="md-friends__newgroup"
-            disabled
-            title="Group conversations are not available yet."
+            onClick={() => openModal('create-group')}
           >
             <Users size={14} /> New group
           </button>

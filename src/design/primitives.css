@@ -70,19 +70,41 @@
 }
 
 .md-btn--danger {
-  color: #d6a29b;
+  color: var(--red);
   background: transparent;
-  border-color: #3d2925;
+  border-color: color-mix(in srgb, var(--red) 34%, transparent);
 }
 
 .md-btn--danger:hover:not(:disabled) {
-  color: #e7c3bc;
-  background: #291c18;
-  border-color: #4c322b;
+  color: var(--text-primary);
+  background: var(--red-wash);
+  border-color: color-mix(in srgb, var(--red) 52%, transparent);
 }
 
 .md-btn--danger:active:not(:disabled) {
-  background: #33211d;
+  background: color-mix(in srgb, var(--red) 20%, transparent);
+}
+
+/* Safety-critical actions only: emergency stop, not routine destructive acts. */
+.md-btn--danger-strong {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--red) 22%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--red) 58%, transparent);
+  font-weight: 650;
+}
+
+.md-btn--danger-strong:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--red) 30%, var(--surface-raised));
+  border-color: var(--red);
+}
+
+.md-btn--danger-strong:active:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 36%, var(--surface-raised));
+}
+
+.md-btn--danger-strong:focus-visible {
+  outline-color: var(--red);
 }
 
 .md-btn--sm {

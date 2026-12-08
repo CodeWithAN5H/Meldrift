@@ -8,6 +8,7 @@ import {
   MicOff,
   ShieldCheck,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useRoom, useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
@@ -21,6 +22,7 @@ import { Avatar, IconButton } from '@/components/ui';
 import { describeConnection } from '@/lib/voice/model';
 import { modeLabel, presetLabel } from '@/lib/stream/model';
 import { copyText } from '@/lib/clipboard';
+import '@/features/voice/voice.css';
 import './room.css';
 
 const EMPTY_PARTICIPANTS: Record<string, never> = {};
@@ -33,6 +35,7 @@ export function ContextPanel({ roomId }: { roomId: string }) {
   const capturing = useVoice((state) => state.capturing);
   const micEnabled = useVoice((state) => state.micEnabled);
   const pushToast = useUi((state) => state.pushToast);
+  const toggleContext = useUi((state) => state.toggleContext);
   const online = useNetwork((state) => state.status === 'online');
   const remoteMembers = useNetwork((state) => state.members[roomId]);
   const members = online && remoteMembers && remoteMembers.length > 0 ? remoteMembers : null;
@@ -98,14 +101,23 @@ export function ContextPanel({ roomId }: { roomId: string }) {
 
   return (
     <aside className="md-context" aria-label="Room details">
-      <section className="md-card md-context__card">
+      <section className="md-context__section">
         <header className="md-context__head">
           <h2 className="md-eyebrow">
             Room members ({members ? members.length : 1})
           </h2>
-          <IconButton label="Copy invite code" onClick={() => void copyInvite()}>
-            <Copy size={14} />
-          </IconButton>
+          <span className="md-context__headactions">
+            <IconButton label="Copy invite code" onClick={() => void copyInvite()}>
+              <Copy size={14} />
+            </IconButton>
+            <IconButton
+              className="md-context__close"
+              label="Close room details"
+              onClick={toggleContext}
+            >
+              <X size={14} />
+            </IconButton>
+          </span>
         </header>
 
         {members ? (
@@ -165,10 +177,9 @@ export function ContextPanel({ roomId }: { roomId: string }) {
         )}
       </section>
 
-      <section className="md-card md-context__card">
+      <section className="md-context__section">
         <header className="md-context__head">
           <h2 className="md-eyebrow">Voice ({voiceRows.length})</h2>
-          <span className="md-context__tag">Session controls</span>
         </header>
 
         {voiceRows.length === 0 ? (
@@ -226,7 +237,7 @@ export function ContextPanel({ roomId }: { roomId: string }) {
         </p>
       </section>
 
-      <section className="md-spectate">
+      <section className="md-context__section md-spectate">
         <span className="md-spectate__icon" data-live={Boolean(streamSession)}>
           {streamSession ? <Eye size={20} /> : <Gamepad2 size={20} />}
         </span>
@@ -254,23 +265,22 @@ export function ContextPanel({ roomId }: { roomId: string }) {
       </section>
 
       {streamSession ? (
-        <section className="md-card md-context__card">
+        <section className="md-context__section">
           <header className="md-context__head">
-            <h2 className="md-eyebrow">
-              Remote control
-              {controlSession?.queue.length
-                ? ` · ${controlSession.queue.length} queued`
-                : ''}
-            </h2>
+            <h2 className="md-eyebrow">Remote control</h2>
             <span className="md-control__state" data-on={Boolean(controlSession?.enabled)}>
-              {controlSession?.enabled ? 'On' : 'Off'}
+              {controlSession?.queue.length
+                ? `${controlSession.queue.length} queued`
+                : controlSession?.enabled
+                  ? 'On'
+                  : 'Off'}
             </span>
           </header>
           <ControlPanel isOwner={room.isOwned} />
         </section>
       ) : null}
 
-      <section className="md-card md-context__card">
+      <section className="md-context__section">
         <header className="md-context__head">
           <h2 className="md-eyebrow">Session</h2>
         </header>

@@ -3,6 +3,7 @@ import {
   Copy,
   Gamepad2,
   PanelRight,
+  PanelRightClose,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -14,7 +15,7 @@ import { useVoiceRoom } from '@/state/voiceRoom';
 import { useStreamRoom } from '@/state/streamRoom';
 import { useControlRoom } from '@/state/controlRoom';
 import { useUi } from '@/state/ui';
-import { Button, EmptyState, IconButton, Pill, Spinner } from '@/components/ui';
+import { Button, EmptyState, IconButton, Pill } from '@/components/ui';
 import { Menu } from '@/components/Menu';
 import { ChatThread } from '@/features/chat/ChatThread';
 import { ControlQueueTab } from '@/features/room/ControlPanel';
@@ -127,11 +128,12 @@ export function RoomView({ roomId }: { roomId: string }) {
         </div>
 
         <div className="md-room__actions">
-          {!contextOpen ? (
-            <IconButton label="Show room details" onClick={toggleContext}>
-              <PanelRight size={16} />
-            </IconButton>
-          ) : null}
+          <IconButton
+            label={contextOpen ? 'Hide room details' : 'Show room details'}
+            onClick={toggleContext}
+          >
+            {contextOpen ? <PanelRightClose size={16} /> : <PanelRight size={16} />}
+          </IconButton>
           <Button variant="primary" size="sm" icon={<UserPlus size={14} />} onClick={() => void copyInvite()}>
             Invite
           </Button>
@@ -306,15 +308,6 @@ function RoomInfoTab({ roomId }: { roomId: string }) {
             : 'The host controls your access to the game.'}
         </span>
       </div>
-    </div>
-  );
-}
-
-/** Kept as a light suspense-free placeholder used by future stream mounting. */
-export function RoomLoading() {
-  return (
-    <div className="md-room__loading">
-      <Spinner size={18} />
     </div>
   );
 }

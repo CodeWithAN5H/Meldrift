@@ -438,8 +438,19 @@
     grid-template-columns: 46px var(--sidebar-w) minmax(0, 1fr);
   }
 
+  /* Below the three-column threshold the context panel becomes a drawer so
+     remote control and emergency stop stay reachable instead of disappearing. */
   .md-body[data-context="true"] .md-context {
-    display: none;
+    position: fixed;
+    top: var(--titlebar-h);
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-sticky);
+    display: flex;
+    width: min(280px, calc(100vw - 72px));
+    border-left: 1px solid var(--line-strong);
+    background: var(--surface-panel);
+    box-shadow: -28px 0 60px -36px rgba(0, 0, 0, 0.95);
   }
 }
 

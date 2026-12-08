@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   ChevronRight,
   Hash,
+  MessageSquare,
   Phone,
   Plus,
   UserPlus,
@@ -9,7 +10,7 @@ import {
 import { useWorkspace, scopeKey } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useUi } from '@/state/ui';
-import { Avatar, Button } from '@/components/ui';
+import { Avatar, Button, EmptyState } from '@/components/ui';
 import { relativeTime } from '@/lib/format';
 import type { Friend, Message, Room } from '@/lib/model';
 import './home.css';
@@ -17,6 +18,8 @@ import './home.css';
 export function HomeView() {
   const rooms = useWorkspace((state) => state.rooms);
   const friends = useWorkspace((state) => state.friends);
+  const groups = useWorkspace((state) => state.groups);
+  const servers = useWorkspace((state) => state.servers);
   const messages = useWorkspace((state) => state.messages);
   const online = useNetwork((state) => state.status === 'online');
   const navigate = useUi((state) => state.navigate);
@@ -51,6 +54,12 @@ export function HomeView() {
   const activity = useMemo(() => {
     const people = new Map(friends.map((friend) => [friend.id, friend.displayName]));
     const roomNames = new Map(rooms.map((room) => [room.id, room.name]));
+    const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+    const channelNames = new Map(
+      servers.flatMap((server) =>
+        server.channels.map((channel) => [channel.id, `#${channel.name}`] as const),
+      ),
+    );
     const entries: Array<{
       key: string;
       name: string;
@@ -63,21 +72,33 @@ export function HomeView() {
       const latest = thread[thread.length - 1];
       if (!latest) continue;
       const [scope, id] = key.split(':');
-      const name =
-        scope === 'dm'
-          ? (people.get(id) ?? 'Direct message')
-          : (roomNames.get(id) ?? 'Room');
+      const isDm = scope === 'dm';
+      const isGroup = scope === 'group';
+      const isChannel = scope === 'channel';
+      const name = isDm
+        ? (people.get(id) ?? 'Direct message')
+        : isGroup
+          ? (groupNames.get(id) ?? 'Group')
+          : isChannel
+            ? (channelNames.get(id) ?? 'Channel')
+            : (roomNames.get(id) ?? 'Room');
       entries.push({
         key,
         name,
-        scope: scope === 'dm' ? 'private message' : 'room message',
+        scope: isDm
+          ? 'private message'
+          : isGroup
+            ? 'group message'
+            : isChannel
+              ? 'server message'
+              : 'room message',
         body: latest.body,
         at: latest.createdAt,
       });
     }
 
     return entries.sort((a, b) => b.at - a.at).slice(0, 4);
-  }, [friends, messages, rooms]);
+  }, [friends, groups, messages, rooms, servers]);
 
   return (
     <div className="md-home">
@@ -125,7 +146,12 @@ export function HomeView() {
           onAction={() => navigate({ kind: 'friends' })}
         >
           {visibleFriends.length === 0 ? (
-            <HomeEmpty text="No friends yet." actionLabel="Add friend" onAction={() => openModal('add-friend')} />
+            <HomeEmpty
+              icon={<UserPlus size={19} />}
+              title="No friends yet"
+              actionLabel="Add friend"
+              onAction={() => openModal('add-friend')}
+            />
           ) : (
             visibleFriends.map((friend) => (
               <button
@@ -155,7 +181,12 @@ export function HomeView() {
           onAction={() => navigate({ kind: 'rooms' })}
         >
           {recentRooms.length === 0 ? (
-            <HomeEmpty text="No rooms yet." actionLabel="Create" onAction={() => openModal('create-room')} />
+            <HomeEmpty
+              icon={<Plus size={19} />}
+              title="No rooms yet"
+              actionLabel="Create"
+              onAction={() => openModal('create-room')}
+            />
           ) : (
             recentRooms.map((room) => (
               <RoomRow
@@ -174,7 +205,8 @@ export function HomeView() {
         >
           {conversations.length === 0 ? (
             <HomeEmpty
-              text="No direct messages yet."
+              icon={<MessageSquare size={19} />}
+              title="No direct messages yet"
               actionLabel="Open friends"
               onAction={() => navigate({ kind: 'friends' })}
             />
@@ -206,7 +238,8 @@ export function HomeView() {
         >
           {activity.length === 0 ? (
             <HomeEmpty
-              text="No recent activity."
+              icon={<Hash size={19} />}
+              title="No recent activity"
               actionLabel="Open rooms"
               onAction={() => navigate({ kind: 'rooms' })}
             />
@@ -276,21 +309,27 @@ function HomeCard({
 }
 
 function HomeEmpty({
-  text,
+  icon,
+  title,
   actionLabel,
   onAction,
 }: {
-  text: string;
+  icon: React.ReactNode;
+  title: string;
   actionLabel: string;
   onAction: () => void;
 }) {
   return (
-    <div className="md-homeempty">
-      <span>{text}</span>
-      <Button size="sm" onClick={onAction}>
-        {actionLabel}
-      </Button>
-    </div>
+    <EmptyState
+      icon={icon}
+      title={title}
+      compact
+      action={
+        <Button size="sm" onClick={onAction}>
+          {actionLabel}
+        </Button>
+      }
+    />
   );
 }
 

@@ -6,9 +6,9 @@
   flex: none;
   width: var(--avatar, 30px);
   height: var(--avatar, 30px);
-  border-radius: var(--r-lg);
-  background: linear-gradient(145deg, rgba(132, 169, 184, 0.24), rgba(132, 169, 184, 0.08));
-  border: 1px solid rgba(132, 169, 184, 0.28);
+  border-radius: var(--r-md);
+  background: var(--accent-wash);
+  border: 1px solid var(--line-accent);
   color: var(--accent-bright);
 }
 
@@ -54,7 +54,7 @@
 }
 
 .md-groupview__live {
-  color: var(--red);
+  color: var(--status-live);
   font-weight: 650;
 }
 
@@ -222,7 +222,7 @@
 
 .md-groupmember__voice[data-speaking="true"] {
   color: var(--accent-bright);
-  background: rgba(132, 169, 184, 0.15);
+  background: var(--accent-wash);
 }
 
 .md-grouppanel__text {

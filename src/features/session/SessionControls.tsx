@@ -39,7 +39,11 @@ export function SessionControlBar({
   online: boolean;
 }) {
   const profile = useWorkspace((state) => state.profile);
-  const selfId = useNetwork((state) => state.user?.id);
+  const accountId = useNetwork((state) => state.user?.id);
+  // Local rooms have no server account, but the local profile is still the
+  // identity that started the stream. Without this fallback the host sees
+  // "Request control" on their own share.
+  const selfId = accountId ?? profile?.id;
   const inVoice = useVoiceRoom((state) => state.roomId === scopeId);
   const status = useVoiceRoom((state) => (state.roomId === scopeId ? state.status : 'idle'));
   const joining = useVoiceRoom((state) => state.joining && state.roomId === scopeId);
@@ -74,9 +78,7 @@ export function SessionControlBar({
   const live = Boolean(streamSession) && streamBelongsHere;
   const hostId = live ? streamSession?.host.userId : undefined;
   const isStreamHost = Boolean(hostId && selfId && hostId === selfId);
-  const queued = Boolean(
-    controlSession?.queue.some((person) => person.userId === (selfId ?? profile?.id)),
-  );
+  const queued = Boolean(controlSession?.queue.some((person) => person.userId === selfId));
   const controlEnabled = Boolean(live && controlSession?.enabled);
   const controlAction =
     controlLocal === 'active' || controlLocal === 'connecting'

@@ -305,7 +305,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  border-radius: var(--r-xl);
+  border-radius: var(--r-sm);
   background: var(--surface-card);
   border: 1px solid var(--line);
   transition: border-color var(--dur-fast) var(--ease-out),
@@ -331,13 +331,9 @@
   height: 32px;
   flex: none;
   border-radius: var(--r-md);
-  color: var(--text-primary);
-  background: linear-gradient(
-    150deg,
-    color-mix(in srgb, var(--tile-a) 62%, #ffffff 4%),
-    color-mix(in srgb, var(--tile-a) 24%, #070809)
-  );
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: color-mix(in srgb, var(--tile-a) 74%, var(--text-primary));
+  background: color-mix(in srgb, var(--tile-a) 13%, var(--surface-raised));
+  border: 1px solid color-mix(in srgb, var(--tile-a) 28%, var(--line));
 }
 
 .md-roombrowser__title {

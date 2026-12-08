@@ -207,7 +207,7 @@ function HostControl() {
         <div className="md-control__actions">
           <Button
             size="sm"
-            variant="danger"
+            variant="danger-strong"
             icon={<ShieldAlert size={13} />}
             onClick={() => emergencyStop()}
           >
@@ -224,7 +224,7 @@ function HostControl() {
         </div>
       ) : (
         <div className="md-control__actions">
-          <Button size="sm" variant="danger" icon={<ShieldAlert size={13} />} onClick={() => emergencyStop()}>
+          <Button size="sm" variant="danger-strong" icon={<ShieldAlert size={13} />} onClick={() => emergencyStop()}>
             Emergency stop
           </Button>
           <Button size="sm" onClick={() => disable()}>
