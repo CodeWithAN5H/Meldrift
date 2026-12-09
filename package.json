@@ -16,17 +16,22 @@
     "server:test:packaged": "node scripts/test-packaged-server.mjs",
     "app:dev": "tauri dev",
     "app:build": "tauri build",
-    "app:package": "tauri build && node scripts/package.mjs"
+    "app:package": "tauri build && node scripts/package.mjs",
+    "version:set": "node scripts/set-version.mjs",
+    "release:local": "node scripts/release-local.mjs",
+    "release:local:test": "node scripts/release-local.mjs --allow-unsigned-installer",
+    "release:verify": "node scripts/verify-release.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "lucide-react": "^0.544.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "zustand": "^5.0.8"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.9.2",
+    "@tauri-apps/cli": "^2.12.6",
     "@types/node": "^22.18.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

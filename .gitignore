@@ -21,6 +21,8 @@ Thumbs.db
 
 # Local artifacts
 artifacts/
+# Local updater signing material. Never commit or upload this folder.
+.local-signing/
 *.log
 server/data/
 

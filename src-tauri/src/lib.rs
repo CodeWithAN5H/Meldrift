@@ -48,6 +48,7 @@ fn should_reveal_anyway(page_loaded: bool, waited: Duration) -> bool {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // MELDRIFT_DATA_DIR lets a second local instance keep its own
             // session while testing multi-client behaviour on one PC.

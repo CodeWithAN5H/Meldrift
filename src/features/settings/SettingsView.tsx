@@ -30,6 +30,7 @@ import { APP_VERSION, versionLabel } from '@/lib/version';
 import { METRIC_LABELS, diagnostics, type MetricName } from '@/lib/diagnostics';
 import { copyText } from '@/lib/clipboard';
 import { MicLevel } from '@/features/voice/MicLevel';
+import { UpdatePanel } from './UpdatePanel';
 import './settings.css';
 
 const SECTIONS = [
@@ -87,7 +88,7 @@ const SECTIONS = [
     label: 'About',
     icon: Info,
     group: 'App settings',
-    subtitle: 'Build information and the promise behind Meldrift.',
+    subtitle: 'Version, signed updates and the promise behind Meldrift.',
   },
 ] as const;
 
@@ -1191,6 +1192,9 @@ function AboutSection() {
         <p className="md-about__tag">Your game. Everyone's turn.</p>
         <p className="md-about__version">Version {versionLabel(APP_VERSION)}</p>
       </div>
+      <Group title="Updates">
+        <UpdatePanel />
+      </Group>
       <Group title="This build">
         <p className="md-about__text">
           Windows desktop shell with local rooms, chat, friends, peer-to-peer voice,

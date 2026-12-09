@@ -1,7 +1,7 @@
 /**
- * Single source of truth for the app version shown in the UI.
- * Kept in sync with package.json / tauri.conf.json / Cargo.toml by
- * scripts/check-version.mjs (run in CI).
+ * Runtime copy of the version shown in the UI.
+ * package.json is authoritative; `bun run version:set` writes this file and
+ * every other metadata file, and scripts/check-version.mjs verifies them.
  */
 export const APP_VERSION = '0.7.1-alpha.1';
 

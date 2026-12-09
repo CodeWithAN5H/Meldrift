@@ -10,7 +10,8 @@ premium tier.
 > self-hostable networking service, **real WebRTC voice**, **opt-in camera in
 > Room/Group/Server Voice**, **live game/window streaming**, **host-approved
 > remote keyboard/mouse control with player handoff**, the **M6 reliability
-> pass**, the **M7 release pipeline** and the **P0 signaling deployment fix** (a
+> pass**, the **M7 release pipeline**, the **M9 Windows lock safety work**, the
+> **M9.1 signed in-app updater**, and the **P0 signaling deployment fix** (a
 > bundled local server that starts with the app, plus an explicit remote-server
 > mode) are working. Camera hardware has not been physically verified; gamepad
 > forwarding and multiple simultaneous controllers are future milestones.
@@ -39,7 +40,8 @@ premium tier.
 | Reliability and soak (M6) | Working: reconnect matrix, stream/voice/control lifecycle cleanup, revoked-session detection, 35-minute two-pair soak, CPU/memory profiles and an installer upgrade test. Results and limitations in `docs/M6_VERIFICATION.md`. |
 | Gamepad forwarding | **Not built** — requires a privileged virtual-gamepad driver; documented future work |
 | Window tabs, PiP and file transfer | **Not built** — approved as M11, M12 and M13; no tab container, second window or transfer code exists |
-| Release pipeline (M7) | Working: tag-driven release workflow, version/tag validation, full test gates, two-stage signing hook, checksum and signature verification, generated release notes and draft-then-publish GitHub Releases. Builds are **unsigned** until a certificate is configured. |
+| Release pipeline (M7/M9.1) | Working: one authoritative version command, local signed release build, tag-driven GitHub Actions, version/tag validation, full test gates, Authenticode plus official Tauri updater signing, `latest.json`, checksum and signature verification, generated notes and draft-then-publish GitHub Releases. The first release is manual; future releases require all signing secrets. |
+| In-app updates (M9.1) | Settings → About shows the installed version, checks the signed GitHub Releases feed on request, shows release notes and download progress, verifies the Tauri signature, and requires explicit confirmation before install/restart. Installing a real upgrade has not yet been physically verified. |
 
 Meldrift does not show fake peers, fake latency or a fake "connected" state. A
 voice participant is only shown as connected when their actual WebRTC peer
@@ -155,12 +157,12 @@ bun run app:package
 Output: `artifacts/Meldrift-Setup.exe` (unsigned unless signing is configured —
 see `docs/RELEASING.md`).
 
-Release builds are produced by the tag-driven GitHub Actions workflow. It
-validates the tag, runs every test suite, builds and signs the executable
-before bundling, signs the installer when a certificate is configured, verifies
-the checksum and signature, attaches every verified asset to a draft GitHub
-Release and publishes that draft as a prerelease for an alpha/beta tag. See
-`docs/RELEASING.md` for the certificate secrets and the validation-only path.
+For a complete release build, use `bun run release:local`. It runs every check,
+Authenticode-signs the executable and installer, signs the final installer with
+the Tauri updater key, writes `latest.json`, verifies all artifacts and stops
+without uploading. The first release is uploaded manually; future tags use the
+tag-driven workflow. See `docs/UPDATES.md` for the first-release runbook,
+updater key backup, GitHub Secrets, troubleshooting and rollback limits.
 
 ## Tests
 
@@ -186,6 +188,7 @@ bun run server:build && bun run server:test:packaged  # real sidecar lifecycle
 - `docs/REMOTE_CONTROL.md` — input transport, Win32 injection, consent, safety, limits
 - `docs/STATUS.md` — completed work, known bugs, measured results, next steps
 - `docs/RELEASING.md` — versioning, installer, signing and GitHub Releases
+- `docs/UPDATES.md` — first local release, updater channel, key backup, in-app updates and rollback
 - `CONTRIBUTING.md` — setup, branch, commit and design-work rules for collaborators
 - `design-concepts/00-README.md` — the approved design package (specification, not production code)
 - `design-concepts/stage8/FINAL-REVIEW.md` — final design review, decisions and implementation readiness

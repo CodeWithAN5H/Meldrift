@@ -93,7 +93,9 @@ ${signing}
   Remote mode (\`docs/DEPLOYMENT.md\` in the source repository).
 - Streaming is peer-to-peer for up to four viewers.
 - Remote control is focus-based Win32 input injection, not a security sandbox.
-- There is no auto-update in this build.
+- **Signed in-app updates:** Settings → About checks the official GitHub
+  Releases feed on request. A downloaded update is verified with the embedded
+  Tauri public key, and installation always needs a second confirmation.
 - Verification evidence and known limitations: \`docs/STATUS.md\` in the source
   repository.
 `;

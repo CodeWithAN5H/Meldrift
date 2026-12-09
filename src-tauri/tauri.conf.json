@@ -31,9 +31,22 @@
       "csp": "default-src 'self'; img-src 'self' data: blob: https://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM5RURGMTU2NzI4QTMyMEQKUldRTk1vcHlWdkh0eVYyQmhlbStJZTVyeitsSktRMlRPWExOTjkvSUxTQUdXa0F5Q2MrN0dTaGUK",
+      "endpoints": [
+        "https://github.com/CodeWithAN5H/Meldrift/releases/download/updater-channel/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": false,
     "externalBin": ["binaries/meldrift-server"],
     "category": "Game",
     "shortDescription": "Free gaming rooms with voice, streaming and shared control.",

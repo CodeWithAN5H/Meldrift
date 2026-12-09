@@ -3,8 +3,8 @@
 Status: `0.7.1-alpha.1` (foundation, permanent UI, the networking foundation,
 real-time voice and the M7 opt-in camera amendment, game streaming, remote
 control with player handoff, the active-session UI, the reliability and
-verification pass, the signed-release pipeline and the P0 local signaling
-deployment fix).
+verification pass, the signed-release pipeline, signed in-app updates and the
+P0 local signaling deployment fix).
 
 ## Stack decisions
 
@@ -22,6 +22,7 @@ deployment fix).
 | Video capture (screenshare) | **WebView2 `getDisplayMedia` (Windows Graphics Capture)** | Chromium's supported Win32 capture path, no full-resolution frame copies over IPC and no second capture/WebRTC stack. The same picker provides window and display sources. See `docs/STREAMING.md`. |
 | Video transport | **WebRTC video-only peer connections, host → viewer mesh** | Reuses the WebView2 codec and ICE stack while keeping voice SDP independent. One connection per viewer, capped at four because the host uploads each encoded stream itself. |
 | Remote input | **WebRTC data channel + Win32 `SendInput`** | Input needs a reliable, ordered, low-latency path that does not touch the signaling server. A dedicated SCTP data channel beside the existing WebRTC peers reuses ICE/DTLS; Rust injects with the supported Win32 API. See `docs/REMOTE_CONTROL.md`. |
+| Updates | **Official Tauri 2 updater plugin** | Static `latest.json` on GitHub Releases, minisign verification with an embedded public key, explicit user confirmation and no silent install. See `docs/UPDATES.md`. |
 | Tests | **Vitest** + Rust `#[cfg(test)]` | Fast unit/integration coverage on both sides of the IPC boundary. |
 
 Deviations from the preferred stack: none. The only additions are Zustand (state

@@ -1,11 +1,14 @@
 name: Release
 
-# A tag push builds, tests and verifies the release, attaches the four
-# verified assets to a DRAFT GitHub Release, and only then publishes that same
-# draft. Nothing becomes public until every check and every upload has
-# succeeded, and an alpha/beta tag is always published as a prerelease.
-# A manual run with publish=false performs the whole build, signing, checksum
-# and verification path without creating any release.
+# Future releases are tag-driven. The first release is built locally and
+# uploaded by hand; MELDRIFT_RELEASE_AUTOMATION_ENABLED must be set to "true"
+# only after that first release exists. A tag push before then fails closed and
+# publishes nothing.
+#
+# The workflow builds a signed Authenticode installer, signs it again with the
+# official Tauri updater key, verifies latest.json, attaches everything to a
+# draft, publishes that draft, and then updates the non-versioned
+# updater-channel release with the new latest.json.
 
 on:
   push:
@@ -13,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing version tag to build (for example v0.7.0-alpha.1)'
+        description: 'Existing version tag to build (for example v0.7.1-alpha.1)'
         required: true
         type: string
       publish:
@@ -36,6 +39,10 @@ jobs:
     env:
       SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
       SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      MELDRIFT_UPDATER_CHANNEL_TAG: ${{ vars.MELDRIFT_UPDATER_CHANNEL_TAG || 'updater-channel' }}
+      GH_TOKEN: ${{ github.token }}
 
     steps:
       - uses: actions/checkout@v5
@@ -60,9 +67,60 @@ jobs:
           if ($tag -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(alpha|beta)\.(0|[1-9]\d*))?$') {
             throw "Tag '$tag' is not a supported release tag (expected v<major>.<minor>.<patch>[-alpha.N|-beta.N])."
           }
+          $version = $tag.Substring(1)
           "MELDRIFT_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MELDRIFT_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $publish = ("${{ github.event_name }}" -eq "push") -or ("${{ inputs.publish }}" -eq "true")
+          "SHOULD_PUBLISH=$($publish.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Output "Release tag: $tag"
-          Write-Output "Signing configured: $(-not [string]::IsNullOrWhiteSpace($env:SIGN_PFX_BASE64))"
+          Write-Output "Publish requested: $publish"
+
+      - name: Require automation approval and signing material
+        shell: pwsh
+        run: |
+          $publish = $env:SHOULD_PUBLISH -eq 'true'
+          $automation = "${{ vars.MELDRIFT_RELEASE_AUTOMATION_ENABLED }}"
+          if ($publish -and $automation -ne 'true') {
+            throw "Release automation is not enabled. Complete the first manual release and set repository variable MELDRIFT_RELEASE_AUTOMATION_ENABLED=true."
+          }
+          $missing = @()
+          foreach ($name in @('TAURI_SIGNING_PRIVATE_KEY','TAURI_SIGNING_PRIVATE_KEY_PASSWORD','SIGN_PFX_BASE64','SIGN_PFX_PASSWORD')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { $missing += $name }
+          }
+          if ($missing.Count -gt 0) {
+            throw "Missing required release secrets: $($missing -join ', '). Nothing was built or published."
+          }
+          Write-Output "Updater signing key: configured"
+          Write-Output "Authenticode certificate: configured"
+
+      - name: Refuse to overwrite a public release
+        if: env.SHOULD_PUBLISH == 'true'
+        shell: pwsh
+        run: |
+          $json = gh release view $env:MELDRIFT_TAG --json isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $release = $json | ConvertFrom-Json
+            if (-not $release.isDraft) {
+              throw "Release $env:MELDRIFT_TAG is already public. Bump the version and use a new tag."
+            }
+            Write-Output "Draft $env:MELDRIFT_TAG exists; its assets will be replaced only after verification."
+          } else {
+            Write-Output "No release exists for $env:MELDRIFT_TAG yet."
+          }
+
+      - name: Verify the updater channel release exists
+        if: env.SHOULD_PUBLISH == 'true'
+        shell: pwsh
+        run: |
+          $json = gh release view $env:MELDRIFT_UPDATER_CHANNEL_TAG --json isDraft,isPrerelease 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            throw "Updater channel release '$env:MELDRIFT_UPDATER_CHANNEL_TAG' is missing. Create it before publishing; nothing was published."
+          }
+          $release = $json | ConvertFrom-Json
+          if ($release.isDraft -or $release.isPrerelease) {
+            throw "Updater channel '$env:MELDRIFT_UPDATER_CHANNEL_TAG' must be a public, non-prerelease release."
+          }
+          Write-Output "Updater channel: $env:MELDRIFT_UPDATER_CHANNEL_TAG"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -71,7 +129,7 @@ jobs:
         working-directory: server
         run: bun install --frozen-lockfile
 
-      - name: Check version consistency
+      - name: Check version and tag consistency
         run: node scripts/check-version.mjs
 
       - name: Typecheck
@@ -80,8 +138,9 @@ jobs:
       - name: Frontend tests
         run: bun run test
 
-      # The Rust crate embeds the sidecar through tauri.conf.json externalBin,
-      # so the binary must exist before any cargo test/build. CI does the same.
+      - name: Frontend production build
+        run: bun run build
+
       - name: Build signaling sidecar
         run: bun run server:build
 
@@ -99,7 +158,6 @@ jobs:
         run: bun run tauri build --no-bundle
 
       - name: Decode signing certificate
-        if: env.SIGN_PFX_BASE64 != ''
         shell: pwsh
         run: |
           $path = Join-Path $env:RUNNER_TEMP "meldrift-signing.pfx"
@@ -107,56 +165,56 @@ jobs:
           "SIGN_PFX_PATH=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Sign application executable
-        if: env.SIGN_PFX_BASE64 != ''
         shell: pwsh
         run: ./scripts/sign.ps1 -Path 'src-tauri/target/release/meldrift.exe' -Require
 
-      - name: Bundle installer (unsigned build)
-        if: env.SIGN_PFX_BASE64 == ''
-        run: bun run tauri bundle --no-binary-patching --no-sign
-
       - name: Bundle installer with the signed executable
-        if: env.SIGN_PFX_BASE64 != ''
         run: bun run tauri bundle --no-binary-patching --no-sign
 
       - name: Sign installer
-        if: env.SIGN_PFX_BASE64 != ''
         shell: pwsh
         run: ./scripts/sign.ps1 -Require
 
-      - name: Record unsigned status explicitly
-        if: env.SIGN_PFX_BASE64 == ''
-        shell: pwsh
-        run: ./scripts/sign.ps1
-
       - name: Package installer and checksum
         env:
-          MELDRIFT_REQUIRE_SIGNING: ${{ secrets.SIGN_PFX_BASE64 != '' && '1' || '0' }}
+          MELDRIFT_REQUIRE_SIGNING: '1'
         run: node scripts/package.mjs
+
+      - name: Sign final installer with the Tauri updater key
+        run: node scripts/sign-updater.mjs
+
+      - name: Generate updater metadata
+        run: node scripts/updater-manifest.mjs
+
+      - name: Verify the updater signature cryptographically
+        run: cargo run --manifest-path src-tauri/Cargo.toml --example verify-updater -- artifacts/Meldrift-Setup.exe artifacts/Meldrift-Setup.exe.sig
 
       - name: Generate release notes
         run: node scripts/release-notes.mjs
 
-      - name: Verify release assets
+      - name: Verify release assets, signature and updater feed
         env:
-          MELDRIFT_REQUIRE_SIGNING: ${{ secrets.SIGN_PFX_BASE64 != '' && '1' || '0' }}
+          MELDRIFT_REQUIRE_SIGNING: '1'
+          MELDRIFT_REQUIRE_UPDATER: '1'
         run: node scripts/verify-release.mjs
 
-      - name: Upload build artifacts
+      - name: Upload verified build artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: meldrift-windows-installer
+          name: meldrift-windows-release
           path: |
             artifacts/Meldrift-Setup.exe
+            artifacts/Meldrift-Setup.exe.sig
+            artifacts/latest.json
             artifacts/SHA256SUMS.txt
             artifacts/build-report.json
             artifacts/RELEASE_NOTES.md
           if-no-files-found: error
 
-      # Phase 1: attach every verified asset to a draft. If any upload is
-      # missing or fails, the job stops here and nothing is public.
+      # Phase 1: attach every verified asset to a draft. If any upload fails,
+      # the job stops and nothing becomes public.
       - name: Attach verified assets to a draft release
-        if: github.event_name == 'push' || inputs.publish
+        if: env.SHOULD_PUBLISH == 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.MELDRIFT_TAG }}
@@ -167,15 +225,15 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             artifacts/Meldrift-Setup.exe
+            artifacts/Meldrift-Setup.exe.sig
+            artifacts/latest.json
             artifacts/SHA256SUMS.txt
             artifacts/build-report.json
             artifacts/RELEASE_NOTES.md
 
-      # Phase 2: publish the draft that already holds all four assets. A failed
-      # upload above means this step never runs, so no incomplete release can
-      # appear on the releases page.
+      # Phase 2: publish the draft that already holds every asset.
       - name: Publish the verified release
-        if: github.event_name == 'push' || inputs.publish
+        if: env.SHOULD_PUBLISH == 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.MELDRIFT_TAG }}
@@ -186,6 +244,21 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             artifacts/Meldrift-Setup.exe
+            artifacts/Meldrift-Setup.exe.sig
+            artifacts/latest.json
             artifacts/SHA256SUMS.txt
             artifacts/build-report.json
             artifacts/RELEASE_NOTES.md
+
+      # The manifest is promoted only after the versioned release assets are
+      # public, because its URL points at those assets. A failure here leaves
+      # the version public but does not advertise it to installed apps.
+      - name: Promote latest.json to the updater channel
+        if: env.SHOULD_PUBLISH == 'true'
+        shell: pwsh
+        run: |
+          gh release upload $env:MELDRIFT_UPDATER_CHANNEL_TAG artifacts/latest.json --clobber
+          if ($LASTEXITCODE -ne 0) {
+            throw "The version was published, but latest.json was not promoted. Fix the channel release before clients can see the update."
+          }
+          Write-Output "Promoted latest.json to $env:MELDRIFT_UPDATER_CHANNEL_TAG."

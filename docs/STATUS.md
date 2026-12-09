@@ -1,6 +1,6 @@
 # Meldrift status
 
-Version: `0.7.1-alpha.1` · Updated: 2026-12-07
+Version: `0.7.1-alpha.1` · Updated: 2026-12-09
 
 ## Completed
 
@@ -204,20 +204,42 @@ Version: `0.7.1-alpha.1` · Updated: 2026-12-07
   say they are unsigned; signed builds name the publisher and show how to
   verify.
 - Publication is two-phase: the verified assets are attached to a **draft**
-  release first, and that same draft is published only after all four uploads
+  release first, and that same draft is published only after every upload
   succeeded. A failed upload therefore leaves a draft, never an incomplete
   public release. A manual run with `publish: false` performs the entire build,
   test and verification path without creating any release.
-- Signing credentials: none are configured in this repository (0 repository
-  secrets, no local PFX). The pipeline is **signing-blocked**, not signed.
-  Required secrets are `SIGN_PFX_BASE64` and `SIGN_PFX_PASSWORD`; see
-  `docs/RELEASING.md`.
+- Signing credentials: no Authenticode certificate is configured in this
+  repository or on this PC. The Tauri updater key pair was generated locally
+  under ignored `.local-signing/`; the public half is embedded in
+  `tauri.conf.json`. A public release remains **blocked** until the Authenticode
+  certificate and all four GitHub secrets exist. See `docs/UPDATES.md`.
 - Neutral profile copy: onboarding and account fields no longer use the
   maintainer's personal name as a placeholder. `src/lib/profileText.ts` holds
   neutral `Display name` / `username` constants, existing saved profiles are
   untouched, and no display name is derived from the Windows account.
   `tests/profile-defaults.test.ts` scans shipped code and fixtures so a personal
   name cannot quietly return.
+
+**M9.1 — Release engineering and signed updater (unreleased)**
+- One authoritative version command (`bun run version:set <version>`) updates all
+  six metadata files; `scripts/check-version.mjs` verifies the tag matches.
+- `bun run release:local` is the first-release process: full checks, release
+  executable, Authenticode signing, NSIS installer, Tauri updater signature,
+  `latest.json`, checksum, build report and release notes. It never uploads.
+- The updater uses the official Tauri 2 plugin, a committed public minisign key,
+  an embedded HTTPS GitHub Releases endpoint, `requireSignedVersion` and the
+  passive NSIS install mode. The private key and passwords are never committed
+  or printed.
+- The updater feed is a non-versioned public `updater-channel` release holding
+  the newest `latest.json`; version releases stay alpha/beta prereleases. The
+  first release and the channel must be created manually and approved.
+- Settings → About has a manual Check for Updates action with version, release
+  notes, progress, explicit install confirmation and separate offline, error,
+  signature-failure, ready and installed states. It never checks, installs or
+  restarts silently.
+- Not verified: an actual installed-app upgrade. No first signed release has
+  been installed and no newer release has been downloaded through the UI. The
+  Authenticode certificate is not available on this machine.
 
 **P0 — Signaling server deployment**
 - Root cause of the unusable `127.0.0.1:8787`: the installer shipped no

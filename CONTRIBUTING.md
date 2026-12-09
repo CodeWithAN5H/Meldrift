@@ -35,8 +35,8 @@ Not built yet, and not to be described as working:
 - Gamepad forwarding and multiple simultaneous controllers.
 - Window tabs (M11), native second-window PiP (M12) and file transfer (M13);
   these are approved milestones, not shipped features.
-- Windows lock handling (M9).
 - Message editing.
+- Physical installed-app update verification (M9.1).
 
 ## 2. Prerequisites
 
@@ -90,6 +90,10 @@ Other useful commands:
 | `cd cloudflare && bun test` | Cloudflare adapter tests |
 | `cargo test --manifest-path src-tauri/Cargo.toml` | Rust tests |
 | `bun run app:package` | Build the installer into `artifacts/` |
+| `bun run release:local` | Signed local release build; never uploads |
+| `bun run release:local:test` | Internal test build without Authenticode |
+| `bun run release:verify` | Verify installer, updater signature and manifest |
+| `bun run version:set <version>` | Set one version in every metadata file |
 
 See `README.md` for Remote server mode, TURN configuration, the Cloudflare
 adapter and release builds.
@@ -182,8 +186,9 @@ history.
 
 `.github/workflows/ci.yml` runs on Windows: version consistency, typecheck,
 Vitest, frontend build, the sidecar lifecycle test, server tests and Rust tests.
-Release builds are tag-driven and unsigned unless a signing certificate is
-configured; see `docs/RELEASING.md`.
+The first release is built locally and uploaded manually. Future releases are
+tag-driven and require Authenticode plus the official Tauri updater signing
+secrets; see `docs/UPDATES.md` and `docs/RELEASING.md`.
 
 ## 10. Licence and bundled assets
 
