@@ -96,7 +96,13 @@ function useCompactSidebar(): boolean {
 
 function Shell() {
   const view = useUi((state) => state.view);
-  const lockBanner = useSessionLock((state) => state.locked || state.recovery);
+  const lockBanner = useSessionLock(
+    (state) =>
+      state.locked ||
+      state.recovery ||
+      state.monitoring === 'starting' ||
+      state.monitoring === 'unavailable',
+  );
   const contextOpen = useUi((state) => state.contextOpen);
   const sidebarCollapsed = useWorkspace((state) => state.settings.sidebarCollapsed);
   const sidebarWidth = useWorkspace((state) => state.settings.sidebarWidth);

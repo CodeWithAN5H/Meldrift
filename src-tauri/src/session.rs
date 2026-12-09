@@ -12,10 +12,64 @@
 //! the webview then stops microphone, camera and screen capture and revokes the
 //! server grant. Media capture can only be stopped by the WebView2 process, so
 //! that half is event-driven from this same native notification.
+//!
+//! If registration or the message loop fails, the monitor becomes
+//! `Unavailable` and holds the lock state closed. A supervisor retries
+//! registration, but recovery only reports the real desktop state; it never
+//! restarts media or remote control on its own.
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+
+/// Whether the native Windows lock watcher is able to observe session changes.
+/// `Starting` is intentionally distinct from `Unavailable`: it is the short
+/// registration window and media must not be allowed to start during it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionMonitoring {
+    Starting,
+    Active,
+    Unavailable,
+    /// Non-Windows builds have no WTS session to monitor. This is not a
+    /// Windows safety failure and must not disable that platform's media.
+    #[allow(dead_code)]
+    NotApplicable,
+}
+
+impl Default for SessionMonitoring {
+    fn default() -> Self {
+        Self::Starting
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct MonitorState {
+    health: SessionMonitoring,
+    generation: u64,
+}
+
+impl MonitorState {
+    pub fn health(&self) -> SessionMonitoring {
+        self.health
+    }
+
+    #[cfg(test)]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Moves to a new health state. Repeating the same state is ignored so a
+    /// retry loop does not repeatedly tear down the frontend.
+    pub fn set(&mut self, health: SessionMonitoring) -> bool {
+        if self.health == health {
+            return false;
+        }
+        self.health = health;
+        self.generation += 1;
+        true
+    }
+}
 
 /// The only lock state the rest of the app should read. `generation` makes the
 /// transition observable in tests and diagnostics without adding a second
@@ -51,6 +105,18 @@ impl LockState {
         })
     }
 
+    /// Forces the safety hold without claiming a Windows transition happened.
+    /// Used when monitoring itself fails and the real lock state is unknown.
+    pub fn hold(&mut self, reason: impl Into<String>) -> bool {
+        let changed = !self.locked;
+        self.locked = true;
+        self.reason = Some(reason.into());
+        if changed {
+            self.generation += 1;
+        }
+        changed
+    }
+
     pub fn locked(&self) -> bool {
         self.locked
     }
@@ -65,6 +131,13 @@ static STATE: Mutex<LockState> = Mutex::new(LockState {
     reason: None,
     generation: 0,
 });
+static MONITOR: Mutex<MonitorState> = Mutex::new(MonitorState {
+    health: SessionMonitoring::Starting,
+    generation: 0,
+});
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+// Kept as the compact flag used by control commands; it is derived from the
+// monitor state so a starting or retrying monitor can never look supported.
 static SUPPORTED: AtomicBool = AtomicBool::new(false);
 
 /// Public status returned to the webview during startup and after a page reload.
@@ -74,19 +147,40 @@ static SUPPORTED: AtomicBool = AtomicBool::new(false);
 #[serde(rename_all = "camelCase")]
 pub struct SessionLockStatus {
     pub locked: bool,
+    pub monitoring: SessionMonitoring,
     pub reason: Option<String>,
     pub supported: bool,
 }
 
+pub fn monitoring() -> SessionMonitoring {
+    let guard = match MONITOR.lock() {
+        Ok(guard) => guard,
+        Err(poison) => poison.into_inner(),
+    };
+    guard.health()
+}
+
+fn set_monitoring(health: SessionMonitoring) -> bool {
+    let mut guard = match MONITOR.lock() {
+        Ok(guard) => guard,
+        Err(poison) => poison.into_inner(),
+    };
+    let changed = guard.set(health);
+    SUPPORTED.store(health == SessionMonitoring::Active, Ordering::Relaxed);
+    changed
+}
+
 pub fn status() -> SessionLockStatus {
+    let monitor = monitoring();
     let guard = match STATE.lock() {
         Ok(guard) => guard,
         Err(poison) => poison.into_inner(),
     };
     SessionLockStatus {
         locked: guard.locked(),
+        monitoring: monitor,
         reason: guard.reason(),
-        supported: SUPPORTED.load(Ordering::Relaxed),
+        supported: monitor == SessionMonitoring::Active,
     }
 }
 
@@ -98,7 +192,8 @@ pub fn is_locked() -> bool {
     guard.locked()
 }
 
-/// `true` only when this build can actually observe Windows session changes.
+/// `true` only while the native lock watcher is actively registered. A
+/// starting or failed watcher must keep remote control from arming or injecting.
 pub fn supported() -> bool {
     SUPPORTED.load(Ordering::Relaxed)
 }
@@ -117,12 +212,57 @@ pub fn announce(app: &tauri::AppHandle) {
 }
 
 pub fn shutdown() {
+    SHUTTING_DOWN.store(true, Ordering::Relaxed);
     platform::shutdown();
 }
 
-fn transition(app: &tauri::AppHandle, locked: bool, reason: &str) {
+fn emit_status(app: &tauri::AppHandle, reason: Option<String>) {
     use tauri::Emitter;
+    let mut state = status();
+    if reason.is_some() {
+        state.reason = reason;
+    }
+    let _ = app.emit("system://lock-state", state);
+}
 
+/// The watcher could not be established or stopped after being active. This is
+/// a safety hold, not an unlocked state: native input is released before the
+/// webview sees the event, and the webview tears down every media path.
+fn mark_unavailable(app: &tauri::AppHandle, reason: &str) {
+    if !set_monitoring(SessionMonitoring::Unavailable) {
+        return;
+    }
+    {
+        let mut guard = match STATE.lock() {
+            Ok(guard) => guard,
+            Err(poison) => poison.into_inner(),
+        };
+        guard.hold(reason);
+    }
+    crate::control::on_session_lock(reason);
+    emit_status(app, Some(reason.to_owned()));
+}
+
+/// Registration succeeded. The caller supplies the desktop state read after
+/// registration, so recovery emits one coherent active snapshot instead of
+/// briefly reporting an intermediate state.
+fn mark_active(app: &tauri::AppHandle, locked: bool, reason: &str) {
+    if set_monitoring(SessionMonitoring::Active) {
+        apply_lock(locked, reason);
+        emit_status(app, Some(reason.to_owned()));
+    }
+}
+
+fn mark_starting() {
+    set_monitoring(SessionMonitoring::Starting);
+}
+
+#[cfg(not(windows))]
+fn mark_not_applicable() {
+    set_monitoring(SessionMonitoring::NotApplicable);
+}
+
+fn apply_lock(locked: bool, reason: &str) -> bool {
     let changed = {
         let mut guard = match STATE.lock() {
             Ok(guard) => guard,
@@ -131,7 +271,7 @@ fn transition(app: &tauri::AppHandle, locked: bool, reason: &str) {
         guard.apply(locked, reason)
     };
     let Some(change) = changed else {
-        return;
+        return false;
     };
     if change.locked {
         // Safety-critical half happens before the event is emitted: no queued
@@ -139,14 +279,13 @@ fn transition(app: &tauri::AppHandle, locked: bool, reason: &str) {
         // if the webview is busy or the page has crashed.
         crate::control::on_session_lock(&change.reason);
     }
-    let _ = app.emit(
-        "system://lock-state",
-        SessionLockStatus {
-            locked: change.locked,
-            reason: Some(change.reason),
-            supported: supported(),
-        },
-    );
+    true
+}
+
+fn transition(app: &tauri::AppHandle, locked: bool, reason: &str) {
+    if apply_lock(locked, reason) {
+        emit_status(app, Some(reason.to_owned()));
+    }
 }
 
 fn announce_inner(app: &tauri::AppHandle) {
@@ -156,10 +295,13 @@ fn announce_inner(app: &tauri::AppHandle) {
 
 #[cfg(windows)]
 mod platform {
-    use super::{announce_inner, transition, SUPPORTED};
+    use super::{
+        announce_inner, mark_active, mark_starting, mark_unavailable, transition, SHUTTING_DOWN,
+    };
     use std::ffi::c_void;
     use std::ptr;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
 
     type Hwnd = isize;
 
@@ -211,6 +353,7 @@ mod platform {
     ];
 
     static THREAD_ID: AtomicU32 = AtomicU32::new(0);
+    const MONITOR_RETRY: Duration = Duration::from_secs(5);
 
     #[repr(C)]
     struct Msg {
@@ -271,15 +414,53 @@ mod platform {
     }
 
     pub fn init(app: &tauri::AppHandle) {
-        SUPPORTED.store(false, Ordering::Relaxed);
+        SHUTTING_DOWN.store(false, Ordering::Relaxed);
+        mark_starting();
         let app = app.clone();
         // Query synchronously before the webview can arm remote control or open
-        // the microphone. The spawned thread below repeats this check after
-        // registration so a lock between these two points is still caught.
+        // the microphone. The watcher repeats this check after registration so
+        // a lock between these two points is still caught.
         if current_locked() {
             transition(&app, true, "Windows was already locked when Meldrift started.");
         }
-        std::thread::spawn(move || unsafe {
+        let thread_app = app.clone();
+        let spawned = std::thread::Builder::new()
+            .name("meldrift-session-monitor".into())
+            .spawn(move || {
+                let app = thread_app;
+                while !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    if !run_monitor(&app) {
+                        break;
+                    }
+                    if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    mark_unavailable(
+                        &app,
+                        "Windows lock monitoring stopped. Media and remote control are paused.",
+                    );
+                    // Retry registration without ever treating the gap as
+                    // unlocked. The frontend stays in its explicit safety state
+                    // until a fresh active status is observed.
+                    let until = Instant::now() + MONITOR_RETRY;
+                    while Instant::now() < until && !SHUTTING_DOWN.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+                THREAD_ID.store(0, Ordering::Relaxed);
+            });
+        if spawned.is_err() {
+            mark_unavailable(
+                &app,
+                "Windows lock monitoring could not start. Media and remote control are paused.",
+            );
+        }
+    }
+
+    /// Runs one registered watcher. Returns `true` when it failed and should be
+    /// retried, or `false` when the application is shutting down cleanly.
+    fn run_monitor(app: &tauri::AppHandle) -> bool {
+        unsafe {
             let hwnd = CreateWindowExW(
                 0,
                 STATIC_CLASS.as_ptr(),
@@ -295,27 +476,28 @@ mod platform {
                 ptr::null_mut(),
             );
             if hwnd == 0 {
-                SUPPORTED.store(false, Ordering::Relaxed);
-                eprintln!("[meldrift] Windows session notifications unavailable");
-                return;
+                eprintln!("[meldrift] Windows session notification window failed");
+                return true;
             }
-            THREAD_ID.store(
-                win_thread_id(),
-                Ordering::Relaxed,
-            );
+            THREAD_ID.store(win_thread_id(), Ordering::Relaxed);
             if WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) == 0 {
-                SUPPORTED.store(false, Ordering::Relaxed);
                 eprintln!("[meldrift] WTSRegisterSessionNotification failed");
                 DestroyWindow(hwnd);
-                return;
+                THREAD_ID.store(0, Ordering::Relaxed);
+                return true;
             }
-            SUPPORTED.store(true, Ordering::Relaxed);
-
-            // A launch while the workstation is already locked must start in
-            // the safe state; no unlock event is coming for the initial state.
-            if current_locked() {
-                transition(&app, true, "Windows was already locked when Meldrift started.");
-            }
+            // Registration can race a lock. Query after registering rather than
+            // assuming the pre-registration check is still current.
+            let locked = current_locked();
+            mark_active(
+                app,
+                locked,
+                if locked {
+                    "Windows is locked. Media and remote control are paused."
+                } else {
+                    "Windows lock monitoring is active. Media stays paused after any interruption."
+                },
+            );
 
             let mut message: Msg = std::mem::zeroed();
             loop {
@@ -326,23 +508,23 @@ mod platform {
                 match message.message {
                     WM_WTSSESSION_CHANGE => match message.w_param {
                         WTS_SESSION_LOCK => {
-                            transition(&app, true, "Windows locked. Media and remote control stopped.");
+                            transition(app, true, "Windows locked. Media and remote control stopped.");
                         }
                         WTS_SESSION_UNLOCK => {
-                            transition(&app, false, "Windows unlocked. Media stays paused until you resume it.");
+                            transition(app, false, "Windows unlocked. Media stays paused until you resume it.");
                         }
                         _ => {}
                     },
                     WM_POWERBROADCAST => match message.w_param {
                         PBT_APMSUSPEND => {
-                            transition(&app, true, "Windows is going to sleep. Media and remote control stopped.");
+                            transition(app, true, "Windows is going to sleep. Media and remote control stopped.");
                         }
                         PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
                             // Resume can land on the lock screen. Only clear the
                             // safety pause when the input desktop is not secure.
                             let locked = current_locked();
                             transition(
-                                &app,
+                                app,
                                 locked,
                                 if locked {
                                     "Windows resumed on the lock screen. Media stays paused."
@@ -362,9 +544,9 @@ mod platform {
 
             WTSUnRegisterSessionNotification(hwnd);
             DestroyWindow(hwnd);
-            SUPPORTED.store(false, Ordering::Relaxed);
             THREAD_ID.store(0, Ordering::Relaxed);
-        });
+            !SHUTTING_DOWN.load(Ordering::Relaxed)
+        }
     }
 
     pub fn announce(app: &tauri::AppHandle) {
@@ -459,11 +641,10 @@ mod platform {
 
 #[cfg(not(windows))]
 mod platform {
-    use super::{announce_inner, SUPPORTED};
-    use std::sync::atomic::Ordering;
+    use super::{announce_inner, mark_not_applicable};
 
     pub fn init(_app: &tauri::AppHandle) {
-        SUPPORTED.store(false, Ordering::Relaxed);
+        mark_not_applicable();
     }
 
     pub fn announce(app: &tauri::AppHandle) {
@@ -513,5 +694,41 @@ mod tests {
         assert!(state.apply(true, "duplicate suspend").is_none());
         state.apply(false, "resume").expect("resume");
         assert!(!state.locked());
+    }
+
+    #[test]
+    fn registration_failure_at_startup_is_unavailable_not_unlocked() {
+        let mut monitor = MonitorState::default();
+        assert_eq!(monitor.health(), SessionMonitoring::Starting);
+        assert!(monitor.set(SessionMonitoring::Unavailable));
+        assert_eq!(monitor.health(), SessionMonitoring::Unavailable);
+        assert_eq!(monitor.generation(), 1);
+        assert!(!monitor.set(SessionMonitoring::Unavailable));
+        assert_eq!(monitor.generation(), 1);
+    }
+
+    #[test]
+    fn monitor_recovery_is_a_new_active_state_and_does_not_clear_the_safety_hold() {
+        let mut monitor = MonitorState::default();
+        let mut lock = LockState::default();
+        monitor.set(SessionMonitoring::Unavailable);
+        assert!(lock.hold("monitoring unavailable"));
+        assert!(lock.locked());
+
+        assert!(monitor.set(SessionMonitoring::Active));
+        assert_eq!(monitor.health(), SessionMonitoring::Active);
+        // Health recovery alone is not an unlock; the real desktop query decides.
+        assert!(lock.locked());
+        assert!(lock.apply(false, "Windows is unlocked").is_some());
+        assert!(!lock.locked());
+    }
+
+    #[test]
+    fn a_monitoring_hold_is_idempotent_and_never_reports_unlocked() {
+        let mut lock = LockState::default();
+        assert!(lock.hold("monitoring unavailable"));
+        assert!(!lock.hold("still unavailable"));
+        assert!(lock.locked());
+        assert_eq!(lock.reason().as_deref(), Some("still unavailable"));
     }
 }

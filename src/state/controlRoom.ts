@@ -381,7 +381,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
 
   enable: async () => {
     const state = get();
-    if (!state.roomId || useSessionLock.getState().locked) return false;
+    if (!state.roomId || useSessionLock.getState().blocked) return false;
     set({ lockSuspended: false });
     if (!controlDesktop.available()) {
       set({ error: 'Remote control needs the Windows desktop app.' });
@@ -418,7 +418,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
 
   request: () => {
     const state = get();
-    if (!state.roomId || !state.session?.enabled || useSessionLock.getState().locked) return;
+    if (!state.roomId || !state.session?.enabled || useSessionLock.getState().blocked) return;
     // A new request is fresh consent: it is allowed only after the host has
     // explicitly re-enabled control following an unlock.
     if (!send({ t: 'control.request', roomId: state.roomId })) return;
@@ -434,7 +434,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   approve: async (userId) => {
     const state = get();
     if (!state.roomId || !state.session) return;
-    if (useSessionLock.getState().locked) return;
+    if (useSessionLock.getState().blocked) return;
     set({ lockSuspended: false });
     if (!controlDesktop.available()) {
       set({ error: 'Remote control needs the Windows desktop app.' });
@@ -456,7 +456,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       // Arming focuses the game and verifies it; it happens before approval so
       // no grant ever exists without a valid Windows target.
       const armed = await controlDesktop.arm(target.id);
-      if (useSessionLock.getState().locked) {
+      if (useSessionLock.getState().blocked) {
         void controlDesktop.end().catch(() => undefined);
         set({ busy: false, armed: null });
         return;
@@ -512,7 +512,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
 
   startControlling: async () => {
     const state = get();
-    if (!state.grant || controllerSession || useSessionLock.getState().locked) return;
+    if (!state.grant || controllerSession || useSessionLock.getState().blocked) return;
     const transport = getVoiceTransport();
     if (!transport) {
       set({ error: 'Sign in to the server to control a game.', local: 'error' });
@@ -677,7 +677,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       case 'control.granted': {
         const grant = event.grant;
         if (grant.roomId !== get().roomId) return;
-        if (useSessionLock.getState().locked) {
+        if (useSessionLock.getState().blocked) {
           // A grant that was already in flight when Windows locked must not arm
           // a target or create a data channel after the lock.
           send({ t: 'control.revoke', roomId: grant.roomId });

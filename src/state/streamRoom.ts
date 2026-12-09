@@ -12,7 +12,7 @@ import { getVoiceTransport } from '@/lib/voice/transport';
 import { toIceServers } from '@/lib/voice/model';
 import { useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
-import { useSessionLock } from '@/state/sessionLock';
+import { lockGuardMessage, useSessionLock } from '@/state/sessionLock';
 import {
   adaptEncoding,
   describeCaptureError,
@@ -450,8 +450,8 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
   startHosting: async ({ roomId, mode, preset }) => {
     const current = get();
     if (current.hosting) return false;
-    if (useSessionLock.getState().locked) {
-      useUi.getState().pushToast('Windows is locked. Screen sharing can start after you unlock.', 'info');
+    if (useSessionLock.getState().blocked) {
+      useUi.getState().pushToast(lockGuardMessage('Screen sharing'), 'info');
       return false;
     }
     const transport = getVoiceTransport();
@@ -508,7 +508,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
     // The lock handler increments the generation and stops any capture that was
     // already open. Never install the stream returned by a picker that outlived
     // the lock transition.
-    if (generation !== hostGeneration || useSessionLock.getState().locked) {
+    if (generation !== hostGeneration || useSessionLock.getState().blocked) {
       stream.getTracks().forEach((track) => {
         try {
           track.stop();
@@ -516,8 +516,8 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
           // Already stopped.
         }
       });
-      if (useSessionLock.getState().locked) {
-        set({ hosting: false, hostPhase: 'paused', notice: 'Windows locked. Sharing stays paused until you resume it.' });
+      if (useSessionLock.getState().blocked) {
+        set({ hosting: false, hostPhase: 'paused', notice: lockGuardMessage('Screen sharing') });
       }
       return false;
     }
@@ -547,7 +547,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       onError: (message) => useUi.getState().pushToast(message, 'error'),
     });
     await hostSession.applyEncoding(encodeState, preset);
-    if (generation !== hostGeneration || useSessionLock.getState().locked) {
+    if (generation !== hostGeneration || useSessionLock.getState().blocked) {
       hostSession?.closeAll();
       hostSession = null;
       stoppingCapture = true;
@@ -588,7 +588,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       return false;
     }
 
-    if (generation !== hostGeneration || useSessionLock.getState().locked || !hostSession) {
+    if (generation !== hostGeneration || useSessionLock.getState().blocked || !hostSession) {
       stream.getTracks().forEach((track) => {
         try {
           track.stop();
@@ -655,7 +655,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
   resumePausedShare: async () => {
     const state = get();
     const paused = state.pausedShare;
-    if (!paused || useSessionLock.getState().locked) return false;
+    if (!paused || useSessionLock.getState().blocked) return false;
     if (paused.roomId !== state.roomId) {
       set({ pausedShare: null });
       return false;

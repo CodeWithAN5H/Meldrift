@@ -16,14 +16,21 @@ export type SessionLockEffect =
   | 'revoke-control'
   | 'show-recovery';
 
+export type SessionMonitoring = 'starting' | 'active' | 'unavailable' | 'notApplicable';
+
 export interface SessionLockPayload {
   locked: boolean;
+  monitoring?: SessionMonitoring;
   reason: string | null;
   supported?: boolean;
 }
 
 export interface SessionLockState {
   locked: boolean;
+  /** Safety gate for media starts and control. True while locked, starting, or
+   *  while native lock monitoring is unavailable. */
+  blocked: boolean;
+  monitoring: SessionMonitoring;
   supported: boolean;
   reason: string | null;
   since: number | null;
@@ -33,8 +40,17 @@ export interface SessionLockState {
   dismissRecovery: () => void;
 }
 
+const ALL_TEARDOWNS: SessionLockEffect[] = [
+  'suspend-camera',
+  'suspend-stream',
+  'suspend-microphone',
+  'revoke-control',
+];
+
 export const useSessionLock = create<SessionLockState>((set, get) => ({
   locked: false,
+  blocked: false,
+  monitoring: 'active',
   supported: false,
   reason: null,
   since: null,
@@ -42,32 +58,68 @@ export const useSessionLock = create<SessionLockState>((set, get) => ({
 
   apply: (payload, now = Date.now()) => {
     const current = get();
-    if (current.locked === payload.locked) {
+    const monitoring = payload.monitoring ?? 'active';
+    const supported = Boolean(payload.supported ?? current.supported);
+    const lockChanged = current.locked !== payload.locked;
+    const monitorChanged = current.monitoring !== monitoring;
+    if (!lockChanged && !monitorChanged) {
       // A delayed or repeated notification is not a new safety transition.
-      if (current.supported !== Boolean(payload.supported)) {
-        set({ supported: Boolean(payload.supported) });
-      }
+      if (current.supported !== supported) set({ supported });
       return [];
+    }
+
+    if (monitoring === 'unavailable') {
+      // Unknown real state is never reported as unlocked. The host is held
+      // exactly like a lock until the watcher recovers and the desktop is read.
+      set({
+        locked: true,
+        blocked: true,
+        monitoring,
+        supported,
+        reason: payload.reason ?? 'Windows lock monitoring is unavailable.',
+        since: now,
+        recovery: false,
+      });
+      return ALL_TEARDOWNS;
+    }
+
+    if (monitoring === 'starting') {
+      set({
+        locked: payload.locked,
+        blocked: true,
+        monitoring,
+        supported,
+        reason: payload.reason ?? 'Checking Windows lock monitoring.',
+        since: payload.locked ? now : current.since,
+        recovery: false,
+      });
+      return lockChanged && payload.locked ? ALL_TEARDOWNS : [];
     }
 
     if (payload.locked) {
       set({
         locked: true,
-        supported: Boolean(payload.supported ?? current.supported),
+        blocked: true,
+        monitoring,
+        supported,
         reason: payload.reason ?? 'Windows locked.',
-        since: now,
+        since: lockChanged ? now : current.since,
         recovery: false,
       });
-      return ['suspend-camera', 'suspend-stream', 'suspend-microphone', 'revoke-control'];
+      // Recovery from an unavailable watcher already tore everything down.
+      return lockChanged ? ALL_TEARDOWNS : [];
     }
 
+    const recovered = lockChanged || current.monitoring === 'unavailable';
     set({
       locked: false,
-      supported: Boolean(payload.supported ?? current.supported),
+      blocked: false,
+      monitoring,
+      supported,
       reason: payload.reason ?? current.reason,
-      recovery: true,
+      recovery: recovered,
     });
-    return ['show-recovery'];
+    return recovered ? ['show-recovery'] : [];
   },
 
   dismissRecovery: () => set({ recovery: false }),
@@ -85,6 +137,17 @@ export interface SessionLockDeps {
  * after unlock the user must re-enable the microphone/camera, start a new share,
  * and request control again through the existing explicit flows.
  */
+export function lockGuardMessage(action: string): string {
+  const { monitoring } = useSessionLock.getState();
+  if (monitoring === 'unavailable') {
+    return `Windows lock monitoring is unavailable. ${action} can start after it recovers.`;
+  }
+  if (monitoring === 'starting') {
+    return `Windows lock monitoring is starting. ${action} can start after it is ready.`;
+  }
+  return `Windows is locked. ${action} can start after you unlock.`;
+}
+
 export async function applySessionLockEffects(
   effects: SessionLockEffect[],
   reason: string,
@@ -100,8 +163,8 @@ export async function applySessionLockEffects(
       // released held input independently of this webview.
     }
   };
-  if (effects.includes('suspend-microphone')) await run(() => deps.suspendMicrophone(reason));
   if (effects.includes('suspend-camera')) await run(() => deps.suspendCamera(reason));
   if (effects.includes('suspend-stream')) await run(() => deps.suspendStream(reason));
+  if (effects.includes('suspend-microphone')) await run(() => deps.suspendMicrophone(reason));
   if (effects.includes('revoke-control')) await run(() => deps.revokeControl(reason));
 }

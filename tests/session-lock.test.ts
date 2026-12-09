@@ -12,6 +12,8 @@ import {
 function reset() {
   useSessionLock.setState({
     locked: false,
+    blocked: false,
+    monitoring: 'active',
     supported: true,
     reason: null,
     since: null,
@@ -124,5 +126,84 @@ describe('Windows lock transitions', () => {
     expect(useSessionLock.getState().recovery).toBe(true);
     useSessionLock.getState().dismissRecovery();
     expect(useSessionLock.getState().recovery).toBe(false);
+  });
+
+  it('treats monitoring unavailable as a fail-closed state, not an unlock', () => {
+    const effects = useSessionLock.getState().apply({
+      // Unknown must never be accepted as an unlocked payload.
+      locked: false,
+      monitoring: 'unavailable',
+      reason: 'WTS registration failed.',
+      supported: false,
+    });
+
+    expect(effects).toEqual([
+      'suspend-camera',
+      'suspend-stream',
+      'suspend-microphone',
+      'revoke-control',
+    ]);
+    expect(useSessionLock.getState()).toMatchObject({
+      locked: true,
+      blocked: true,
+      monitoring: 'unavailable',
+      supported: false,
+      recovery: false,
+    });
+  });
+
+  it('tears down again when monitoring becomes unhealthy after being active', async () => {
+    useSessionLock.getState().apply({ locked: false, monitoring: 'active', reason: null });
+    const effects = useSessionLock.getState().apply({
+      locked: true,
+      monitoring: 'unavailable',
+      reason: 'The lock watcher stopped.',
+      supported: false,
+    });
+    const calls = deps();
+    await applySessionLockEffects(effects, 'The lock watcher stopped.', calls);
+
+    expect(calls.suspendMicrophone).toHaveBeenCalledTimes(1);
+    expect(calls.suspendCamera).toHaveBeenCalledTimes(1);
+    expect(calls.suspendStream).toHaveBeenCalledTimes(1);
+    expect(calls.revokeControl).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers monitoring without restoring media or control', () => {
+    useSessionLock.getState().apply({
+      locked: true,
+      monitoring: 'unavailable',
+      reason: 'WTS registration failed.',
+      supported: false,
+    });
+    const effects = useSessionLock.getState().apply({
+      locked: false,
+      monitoring: 'active',
+      reason: 'Windows lock monitoring recovered.',
+      supported: true,
+    });
+
+    expect(effects).toEqual(['show-recovery']);
+    expect(useSessionLock.getState()).toMatchObject({
+      locked: false,
+      blocked: false,
+      monitoring: 'active',
+      recovery: true,
+    });
+  });
+
+  it('keeps media blocked while monitoring is still starting', () => {
+    const effects = useSessionLock.getState().apply({
+      locked: false,
+      monitoring: 'starting',
+      reason: 'Checking lock monitoring.',
+    });
+
+    expect(effects).toEqual([]);
+    expect(useSessionLock.getState()).toMatchObject({
+      blocked: true,
+      monitoring: 'starting',
+      recovery: false,
+    });
   });
 });

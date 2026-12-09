@@ -1,4 +1,4 @@
-import { Lock, MicOff, MonitorOff, ShieldOff, VideoOff, X } from 'lucide-react';
+import { Lock, MicOff, MonitorOff, ShieldAlert, ShieldOff, VideoOff, X } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { useControlRoom } from '@/state/controlRoom';
 import { useNetwork } from '@/state/network';
@@ -8,10 +8,12 @@ import { useVoiceRoom } from '@/state/voiceRoom';
 
 /**
  * Status only. It never starts capture, restarts a stream or re-requests
- * control; every recovery action below is an explicit button.
+ * control; every recovery action below is an explicit button and is hidden
+ * while monitoring is unavailable or still starting.
  */
 export function SessionLockBanner() {
   const locked = useSessionLock((state) => state.locked);
+  const monitoring = useSessionLock((state) => state.monitoring);
   const recovery = useSessionLock((state) => state.recovery);
   const dismissRecovery = useSessionLock((state) => state.dismissRecovery);
   const micSuspended = useVoiceRoom((state) => state.micSuspended);
@@ -23,32 +25,60 @@ export function SessionLockBanner() {
   const controlSuspended = useControlRoom((state) => state.lockSuspended);
   const online = useNetwork((state) => state.status === 'online');
 
-  if (!locked && !recovery) return null;
+  const unavailable = monitoring === 'unavailable';
+  const starting = monitoring === 'starting';
+  if (!locked && !recovery && !unavailable && !starting) return null;
 
+  const canRecover = !locked && !unavailable && !starting;
   const showVoice = micSuspended && Boolean(voiceRoomId);
   const showShare = Boolean(pausedShare && pausedShare.roomId === streamRoomId);
+  const title = unavailable
+    ? 'Windows lock monitoring unavailable'
+    : locked
+      ? 'Windows is locked'
+      : starting
+        ? 'Checking Windows lock monitoring'
+        : 'Session paused';
+  const text = unavailable
+    ? 'Meldrift cannot detect Windows lock events, so microphone, camera, sharing and remote control are stopped. Membership stays connected.'
+    : locked
+      ? 'Microphone, camera, sharing and remote control are stopped. Membership stays connected.'
+      : starting
+        ? 'Meldrift is establishing the Windows lock watcher. Microphone, camera, sharing and remote control stay disabled until it is ready.'
+        : 'Nothing resumed automatically. Microphone and camera stay off; sharing and remote control need a fresh start.';
 
   return (
     <section
       className="md-lockbanner"
-      data-locked={locked ? 'true' : 'false'}
+      data-locked={locked || unavailable ? 'true' : 'false'}
+      data-monitoring={monitoring}
       role="status"
       aria-live="polite"
-      aria-label={locked ? 'Windows locked' : 'Session paused after Windows lock'}
+      aria-label={title}
     >
       <span className="md-lockbanner__icon" aria-hidden="true">
-        {locked ? <Lock size={16} /> : <ShieldOff size={16} />}
+        {locked ? (
+          <Lock size={16} />
+        ) : unavailable || starting ? (
+          <ShieldAlert size={16} />
+        ) : (
+          <ShieldOff size={16} />
+        )}
       </span>
       <div className="md-lockbanner__copy">
-        <p className="md-lockbanner__title">
-          {locked ? 'Windows is locked' : 'Session paused while Windows was locked'}
-        </p>
-        <p className="md-lockbanner__text">
-          {locked
-            ? 'Microphone, camera, sharing and remote control are stopped. Membership stays connected.'
-            : 'Nothing resumed automatically. Microphone and camera stay off; sharing and remote control need a fresh start.'}
-        </p>
+        <p className="md-lockbanner__title">{title}</p>
+        <p className="md-lockbanner__text">{text}</p>
         <div className="md-lockbanner__states">
+          {unavailable ? (
+            <span className="md-lockbanner__chip">
+              <ShieldAlert size={11} /> Monitoring unavailable
+            </span>
+          ) : null}
+          {starting ? (
+            <span className="md-lockbanner__chip">
+              <ShieldAlert size={11} /> Monitoring starting
+            </span>
+          ) : null}
           {showVoice ? (
             <span className="md-lockbanner__chip">
               <MicOff size={11} /> Microphone paused
@@ -70,7 +100,7 @@ export function SessionLockBanner() {
         </div>
       </div>
       <div className="md-lockbanner__actions">
-        {!locked && showVoice ? (
+        {canRecover && showVoice ? (
           <Button
             size="sm"
             variant="primary"
@@ -80,7 +110,7 @@ export function SessionLockBanner() {
             Re-enable microphone
           </Button>
         ) : null}
-        {!locked && showShare ? (
+        {canRecover && showShare ? (
           <Button
             size="sm"
             disabled={!online}
@@ -91,7 +121,7 @@ export function SessionLockBanner() {
             Resume sharing
           </Button>
         ) : null}
-        {!locked ? (
+        {canRecover ? (
           <Button size="sm" variant="ghost" icon={<X size={12} />} onClick={dismissRecovery}>
             Dismiss
           </Button>

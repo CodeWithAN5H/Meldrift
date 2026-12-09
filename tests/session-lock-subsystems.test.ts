@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cameraEngine } from '@/lib/camera';
 import { voiceEngine } from '@/lib/voice';
 import { controlDesktop } from '@/lib/control/desktop';
-import { useSessionLock } from '@/state/sessionLock';
+import { applySessionLockEffects, useSessionLock } from '@/state/sessionLock';
 import { useVoiceRoom } from '@/state/voiceRoom';
 import { useStreamRoom } from '@/state/streamRoom';
 import { useControlRoom } from '@/state/controlRoom';
@@ -14,6 +14,8 @@ import { useControlRoom } from '@/state/controlRoom';
 function reset() {
   useSessionLock.setState({
     locked: false,
+    blocked: false,
+    monitoring: 'active',
     supported: true,
     reason: null,
     since: null,
@@ -61,6 +63,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('monitoring failure safety path', () => {
+  it('tears down active voice, camera, sharing and control when monitoring is unavailable', async () => {
+    const micStop = vi.spyOn(voiceEngine, 'stop').mockResolvedValue(undefined);
+    const cameraStop = vi.spyOn(cameraEngine, 'stop').mockImplementation(() => undefined);
+    useVoiceRoom.setState({
+      roomId: 'room-1',
+      roomName: 'Night Owls',
+      status: 'connected',
+      cameraEnabled: true,
+    });
+    useStreamRoom.setState({ roomId: 'room-1', hosting: true, hostPhase: 'live' });
+    const end = vi.spyOn(controlDesktop, 'end').mockResolvedValue(undefined);
+    useControlRoom.setState({
+      roomId: 'room-1',
+      local: 'active',
+      lockSuspended: false,
+      armed: { id: 'window-1', title: 'RDR2' } as never,
+      grant: { grantId: 'grant-1' } as never,
+      session: {
+        roomId: 'room-1',
+        enabled: true,
+        host: { userId: 'host-1' },
+        controller: { userId: 'viewer-1' },
+        controllerActive: true,
+        queue: [{ userId: 'viewer-1' }],
+      } as never,
+    });
+
+    const effects = useSessionLock.getState().apply({
+      locked: true,
+      monitoring: 'unavailable',
+      reason: 'WTS registration failed.',
+      supported: false,
+    });
+    await applySessionLockEffects(effects, 'WTS registration failed.', {
+      suspendMicrophone: (reason) => useVoiceRoom.getState().suspendMicrophoneForLock(reason),
+      suspendCamera: (reason) => useVoiceRoom.getState().suspendCameraForLock(reason),
+      suspendStream: (reason) => useStreamRoom.getState().suspendForLock(reason),
+      revokeControl: (reason) => useControlRoom.getState().suspendForLock(reason),
+    });
+
+    expect(micStop).toHaveBeenCalledTimes(1);
+    expect(cameraStop).toHaveBeenCalled();
+    expect(useVoiceRoom.getState()).toMatchObject({
+      roomId: 'room-1',
+      roomName: 'Night Owls',
+      micSuspended: true,
+      cameraEnabled: false,
+    });
+    expect(useStreamRoom.getState().hosting).toBe(false);
+    expect(useStreamRoom.getState().pausedShare).not.toBeNull();
+    expect(end).toHaveBeenCalled();
+    expect(useControlRoom.getState()).toMatchObject({
+      lockSuspended: true,
+      local: 'revoked',
+      armed: null,
+      grant: null,
+      session: { enabled: false, controller: null, controllerActive: false, queue: [] },
+    });
+  });
+});
+
 describe('lock teardown in the voice store', () => {
   it('stops microphone capture and keeps the voice membership and room name', async () => {
     const stop = vi.spyOn(voiceEngine, 'stop').mockResolvedValue(undefined);
@@ -101,7 +165,7 @@ describe('lock teardown in the voice store', () => {
 
   it('does not reopen the microphone or camera while Windows is locked', async () => {
     const start = vi.spyOn(voiceEngine, 'start');
-    useSessionLock.setState({ locked: true });
+    useSessionLock.setState({ locked: true, blocked: true });
     useVoiceRoom.setState({ roomId: 'room-1', micSuspended: true, muted: true });
 
     await useVoiceRoom.getState().resumeMicrophone();
@@ -132,7 +196,7 @@ describe('lock teardown in the stream store', () => {
   });
 
   it('never resumes a paused share automatically', async () => {
-    useSessionLock.setState({ locked: true });
+    useSessionLock.setState({ locked: true, blocked: true });
     useStreamRoom.setState({
       roomId: 'room-1',
       pausedShare: { roomId: 'room-1', mode: 'window', preset: 'auto' },
@@ -191,13 +255,13 @@ describe('lock teardown in the remote-control store', () => {
 
   it('requires an explicit host enable after unlock instead of restoring consent', async () => {
     const end = vi.spyOn(controlDesktop, 'end').mockResolvedValue(undefined);
-    useSessionLock.setState({ locked: true });
+    useSessionLock.setState({ locked: true, blocked: true });
     useControlRoom.setState({ roomId: 'room-1', lockSuspended: true });
 
     await expect(useControlRoom.getState().enable()).resolves.toBe(false);
     expect(end).not.toHaveBeenCalled();
 
-    useSessionLock.setState({ locked: false });
+    useSessionLock.setState({ locked: false, blocked: false });
     vi.spyOn(controlDesktop, 'available').mockReturnValue(false);
     await useControlRoom.getState().enable();
     expect(useControlRoom.getState().lockSuspended).toBe(false);
