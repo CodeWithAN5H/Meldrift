@@ -241,6 +241,32 @@ Version: `0.7.1-alpha.1` · Updated: 2026-12-09
   been installed and no newer release has been downloaded through the UI. The
   Authenticode certificate is not available on this machine.
 
+**M9.1.1 — Release pipeline hardening (unreleased)**
+- First-release tagging now requires an explicit commit. The release scripts
+  reject a tag or commit without the updater plugin, updater public key, exact
+  endpoint, `requireSignedVersion`, passive NSIS mode and matching version in
+  all six metadata files. The documented path creates and verifies the tag
+  before any upload, never uses the default branch and never overwrites a tag.
+- `bun run release:local` requires `deepseek/redesign` and a clean tree. Dirty
+  means any tracked, staged or non-ignored untracked path. It records the exact
+  commit, branch and dirty state in `build-report.json`, re-checks them after
+  the executable build, keeps the unsigned test path explicitly labelled and
+  refuses release-ready output without Authenticode and updater credentials.
+- The workflow is split into a read-only build job and a write-only publish
+  job. Signing secrets are exposed only to their signing steps, the PFX is
+  imported into `Cert:\CurrentUser\My` and removed in `finally`, the decoded
+  PFX is deleted from `RUNNER_TEMP`, and the password is not passed on the
+  `signtool` command line. Actions, Bun and Rust are pinned.
+- Publication attaches assets to a draft, checks all six names, then publishes.
+  A failure before publication cannot create an incomplete public release.
+- `verify-release` now checks the trusted-comment version, exact repository and
+  versioned asset URL, source commit updater config, recorded Git state and
+  metadata consistency. `--check-remote` additionally fetches the public
+  installer URL and channel manifest; local mode does not claim remote access.
+- Key guidance now includes Windows ACL restrictions, encrypted offline backup,
+  a harmless recovery test and the impact of losing the updater private key.
+  No key or password file was read, printed or modified.
+
 **P0 — Signaling server deployment**
 - Root cause of the unusable `127.0.0.1:8787`: the installer shipped no
   signaling server and launched no process. The UI only prefilled the address.
@@ -295,7 +321,8 @@ Version: `0.7.1-alpha.1` · Updated: 2026-12-09
   `0.6.0-alpha.2`.
 - Version consistency guard, SHA-256 manifest and build report scripts.
 - CI (typecheck, Vitest, Rust tests) and tag-driven release workflow that blocks
-  publishing on any failed check; optional Authenticode signing.
+  publishing on any failed check. Authenticode signing is required for a public
+  release; unsigned builds are internal test builds only.
 
 ## Verified on the development machine (2026-11-24)
 
@@ -721,7 +748,9 @@ separate app-data directories or two machines.
   planned before beta.
 - **CSP** allows `http:`/`https:`/`ws:`/`wss:` connections for self-hosted
   servers; scripts remain restricted to `'self'`.
-- **Installer is unsigned** unless a certificate is configured.
+- **Installer is unsigned only for internal test builds.** A public release
+  requires a valid Authenticode certificate; the release scripts refuse
+  release-ready output without one.
 - **No native tabs or Picture-in-Picture.** Meldrift remains a single Tauri
   window. Window tabs (M11) and PiP (M12) are approved but not implemented. The
   compact session dock is a routed control bar; it is not a tab container and it

@@ -45,26 +45,32 @@ public tag; a correction is a new version.
 4. Inspect `artifacts/Meldrift-Setup.exe`, `artifacts/Meldrift-Setup.exe.sig`,
    `artifacts/latest.json`, `artifacts/SHA256SUMS.txt`,
    `artifacts/build-report.json` and `artifacts/RELEASE_NOTES.md`.
-5. After explicit approval, create the version release and upload every asset.
+5. After explicit approval, create and verify the version tag on the exact
+   release commit, then upload every asset to that tag. Never let
+   `gh release create` target the default branch.
 6. Create the public `updater-channel` release and upload `latest.json`.
 7. Set the repository variable `MELDRIFT_RELEASE_AUTOMATION_ENABLED=true`.
 
-Exact commands are in [`UPDATES.md`](UPDATES.md).
+Exact commands, including `git tag` and `--verify-tag`, are in
+[`UPDATES.md`](UPDATES.md).
 
 ## Future releases
 
-Future releases run automatically after a version tag is pushed **and** the
-automation variable is enabled:
+Future releases run automatically after a version tag is pushed on the exact
+release commit **and** the automation variable is enabled:
 
 ```bash
-git tag v0.7.1-alpha.2
+git tag -a v0.7.1-alpha.2 <release-commit> -m "Meldrift v0.7.1-alpha.2"
 git push origin v0.7.1-alpha.2
+node scripts/check-release-commit.mjs v0.7.1-alpha.2
 ```
 
-The workflow validates the tag against all version files, refuses to replace a
-public release, requires every signing secret, runs all checks, builds and signs
-the installer and updater artifact, verifies `latest.json`, drafts and publishes
-the version release, then promotes the manifest to `updater-channel`.
+The workflow checks the tag commit for all six version files, the updater plugin
+and config, and rejects a commit without them. It refuses to replace a public
+release, requires the `updater-channel` release, runs all checks, builds and
+signs the installer and updater artifact, verifies `latest.json`, drafts the
+version release, checks all six assets, publishes it, then promotes the manifest
+to `updater-channel` and checks the public URLs.
 
 A manual `Actions → Release → Run workflow` with `publish: false` performs the
 whole validation and signing path without creating a release. It still requires
@@ -88,6 +94,10 @@ Certificate requirements:
 - Password-protected `.pfx` containing the private key.
 - SHA-256 digest and RFC 3161 timestamp (`http://timestamp.digicert.com`).
 
+Authenticode is **required** for a public release. It is not optional. An
+unsigned installer is an internal test build only. The Tauri updater signature
+is separate and does not replace Authenticode.
+
 Required repository secrets:
 
 | Secret | Value |
@@ -105,8 +115,10 @@ Create the base64 value without printing it:
 ```
 
 Paste it into the secret field and clear the clipboard. Never commit a
-certificate, a password, a private key or a base64 value. The workflow decodes
-the certificate into `RUNNER_TEMP` and prints only configuration booleans.
+certificate, a password, a private key or a base64 value. The workflow exposes
+`SIGN_PFX_BASE64` only to the decode step, imports the PFX into
+`Cert:\CurrentUser\My`, signs by thumbprint, and removes the certificate and the
+decoded file afterwards. The password is not placed on a command line.
 
 ### Tauri updater
 

@@ -3,6 +3,10 @@
 # The certificate is supplied through environment variables, never through a
 # file in the repository. Values are never printed.
 #
+# The PFX is imported into the current-user certificate store, used by
+# thumbprint, and removed in a finally block. The password is not passed on the
+# signtool command line.
+#
 # Usage (CI or local):
 #   $env:SIGN_PFX_PATH = "C:\certs\meldrift.pfx"
 #   $env:SIGN_PFX_PASSWORD = "..."
@@ -69,26 +73,46 @@ if (-not $Path -or $Path.Count -eq 0) {
 }
 
 $signtool = Find-SignTool
+$securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+$imported = @()
 
-foreach ($target in $Path) {
-  if (-not (Test-Path -LiteralPath $target)) {
-    throw "Cannot sign a missing file: $target"
+try {
+  $imported = @(Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $securePassword)
+  $signingCert = $imported | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+  if (-not $signingCert -or -not $signingCert.Thumbprint) {
+    throw "The PFX did not import a certificate with a private key."
   }
+  $thumbprint = $signingCert.Thumbprint
 
-  & $signtool sign /fd SHA256 /td SHA256 /tr "http://timestamp.digicert.com" /f $pfx /p $password $target | Out-Null
-  if ($LASTEXITCODE -ne 0) {
-    throw "signtool sign failed with exit code $LASTEXITCODE for $target"
+  foreach ($target in $Path) {
+    if (-not (Test-Path -LiteralPath $target)) {
+      throw "Cannot sign a missing file: $target"
+    }
+
+    & $signtool sign /sha1 $thumbprint /fd SHA256 /td SHA256 /tr "http://timestamp.digicert.com" $target | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      throw "signtool sign failed with exit code $LASTEXITCODE for $target"
+    }
+
+    & $signtool verify /pa /v $target | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      throw "signtool verify failed with exit code $LASTEXITCODE for $target"
+    }
+
+    $signature = Get-AuthenticodeSignature -LiteralPath $target
+    if ($signature.Status -ne "Valid") {
+      throw "Signature status for $target is $($signature.Status), not Valid."
+    }
+
+    Write-Output "SIGNED=$target STATUS=Valid SIGNER=$($signature.SignerCertificate.Subject)"
   }
-
-  & $signtool verify /pa /v $target | Out-Null
-  if ($LASTEXITCODE -ne 0) {
-    throw "signtool verify failed with exit code $LASTEXITCODE for $target"
+}
+finally {
+  foreach ($cert in $imported) {
+    if ($cert.Thumbprint) {
+      Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
+    }
   }
-
-  $signature = Get-AuthenticodeSignature -LiteralPath $target
-  if ($signature.Status -ne "Valid") {
-    throw "Signature status for $target is $($signature.Status), not Valid."
-  }
-
-  Write-Output "SIGNED=$target STATUS=Valid SIGNER=$($signature.SignerCertificate.Subject)"
+  Remove-Variable password -ErrorAction SilentlyContinue
+  Remove-Variable securePassword -ErrorAction SilentlyContinue
 }

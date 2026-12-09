@@ -1,7 +1,7 @@
 # Meldrift updates and release engineering
 
-This document is the operating guide for the first local release and every
-release after it. The workflow never publishes the first release automatically.
+This is the operating guide for the first local release and every release after
+it. The workflow never publishes the first release automatically.
 
 ## Release decision
 
@@ -9,8 +9,7 @@ release after it. The workflow never publishes the first release automatically.
 
 The repository already carries that version in all six metadata files. It adds
 the M9 Windows-lock safety correction and the M9.1 updater. Do not publish it
-until you have explicitly approved the release, installed it locally, and
-completed the checks below.
+until you have explicitly approved the release and completed the checks below.
 
 Versioning policy:
 
@@ -38,70 +37,173 @@ The command updates `package.json`, `server/package.json`,
 `src-tauri/Cargo.lock`, and `src/lib/version.ts`. Add
 `docs/releases/<version>.md` before building.
 
+## Two different signatures
+
+Meldrift uses two signatures. They protect different things.
+
+### Tauri updater signature
+
+- It is a minisign signature over the final `Meldrift-Setup.exe` bytes.
+- The public key is embedded in `src-tauri/tauri.conf.json`.
+- The private key is never committed.
+- The signature is stored in `Meldrift-Setup.exe.sig` and copied into
+  `latest.json` at `platforms.windows-x86_64.signature`.
+- The Tauri updater checks it before installation.
+- `requireSignedVersion` is enabled. The signature's trusted comment contains
+  the version, and the updater rejects a manifest whose version does not match
+  that signed version.
+- `latest.json` itself is not signed. HTTPS and the GitHub account protect the
+  manifest. The signed version stops a tampered manifest from pairing a new
+  version number with an older signed installer.
+
+### Windows Authenticode signature
+
+- It is the Windows publisher signature on `meldrift.exe` and the final NSIS
+  installer.
+- It uses a password-protected `.pfx` from a publicly trusted certificate
+  authority, SHA-256 and an RFC 3161 timestamp.
+- Windows, SmartScreen and enterprise policy check it.
+- The Tauri updater does **not** check Authenticode.
+- Authenticode is **required** for a public release. It is not optional.
+
+Signing order:
+
+1. `tauri build --no-bundle`
+2. Authenticode-sign `meldrift.exe`
+3. `tauri bundle --no-binary-patching --no-sign`
+4. Authenticode-sign the final installer
+5. Sign the final installer with the Tauri updater key
+6. Write `latest.json` and verify it
+
+A later change to the installer bytes invalidates the Tauri signature.
+
 ## How the update feed works
 
-The application uses the official Tauri 2 updater plugin and the official
-minisign key mechanism.
-
-- The public key is embedded in `src-tauri/tauri.conf.json`.
-- The private key signs the final `Meldrift-Setup.exe`; it is never committed and
-  never printed.
 - The endpoint is:
   `https://github.com/CodeWithAN5H/Meldrift/releases/download/updater-channel/latest.json`
 - A version release (`v0.7.1-alpha.1`) stays a normal prerelease and holds the
-  installer, its `.sig`, and `latest.json`.
-- The `updater-channel` release is a **separate, public, non-prerelease**
-  pointer. It holds only the newest `latest.json`. Its manifest points at the
-  immutable assets in the versioned release.
+  installer, its `.sig`, `latest.json`, checksum, build report and notes.
+- `updater-channel` is a separate public, non-prerelease release. It holds only
+  the newest `latest.json`. Its manifest points at the immutable assets in the
+  versioned release.
 - The official GitHub `releases/latest` alias is not used because it excludes
   prereleases.
+- Direct release asset URLs work for prereleases. Alpha and beta are therefore
+  not excluded.
 - Update checking and installation are manual and explicit. Nothing installs
   or restarts on its own.
-- The release repository and its assets must be publicly readable. A private
-  repository cannot serve updates to the Tauri updater without embedding a
-  token, which this project does not do.
+- The repository and assets must be publicly readable. A private repository
+  cannot serve updates without a token.
 
-## Updater signing key
+Draft release assets are **not** publicly downloadable without authentication.
+The updater has no token. A draft release can store files, but a local test must
+serve its manifest and installer from a local or staging endpoint.
 
-The key pair is generated once and then treated as permanent project
-infrastructure.
+## Local signing key security
 
 Current local key files (ignored by Git, never upload them):
 
 - `.local-signing/meldrift-updater.key` — private key.
-- `.local-signing/meldrift-updater.key.pub` — public key; its contents are in
-  `tauri.conf.json`.
-- `.local-signing/meldrift-updater.key.password` — local password file created
-  for this checkout. Move the password into your password manager and delete the
-  local copy after you have backed it up.
+- `.local-signing/meldrift-updater.key.pub` — public key.
+- `.local-signing/meldrift-updater.key.password` — local password file.
 
-**Back up the private key and password now.** Losing the private key means
-installed copies cannot verify any future update from this project. Because the
-public key is compiled into the app, replacing the key does not repair existing
-installations; they need a manual reinstall.
+Do not print or copy these files into the repository. Do not put them in a
+build log, screenshot, chat or release asset.
 
-Recommended backup:
+### Restrict the Windows ACLs
 
-1. Copy the private key and password to two encrypted offline locations (for
-   example two encrypted USB disks kept separately).
-2. Store the password in a password manager, not next to the key.
-3. Record the public key fingerprint and the date in the release log.
-4. Test a restore by signing a harmless file with the restored key and verifying
-   that the signature is produced. Do not publish that test file.
-5. Never put the private key in Git, a chat message, a build log, a screenshot,
-   a GitHub artifact, or a release asset.
+Run these commands in PowerShell from the repository root. They remove inherited
+permissions and grant only the current Windows user full control.
 
-If a new key must be generated (only for a new product line, not to recover an
-existing one):
+```powershell
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$dir = (Resolve-Path .local-signing).Path
+$key = (Resolve-Path .local-signing\meldrift-updater.key).Path
+$pwdFile = (Resolve-Path .local-signing\meldrift-updater.key.password).Path
 
-```bash
-bun run tauri signer generate -- -w .local-signing/new-meldrift.key
+icacls $dir /inheritance:r
+icacls $dir /grant:r "${me}:(OI)(CI)(F)"
+icacls $key /inheritance:r
+icacls $key /grant:r "${me}:(F)"
+icacls $pwdFile /inheritance:r
+icacls $pwdFile /grant:r "${me}:(F)"
 ```
 
-Tauri prints the public key. Put **only** that public key into
-`plugins.updater.pubkey` in `tauri.conf.json`. Keep the private key offline.
+Check the result:
 
-### Required GitHub configuration
+```powershell
+icacls $dir
+icacls $key
+icacls $pwdFile
+```
+
+Only the current user should have access. Remove `Authenticated Users`,
+`Users`, `Everyone` and any other account.
+
+### Backup
+
+Back up the key **and** the password to two separate encrypted offline
+locations. A plain ZIP is not encrypted. Use an encrypted archive or a BitLocker
+USB disk. Keep the password in a password manager, not next to the key.
+
+Example with 7-Zip. The command prompts for a password; it does not put the
+password in the command line:
+
+```powershell
+7z a -t7z -mhe=on -p meldrift-updater-backup.7z `
+  .local-signing\meldrift-updater.key `
+  .local-signing\meldrift-updater.key.password
+```
+
+Store two copies in separate places. Record the public key fingerprint and the
+date. After the backup is verified, delete the plaintext password file and set
+the password through the environment when you build:
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<from your password manager>"
+```
+
+Restore only into a temporary folder, never over an existing key:
+
+```powershell
+New-Item -ItemType Directory -Path $env:TEMP\meldrift-key-restore -Force | Out-Null
+7z x meldrift-updater-backup.7z -o"$env:TEMP\meldrift-key-restore"
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+icacls "$env:TEMP\meldrift-key-restore" /inheritance:r
+icacls "$env:TEMP\meldrift-key-restore" /grant:r "${me}:(OI)(CI)(F)"
+```
+
+The archive prompts for its password. Compare the restored public key with the
+one in `src-tauri/tauri.conf.json` before using it.
+
+### Recovery test
+
+Do not use a production release for this test.
+
+1. Restore the key and password to a temporary folder outside the repository.
+2. Restrict that folder to the current user.
+3. Set `TAURI_SIGNING_PRIVATE_KEY_PATH` to the restored key.
+4. Set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from the password manager.
+5. Create a harmless file and sign it:
+   ```powershell
+   bun run tauri signer sign --app-version 0.7.1-alpha.1 .\harmless-test.bin
+   ```
+6. Verify the signature with the public key example:
+   ```powershell
+   cargo run --manifest-path src-tauri/Cargo.toml --example verify-updater -- .\harmless-test.bin .\harmless-test.bin.sig
+   ```
+7. Delete the test files and the temporary folder. Never upload them.
+
+If recovery fails, stop. Do not publish.
+
+### Why key loss is serious
+
+The public key is compiled into every installed copy. Existing installations
+trust only signatures from the matching private key. If the private key is lost
+or replaced, existing users cannot verify a new update. They need a manual
+reinstall. Treat key loss as a release incident.
+
+## Required GitHub configuration
 
 For future automated releases, add these repository secrets under
 **Settings → Secrets and variables → Actions**:
@@ -109,11 +211,12 @@ For future automated releases, add these repository secrets under
 | Secret | Meaning |
 | --- | --- |
 | `TAURI_SIGNING_PRIVATE_KEY` | Full contents of the updater private key |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that private key |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that updater key |
 | `SIGN_PFX_BASE64` | Base64 of the Authenticode `.pfx` |
 | `SIGN_PFX_PASSWORD` | Password for the Authenticode `.pfx` |
 
-Add this repository variable after the first manual release:
+Add this repository variable **after** the first manual release and the
+`updater-channel` release exist:
 
 | Variable | Value |
 | --- | --- |
@@ -122,29 +225,64 @@ Add this repository variable after the first manual release:
 Optional variable: `MELDRIFT_UPDATER_CHANNEL_TAG` defaults to
 `updater-channel`.
 
-The workflow checks for every secret before it builds. It never prints a secret,
-and it only prints whether each one is configured.
+The workflow no longer checks all secrets in one early step. Each secret is
+exposed only to the signing step that uses it. A missing secret fails that step,
+before anything becomes public.
 
-## Prerequisites for the first local build
+## Prerequisites for a release-ready local build
 
 - Windows 10/11 64-bit.
 - Bun 1.2 or newer.
 - Rust stable with the MSVC toolchain and Visual Studio 2022 C++ build tools.
-- Windows SDK `signtool.exe` for Authenticode.
-- An Authenticode code-signing certificate exported as a password-protected
-  `.pfx` (publicly trusted CA for a public release).
-- The updater key in `.local-signing/` or supplied through environment
-  variables.
+- Windows SDK `signtool.exe`.
+- A publicly trusted Authenticode code-signing certificate as a
+  password-protected `.pfx`.
+- The updater private key and password.
+- The branch `deepseek/redesign`.
+- A completely clean working tree.
+- `docs/releases/<version>.md`.
 
-The first release must be signed. A build without an Authenticode certificate is
-only an internal test build and must not be uploaded as a public release.
+The first release must be signed. A build without Authenticode is only an
+internal test build.
 
-## First release: local build, manual upload
+## Local release safeguards
+
+`bun run release:local` refuses to run unless all of these are true:
+
+- The current branch is `deepseek/redesign`.
+- The working tree is clean.
+- The updater plugin, public key, endpoint, `requireSignedVersion` and NSIS
+  settings exist in the exact commit being built.
+- All six version sources agree.
+- `docs/releases/<version>.md` exists.
+- The Authenticode certificate path and password are set and the certificate is
+  outside the repository.
+- The updater signing key and password are available.
+
+Clean means no tracked modification, no staged change and no untracked file that
+is not ignored. Ignored paths such as `artifacts/` and `.local-signing/` do not
+count. A screenshot or notes file outside `.gitignore` counts as dirty.
+
+The build records the exact commit, branch and dirty state in
+`artifacts/build-report.json`. It checks again after the executable build. If
+the tree becomes dirty or `HEAD` changes, the build stops.
+
+### Internal unsigned test build
+
+Use this only for local validation:
+
+```powershell
+bun run release:local:test
+```
+
+It still requires the updater key and still requires a clean tree. It skips only
+Authenticode. Its build report says `releaseReady: false` and
+`testBuild: true`, and its notes say it is unsigned. It must never be uploaded
+as a public release.
+
+## First release: local build and manual upload
 
 ### 1. Build and verify locally
-
-Set the Authenticode certificate path and password in your shell. Do not put
-them in a file in the repository.
 
 ```powershell
 $env:SIGN_PFX_PATH = "C:\certs\meldrift.pfx"
@@ -152,27 +290,15 @@ $env:SIGN_PFX_PASSWORD = "<password>"
 bun run release:local
 ```
 
-The script uses the local updater key by default. For an internal unsigned test
-build only:
-
-```powershell
-bun run release:local:test
-```
-
-The script runs the version check, typecheck, frontend tests, sidecar build and
-lifecycle test, server tests, Rust tests, the release executable build, both
-Authenticode signing stages, packaging, the Tauri updater signature, the
-updater manifest, notes and verification. It never uploads.
-
 Expected files:
 
 | Path | Purpose |
 | --- | --- |
 | `artifacts/Meldrift-Setup.exe` | Final signed NSIS installer |
-| `artifacts/Meldrift-Setup.exe.sig` | Tauri updater signature for that exact installer |
-| `artifacts/latest.json` | Tauri updater manifest for `windows-x86_64` |
+| `artifacts/Meldrift-Setup.exe.sig` | Tauri updater signature |
+| `artifacts/latest.json` | Tauri updater manifest |
 | `artifacts/SHA256SUMS.txt` | SHA-256 of the installer |
-| `artifacts/build-report.json` | Version, signature state, updater URL and release tag |
+| `artifacts/build-report.json` | Version, commit, dirty state, signatures and URL |
 | `artifacts/RELEASE_NOTES.md` | Release page body |
 
 Check the result:
@@ -182,111 +308,142 @@ Get-AuthenticodeSignature .\artifacts\Meldrift-Setup.exe | Format-List Status, S
 Get-FileHash .\artifacts\Meldrift-Setup.exe -Algorithm SHA256
 node scripts/verify-release.mjs
 cargo run --manifest-path src-tauri/Cargo.toml --example verify-updater -- artifacts/Meldrift-Setup.exe artifacts/Meldrift-Setup.exe.sig
-node -e "const m=require('./artifacts/latest.json'); console.log(m.version, m.platforms['windows-x86_64'].url)"
 ```
 
-The `verify-updater` example checks the `.sig` against the public key embedded
-in `tauri.conf.json`, using the same minisign verification library as the
-updater. It is not a substitute for an installed-app upgrade, but it proves that
-the published signature matches the installer.
+`verify-release` checks local artifacts only. It does not fetch a remote URL. Add
+`--check-remote` after publication to fetch the installer URL and channel
+manifest.
 
-The installer version, manifest version and tag must all be
-`0.7.1-alpha.1` / `v0.7.1-alpha.1`.
+The `verify-updater` example checks the `.sig` against the embedded public key.
+It does not prove an installed-app upgrade.
 
-### 2. Create the versioned GitHub Release manually
+### 2. Create the tag on the exact commit
 
-Do this only after you approve the release. The release is a prerelease and
-must not use an existing tag.
+Do this only after you approve the release. Do not use the default branch.
 
-```bash
-git status
-git push origin deepseek/redesign
-gh release create v0.7.1-alpha.1 \
-  --title "Meldrift v0.7.1-alpha.1" \
-  --notes-file artifacts/RELEASE_NOTES.md \
-  --prerelease \
-  artifacts/Meldrift-Setup.exe \
-  artifacts/Meldrift-Setup.exe.sig \
-  artifacts/latest.json \
-  artifacts/SHA256SUMS.txt \
-  artifacts/build-report.json \
+```powershell
+$version = "0.7.1-alpha.1"
+$tag = "v$version"
+$releaseCommit = (Get-Content artifacts/build-report.json | ConvertFrom-Json).git.commit
+if ($releaseCommit -ne (git rev-parse HEAD)) {
+  throw "The build report commit does not match HEAD. Rebuild from the exact commit."
+}
+
+# The source guard must pass before a tag exists.
+node scripts/check-release-commit.mjs $releaseCommit $version
+
+# This fails if the local tag already exists.
+git tag -a $tag $releaseCommit -m "Meldrift $tag"
+git push origin $tag
+
+# Confirm the remote tag points at the exact commit.
+git ls-remote --tags origin "refs/tags/$tag"
+node scripts/check-release-commit.mjs $tag $version
+```
+
+`gh release create` without `--target` creates a tag from the default branch.
+That is unsafe. This procedure creates and verifies the tag first. It never uses
+the default branch. It never overwrites an existing tag.
+
+Creating the tag can start the release workflow. It fails at the automation
+guard until `MELDRIFT_RELEASE_AUTOMATION_ENABLED` is set. That is expected and
+publishes nothing.
+
+### 3. Create the versioned GitHub Release
+
+The tag must already exist. `--verify-tag` aborts if it does not.
+
+```powershell
+gh release create $tag `
+  --verify-tag `
+  --title "Meldrift $tag" `
+  --notes-file artifacts/RELEASE_NOTES.md `
+  --prerelease `
+  artifacts/Meldrift-Setup.exe `
+  artifacts/Meldrift-Setup.exe.sig `
+  artifacts/latest.json `
+  artifacts/SHA256SUMS.txt `
+  artifacts/build-report.json `
   artifacts/RELEASE_NOTES.md
 ```
 
-Use the exact commit you built. If you use the GitHub web UI, create the tag
-`v0.7.1-alpha.1` on that commit, mark the release as a prerelease, and upload
-all six files. Creating the tag can start the release workflow; it fails at the
-automation guard until `MELDRIFT_RELEASE_AUTOMATION_ENABLED` is set. That is
-expected and publishes nothing.
+This creates one public prerelease with six assets. Do not use `--target` here;
+the verified tag already exists.
 
-### 3. Create the updater-channel release
+### 4. Create the updater-channel release
 
-Create one permanent, public, non-prerelease release. It is not a version
-release and its tag is never moved.
+Create one permanent, public, non-prerelease release. Use the release commit as
+the target so the tag does not depend on the default branch.
 
-```bash
-gh release create updater-channel \
-  --title "Meldrift update channel" \
-  --notes "This release holds the signed updater manifest. It is not an app release." \
+```powershell
+$releaseCommit = (Get-Content artifacts/build-report.json | ConvertFrom-Json).git.commit
+if ($releaseCommit -ne (git rev-parse HEAD)) {
+  throw "The build report commit does not match HEAD. Do not create the channel from the wrong commit."
+}
+gh release create updater-channel `
+  --target $releaseCommit `
+  --title "Meldrift update channel" `
+  --notes "This release holds the signed updater manifest. It is not an app release." `
   --latest=false
 gh release upload updater-channel artifacts/latest.json --clobber
 ```
 
-The app can now find `latest.json`. The manifest URL points at the assets in
-`v0.7.1-alpha.1`.
+If `updater-channel` already exists, stop. Do not recreate or move it.
 
-### 4. Enable future automation
+### 5. Enable future automation
 
-Only after the first release and channel exist, set the repository variable
-`MELDRIFT_RELEASE_AUTOMATION_ENABLED` to `true`. A tag push before this point
-fails the workflow before it builds or publishes anything.
+Only after the first release and channel exist, set
+`MELDRIFT_RELEASE_AUTOMATION_ENABLED` to `true`.
 
 ## Future releases: tag-driven GitHub Actions
 
-1. Pick and apply the new version:
+1. Apply the new version:
    ```bash
    bun run version:set 0.7.1-alpha.2
    ```
 2. Add `docs/releases/0.7.1-alpha.2.md`.
-3. Run the checks locally:
+3. Run the local checks.
+4. Commit and push `deepseek/redesign`.
+5. Create the tag on the exact release commit:
    ```bash
-   bun run typecheck && bun run test
-   bun run server:build && bun run server:test:packaged
-   cd server && bun test && cd ..
-   cargo test --manifest-path src-tauri/Cargo.toml --locked
-   ```
-4. Commit and push the branch. Merge is a separate, approved action; this
-   workflow does not merge branches.
-5. Create and push the tag on the exact release commit:
-   ```bash
-   git tag v0.7.1-alpha.2
+   git tag -a v0.7.1-alpha.2 <release-commit> -m "Meldrift v0.7.1-alpha.2"
    git push origin v0.7.1-alpha.2
+   node scripts/check-release-commit.mjs v0.7.1-alpha.2
    ```
-6. `.github/workflows/release.yml`:
-   - validates that the tag equals the version in all six files,
-   - refuses to overwrite a public release tag,
-   - requires the automation variable and all signing secrets,
-   - verifies the `updater-channel` release exists,
-   - installs dependencies and runs typecheck, tests, frontend build and Rust
-     tests,
-   - builds and Authenticode-signs the executable, bundles the installer,
-   - Authenticode-signs the installer,
-   - signs the final installer with the Tauri updater key,
-   - writes and verifies `latest.json`, the checksum and the build report,
-   - attaches six assets to a draft, publishes the draft, then promotes
-     `latest.json` to `updater-channel`.
-7. If any step fails before publication, no release is created. If promotion
-   fails after publication, the version release exists but clients still see the
-   previous `latest.json`; fix the channel release and re-run the promotion step.
+6. The workflow:
+   - validates the tag format and all six version files,
+   - runs `check-release-commit` against the tag commit,
+   - refuses to overwrite a public release,
+   - verifies `updater-channel` is public and not a prerelease,
+   - builds in a read-only job and uploads verified artifacts,
+   - publishes in a separate write job only after all assets are in a draft,
+   - verifies the draft has all six assets,
+   - publishes the draft,
+   - promotes `latest.json` to `updater-channel`,
+   - fetches the public installer and channel manifest for a final check.
+
+The build job has `contents: read`. Only the publish job has
+`contents: write`. Signing secrets are scoped to the signing steps. Third-party
+actions and the Bun/Rust toolchains are pinned.
 
 Run **Actions → Release → Run workflow** with `publish: false` to test the full
-build and signing path without creating a release. This validation path also
-requires the signing secrets.
+build and signing path without creating a release. It still requires signing
+secrets.
+
+## Signing certificate handling in CI
+
+- `SIGN_PFX_BASE64` is exposed only to the decode step.
+- `SIGN_PFX_PASSWORD` is exposed only to the two Authenticode signing steps.
+- The updater key and password are exposed only to the updater-signing step.
+- `sign.ps1` imports the PFX into `Cert:\CurrentUser\My`, signs by thumbprint,
+  and removes the certificate in a `finally` block.
+- The password is not passed on the `signtool` command line.
+- A cleanup step removes the decoded PFX from `RUNNER_TEMP` even after failure.
 
 ## In-app update flow
 
-Settings → About shows the installed version. **Check for updates** is always
-available in the desktop app. The UI:
+Settings → About shows the installed version. **Check for updates** is manual.
+The UI:
 
 - shows the available version, date and release notes,
 - downloads only after a button press and shows real progress,
@@ -295,44 +452,67 @@ available in the desktop app. The UI:
 - reports offline, signature failure and other errors as separate states,
 - never installs or restarts silently.
 
-On Windows the installer closes Meldrift during installation. A successful
-install is followed by the installer reopening the app.
+On Windows the installer closes Meldrift. Tauri's default restart behavior asks
+the installer to reopen the app. This flow has **not** been verified with a real
+installed upgrade.
+
+## Testing a real update without a public release
+
+Use Windows Sandbox or a separate VM. Do not install test builds over your normal
+Meldrift install.
+
+1. Build test version A (`0.7.1-alpha.1`) with a test-only endpoint override
+   pointing at a local HTTPS feed. Use `tauri build --config` for the override.
+   Do not change the production endpoint.
+2. Build test version B (`0.7.1-alpha.2`) in a temporary worktree or copy. Do
+   not change the committed version.
+3. Sign both installers with the updater key.
+4. Create a local `latest.json` for B that points at the local B installer.
+5. Serve the manifest and installer over local HTTPS. For a test-only HTTP
+   loopback feed, enable `dangerousInsecureTransportProtocol` only in the test
+   build.
+6. Install A in the Sandbox.
+7. Open Settings → About, check for updates, confirm B is offered, download it,
+   confirm the signature passes, install it, and confirm the app reopens as B.
+8. Check that profile, rooms, messages, friends, games, settings and the sidecar
+   database still exist under `%APPDATA%\com.meldrift.desktop`.
+9. Test failure states: corrupt the signature, stop the feed, and use the same
+   version. Confirm signature failure, offline and current states.
+
+A draft GitHub release is not publicly downloadable. Do not point the updater at
+draft assets unless a local server or authenticated proxy supplies them. Do not
+publish a public release just to complete the test.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
-| “Update checks are not configured” | You are in the browser preview, or the build has no updater public key. Use an installed signed release. |
-| Endpoint returns 404 | The repository and `updater-channel` release must be public, and `latest.json` must be uploaded there. |
-| No update is offered | The manifest version must be greater than the installed version. A prerelease-only `releases/latest` URL is not used. |
-| Signature check fails | The installer bytes changed after signing, the public key does not match the private key, or the manifest signature is stale. Rebuild, Authenticode-sign, then re-sign the final installer. Never bypass verification. |
-| Installer starts but the app does not reopen | Check Windows installer logs and the per-user install location. The updater cannot install a lower version. |
-| Channel promotion failed | The version release is public but not advertised. Upload `artifacts/latest.json` to `updater-channel` with `gh release upload --clobber`. |
+| “Release builds must run on deepseek/redesign” | Switch branch. Do not release from `main`. |
+| “Working tree is dirty” | Commit, stash or remove the listed paths. Ignored `artifacts/` and `.local-signing/` do not count. |
+| “Release commit ... has no plugins.updater” | The tag points at a commit without the updater. Create the tag on the correct commit. |
+| Endpoint returns 404 | The repository and `updater-channel` must be public, and `latest.json` must be uploaded there. |
+| No update is offered | The manifest version must be greater than the installed version. |
+| Signature check fails | Bytes changed after signing, wrong key, or stale manifest. Rebuild, Authenticode-sign, then re-sign the final installer. Never bypass verification. |
+| Installer starts but the app does not reopen | Check Windows installer logs. This path is not verified yet. |
+| Channel promotion failed | The version release is public but not advertised. Upload `artifacts/latest.json` to `updater-channel`. |
 
 ## Rollback and roll-forward limits
 
-- Tauri updater does not allow downgrades by default. A bad release is fixed by
-  publishing a higher version, not by moving users backwards.
-- Do not replace assets on a public version tag. Publish a new version.
-- If a release must be withdrawn, mark the release as a draft or delete it, but
-  remember that installed apps keep their current version. The next check uses
-  the channel manifest; a withdrawn manifest makes checks fail closed rather than
-  installing an unverified file.
+- Tauri updater does not allow downgrades by default. Fix a bad release with a
+  higher version.
+- Do not replace assets on a public version tag.
+- If a release must be withdrawn, mark it as a draft or delete it. Installed apps
+  keep their current version. A withdrawn channel manifest makes checks fail
+  closed.
 - Changing the updater key breaks update continuity. Existing users must
-  reinstall manually. Treat key loss as a release incident.
+  reinstall manually.
 - User data in `%APPDATA%\com.meldrift.desktop` is not removed by install,
   uninstall or update. Back it up before testing an upgrade.
 
 ## Upgrade verification status
 
-This repository's automated checks cover the build, Authenticode state, updater
-signature format, manifest shape, version and tag consistency. They do **not**
-prove an installed-app upgrade. That needs a Windows machine with the first
-signed installer installed, a signed newer test release, and a real download and
-install.
-
-A safe test can use a **draft** version release and a local/staging
-`latest.json` endpoint. Do not publish a public release just to complete the
-test. After the test, verify that the profile, rooms, messages, friends, games,
-settings and the sidecar database still exist under
-`%APPDATA%\com.meldrift.desktop`.
+Automated checks cover the build, Authenticode state, updater signature format,
+signed version, exact URL, source commit, manifest shape and version consistency.
+They do **not** prove an installed-app upgrade. That needs the Sandbox or VM test
+above with a first signed installer and a newer signed test release. Until that
+test passes, do not claim the installed update process is verified.

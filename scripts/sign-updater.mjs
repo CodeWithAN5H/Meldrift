@@ -32,6 +32,19 @@ if (!existsSync(installer)) {
   console.error(`Missing installer: ${installer}`);
   process.exit(1);
 }
+
+// The Tauri CLI reads the key content from TAURI_SIGNING_PRIVATE_KEY, not a
+// path. Convert the local-path form without printing the key. The password
+// stays in the child environment and is never passed on the command line.
+if (!process.env.TAURI_SIGNING_PRIVATE_KEY?.trim()) {
+  const keyPath = process.env.TAURI_SIGNING_PRIVATE_KEY_PATH;
+  if (!keyPath || !existsSync(keyPath)) {
+    console.error('TAURI_SIGNING_PRIVATE_KEY_PATH does not point at an existing key.');
+    process.exit(1);
+  }
+  process.env.TAURI_SIGNING_PRIVATE_KEY = readFileSync(keyPath, 'utf8');
+}
+
 if (existsSync(signature)) unlinkSync(signature);
 
 try {

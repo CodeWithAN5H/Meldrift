@@ -12,7 +12,13 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
+import {
+  assertBranch,
+  assertClean,
+  gitState,
+  validateSourceAtCommit,
+} from './release-guards.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const allowUnsigned = process.argv.includes('--allow-unsigned-installer');
@@ -24,6 +30,15 @@ const fail = (message) => {
   process.exit(1);
 };
 
+const state = gitState();
+try {
+  assertBranch(state);
+  assertClean(state);
+  validateSourceAtCommit(state.commit, version);
+} catch (error) {
+  fail(error.message);
+}
+
 if (!existsSync(notes)) fail(`Missing release highlights: ${notes}`);
 
 if (!allowUnsigned) {
@@ -34,6 +49,10 @@ if (!allowUnsigned) {
     );
   }
   if (!existsSync(process.env.SIGN_PFX_PATH)) fail('SIGN_PFX_PATH does not exist.');
+  const pfx = resolve(process.env.SIGN_PFX_PATH);
+  if (pfx === root || pfx.startsWith(`${root}${sep}`)) {
+    fail('SIGN_PFX_PATH must not be inside the repository. Keep the certificate outside the checkout.');
+  }
 }
 
 // CI provides the key as content. A local checkout may use the ignored
@@ -58,6 +77,11 @@ if (!process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
 process.env.MELDRIFT_REQUIRE_SIGNING = allowUnsigned ? '0' : '1';
 process.env.MELDRIFT_REQUIRE_UPDATER = '1';
 process.env.MELDRIFT_RELEASE_TAG = `v${version}`;
+process.env.MELDRIFT_GIT_COMMIT = state.commit;
+process.env.MELDRIFT_GIT_BRANCH = state.branch;
+process.env.MELDRIFT_GIT_DIRTY = '0';
+process.env.MELDRIFT_TEST_BUILD = allowUnsigned ? '1' : '0';
+process.env.MELDRIFT_RELEASE_READY = allowUnsigned ? '0' : '1';
 
 const run = (command, args, cwd = root) => {
   console.log(`\n> ${command} ${args.join(' ')}`);
@@ -69,11 +93,14 @@ const run = (command, args, cwd = root) => {
 };
 
 console.log(`Meldrift local release build ${version}`);
+console.log(`  branch: ${state.branch}`);
+console.log(`  commit: ${state.commit}`);
 if (allowUnsigned) {
   console.log('WARNING: --allow-unsigned-installer is set. This package is NOT release-ready.');
 }
 
 run('node', ['scripts/check-version.mjs']);
+run('node', ['scripts/check-release-commit.mjs', state.commit, version]);
 run('bun', ['run', 'typecheck']);
 run('bun', ['run', 'test']);
 run('bun', ['run', 'server:build']);
@@ -82,6 +109,17 @@ run('bun', ['test'], join(root, 'server'));
 run('cargo', ['test', '--manifest-path', 'src-tauri/Cargo.toml', '--locked']);
 
 run('bun', ['run', 'tauri', 'build', '--no-bundle']);
+
+const afterBuild = gitState();
+if (afterBuild.commit !== state.commit) {
+  fail('HEAD changed during the build. Release artifacts must come from one commit.');
+}
+if (afterBuild.dirty) {
+  fail(
+    `Working tree became dirty during the build (${afterBuild.dirtyFiles} path(s)). ` +
+      'Commit or remove those paths, then rebuild from a clean tree.',
+  );
+}
 
 if (!allowUnsigned) {
   run('powershell.exe', [
@@ -130,6 +168,7 @@ run('node', ['scripts/release-notes.mjs']);
 run('node', ['scripts/verify-release.mjs']);
 
 console.log(`\nLocal build complete for ${version}. Nothing was uploaded.`);
+console.log(`  release-ready: ${allowUnsigned ? 'NO (internal test build)' : 'YES'}`);
 console.log('  installer:      artifacts/Meldrift-Setup.exe');
 console.log('  Authenticode:   artifacts/Meldrift-Setup.exe (verify with Get-AuthenticodeSignature)');
 console.log('  updater sig:    artifacts/Meldrift-Setup.exe.sig');

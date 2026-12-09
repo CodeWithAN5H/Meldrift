@@ -23,6 +23,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { gitState, validateSourceAtCommit } from './release-guards.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const bundleDir = join(root, 'src-tauri', 'target', 'release', 'bundle', 'nsis');
@@ -31,6 +32,34 @@ const outputName = 'Meldrift-Setup.exe';
 const requireSigning = ['1', 'true'].includes(
   String(process.env.MELDRIFT_REQUIRE_SIGNING ?? '').toLowerCase(),
 );
+const testBuild =
+  ['1', 'true'].includes(
+    String(process.env.MELDRIFT_TEST_BUILD ?? '').toLowerCase(),
+  ) || !requireSigning;
+const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+const state = gitState();
+
+const fail = (message) => {
+  console.error(`FAILED: ${message}`);
+  process.exit(1);
+};
+
+if (requireSigning) {
+  if (testBuild) fail('A release-ready build cannot be marked as an internal test build.');
+  if (state.dirty) {
+    fail(
+      `Working tree is dirty (${state.dirtyFiles} path(s)). Release packaging requires a clean tree.`,
+    );
+  }
+  if (!['deepseek/redesign', 'HEAD'].includes(state.branch)) {
+    fail(`Release packaging must run on deepseek/redesign or a detached release tag. Current branch: ${state.branch}.`);
+  }
+  try {
+    validateSourceAtCommit(state.commit, version);
+  } catch (error) {
+    fail(error.message);
+  }
+}
 
 // A pwsh-based parent shell (GitHub's Windows runners) leaves PSModulePath
 // pointing at PowerShell 7's modules, so Windows PowerShell 5.1 cannot autoload
@@ -113,7 +142,6 @@ copyFileSync(source, target);
 const digest = createHash('sha256').update(readFileSync(target)).digest('hex');
 writeFileSync(join(outDir, 'SHA256SUMS.txt'), `${digest}  ${outputName}\n`, 'utf8');
 
-const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const report = {
   product: 'Meldrift',
   version,
@@ -123,6 +151,15 @@ const report = {
   signed,
   signatureStatus: signature.status,
   signer: signed ? signature.signer : null,
+  releaseReady: requireSigning && signed && !testBuild,
+  testBuild,
+  signingRequired: requireSigning,
+  git: {
+    commit: state.commit,
+    branch: state.branch,
+    dirty: state.dirty,
+    dirtyFiles: state.dirtyFiles,
+  },
 };
 
 writeFileSync(join(outDir, 'build-report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');

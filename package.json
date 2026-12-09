@@ -20,6 +20,7 @@
     "version:set": "node scripts/set-version.mjs",
     "release:local": "node scripts/release-local.mjs",
     "release:local:test": "node scripts/release-local.mjs --allow-unsigned-installer",
+    "release:check-commit": "node scripts/check-release-commit.mjs",
     "release:verify": "node scripts/verify-release.mjs"
   },
   "dependencies": {
