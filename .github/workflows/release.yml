@@ -144,6 +144,7 @@ jobs:
         run: node scripts/check-version.mjs
 
       - name: Verify the release commit contains the updater
+        shell: pwsh
         run: node scripts/check-release-commit.mjs $env:MELDRIFT_TAG
 
       - name: Typecheck
