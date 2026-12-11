@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isTauri } from '@/lib/ipc';
 
 /* --------------------------------------------------------------------------
    Windows lock state shared by the safety bridge.
@@ -47,10 +48,15 @@ const ALL_TEARDOWNS: SessionLockEffect[] = [
   'revoke-control',
 ];
 
+// In the desktop app the native watcher starts in `Starting`; mirror that so
+// media cannot start before the first native snapshot arrives. The browser
+// preview has no watcher and no bridge, so it must not start blocked.
+const NATIVE = isTauri();
+
 export const useSessionLock = create<SessionLockState>((set, get) => ({
   locked: false,
-  blocked: false,
-  monitoring: 'active',
+  blocked: NATIVE,
+  monitoring: NATIVE ? 'starting' : 'notApplicable',
   supported: false,
   reason: null,
   since: null,

@@ -110,7 +110,16 @@ try {
 finally {
   foreach ($cert in $imported) {
     if ($cert.Thumbprint) {
-      Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
+      # -DeleteKey also removes the private key from the user's key store;
+      # removing only the certificate leaves the key behind on developer PCs.
+      $certPath = "Cert:\CurrentUser\My\$($cert.Thumbprint)"
+      try {
+        Remove-Item -LiteralPath $certPath -DeleteKey -Force -ErrorAction Stop
+      }
+      catch {
+        Write-Warning "Could not delete the private key for $($cert.Thumbprint): $($_.Exception.Message). Removing the certificate only."
+        Remove-Item -LiteralPath $certPath -Force -ErrorAction SilentlyContinue
+      }
     }
   }
   Remove-Variable password -ErrorAction SilentlyContinue

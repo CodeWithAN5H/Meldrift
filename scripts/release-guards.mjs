@@ -7,7 +7,23 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
 export const ROOT = resolve(import.meta.dirname, '..');
-export const EXPECTED_BRANCH = 'deepseek/redesign';
+/**
+ * Branches a release may be built from. `main` is included so the guard keeps
+ * working after the redesign branch merges; `MELDRIFT_RELEASE_BRANCHES`
+ * (comma-separated) overrides the list without editing scripts.
+ */
+export const RELEASE_BRANCHES = (process.env.MELDRIFT_RELEASE_BRANCHES ?? 'main,deepseek/redesign')
+  .split(',')
+  .map((branch) => branch.trim())
+  .filter(Boolean);
+/** @deprecated Use RELEASE_BRANCHES. Kept for existing imports. */
+export const EXPECTED_BRANCH = RELEASE_BRANCHES[0];
+
+/** True for an allowed release branch, or a detached tag checkout (`HEAD`). */
+export function isReleaseBranch(branch, { allowDetached = false } = {}) {
+  if (allowDetached && branch === 'HEAD') return true;
+  return RELEASE_BRANCHES.includes(branch);
+}
 export const EXPECTED_REPO = 'CodeWithAN5H/Meldrift';
 export const EXPECTED_CHANNEL = 'updater-channel';
 export const EXPECTED_ENDPOINT = `https://github.com/${EXPECTED_REPO}/releases/download/${EXPECTED_CHANNEL}/latest.json`;
@@ -47,9 +63,9 @@ export function gitState() {
 }
 
 export function assertBranch(state = gitState()) {
-  if (state.branch !== EXPECTED_BRANCH) {
+  if (!isReleaseBranch(state.branch)) {
     throw new Error(
-      `Release builds must run on ${EXPECTED_BRANCH}. Current branch: ${state.branch}.`,
+      `Release builds must run on one of: ${RELEASE_BRANCHES.join(', ')}. Current branch: ${state.branch}.`,
     );
   }
 }

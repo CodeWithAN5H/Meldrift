@@ -212,7 +212,17 @@ pub fn announce(app: &tauri::AppHandle) {
 }
 
 pub fn shutdown() {
-    SHUTTING_DOWN.store(true, Ordering::Relaxed);
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    // Once the watcher stops, nothing observes Windows any more. Hold the
+    // safety state so a cancelled close (or a future tray mode) can never keep
+    // injecting with a frozen "unlocked" reading.
+    if set_monitoring(SessionMonitoring::Unavailable) {
+        let mut guard = match STATE.lock() {
+            Ok(guard) => guard,
+            Err(poison) => poison.into_inner(),
+        };
+        guard.hold("Windows lock monitoring stopped.");
+    }
     platform::shutdown();
 }
 
@@ -278,6 +288,9 @@ fn apply_lock(locked: bool, reason: &str) -> bool {
         // frame can survive into an unlock, and every held key is released even
         // if the webview is busy or the page has crashed.
         crate::control::on_session_lock(&change.reason);
+    } else {
+        // Retry key-ups Windows refused on the secure desktop. Never re-arms.
+        crate::control::on_session_unlock();
     }
     true
 }
@@ -324,15 +337,57 @@ mod platform {
     const UOI_NAME: i32 = 2;
     const DESKTOP_READOBJECTS: u32 = 0x0001;
 
-    const STATIC_CLASS: &[u16] = &[
+    // A private window class. Windows *sends* `WM_POWERBROADCAST` (and, in
+    // practice, `WM_WTSSESSION_CHANGE`) straight to the window procedure; they
+    // are dispatched inside `GetMessageW` and never returned to the loop. The
+    // stock `STATIC` class ignores both, so the class must have its own proc.
+    const MONITOR_CLASS: &[u16] = &[
+        b'M' as u16,
+        b'e' as u16,
+        b'l' as u16,
+        b'd' as u16,
+        b'r' as u16,
+        b'i' as u16,
+        b'f' as u16,
+        b't' as u16,
         b'S' as u16,
-        b'T' as u16,
-        b'A' as u16,
-        b'T' as u16,
-        b'I' as u16,
-        b'C' as u16,
+        b'e' as u16,
+        b's' as u16,
+        b's' as u16,
+        b'i' as u16,
+        b'o' as u16,
+        b'n' as u16,
+        b'M' as u16,
+        b'o' as u16,
+        b'n' as u16,
         0,
     ];
+    const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
+
+    type WndProc = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
+
+    #[repr(C)]
+    struct WndClassExW {
+        size: u32,
+        style: u32,
+        wnd_proc: Option<WndProc>,
+        cls_extra: i32,
+        wnd_extra: i32,
+        instance: isize,
+        icon: isize,
+        cursor: isize,
+        background: isize,
+        menu_name: *const u16,
+        class_name: *const u16,
+        icon_small: isize,
+    }
+
+    thread_local! {
+        // The window procedure runs on the monitor thread only, so the handle
+        // lives in thread-local storage instead of a global.
+        static MONITOR_APP: std::cell::RefCell<Option<tauri::AppHandle>> =
+            const { std::cell::RefCell::new(None) };
+    }
     const WINDOW_NAME: &[u16] = &[
         b'M' as u16,
         b'e' as u16,
@@ -384,6 +439,8 @@ mod platform {
             param: *mut c_void,
         ) -> Hwnd;
         fn DestroyWindow(hwnd: Hwnd) -> i32;
+        fn RegisterClassExW(class: *const WndClassExW) -> u16;
+        fn DefWindowProcW(hwnd: Hwnd, message: u32, w_param: usize, l_param: isize) -> isize;
         fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32) -> i32;
         fn TranslateMessage(msg: *const Msg) -> i32;
         fn DispatchMessageW(msg: *const Msg) -> isize;
@@ -461,9 +518,14 @@ mod platform {
     /// retried, or `false` when the application is shutting down cleanly.
     fn run_monitor(app: &tauri::AppHandle) -> bool {
         unsafe {
+            if !register_class() {
+                eprintln!("[meldrift] Windows session monitor class registration failed");
+                return true;
+            }
+            MONITOR_APP.with(|cell| *cell.borrow_mut() = Some(app.clone()));
             let hwnd = CreateWindowExW(
                 0,
-                STATIC_CLASS.as_ptr(),
+                MONITOR_CLASS.as_ptr(),
                 WINDOW_NAME.as_ptr(),
                 WS_POPUP,
                 0,
@@ -477,13 +539,23 @@ mod platform {
             );
             if hwnd == 0 {
                 eprintln!("[meldrift] Windows session notification window failed");
+                MONITOR_APP.with(|cell| *cell.borrow_mut() = None);
                 return true;
             }
-            THREAD_ID.store(win_thread_id(), Ordering::Relaxed);
+            THREAD_ID.store(win_thread_id(), Ordering::SeqCst);
+            // `shutdown()` may have run between the caller's check and the
+            // store above; it would then have found no thread to post WM_QUIT to.
+            if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                DestroyWindow(hwnd);
+                THREAD_ID.store(0, Ordering::SeqCst);
+                MONITOR_APP.with(|cell| *cell.borrow_mut() = None);
+                return false;
+            }
             if WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) == 0 {
                 eprintln!("[meldrift] WTSRegisterSessionNotification failed");
                 DestroyWindow(hwnd);
-                THREAD_ID.store(0, Ordering::Relaxed);
+                THREAD_ID.store(0, Ordering::SeqCst);
+                MONITOR_APP.with(|cell| *cell.borrow_mut() = None);
                 return true;
             }
             // Registration can race a lock. Query after registering rather than
@@ -505,47 +577,17 @@ mod platform {
                 if result <= 0 {
                     break;
                 }
-                match message.message {
-                    WM_WTSSESSION_CHANGE => match message.w_param {
-                        WTS_SESSION_LOCK => {
-                            transition(app, true, "Windows locked. Media and remote control stopped.");
-                        }
-                        WTS_SESSION_UNLOCK => {
-                            transition(app, false, "Windows unlocked. Media stays paused until you resume it.");
-                        }
-                        _ => {}
-                    },
-                    WM_POWERBROADCAST => match message.w_param {
-                        PBT_APMSUSPEND => {
-                            transition(app, true, "Windows is going to sleep. Media and remote control stopped.");
-                        }
-                        PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
-                            // Resume can land on the lock screen. Only clear the
-                            // safety pause when the input desktop is not secure.
-                            let locked = current_locked();
-                            transition(
-                                app,
-                                locked,
-                                if locked {
-                                    "Windows resumed on the lock screen. Media stays paused."
-                                } else {
-                                    "Windows resumed. Media stays paused until you resume it."
-                                },
-                            );
-                        }
-                        _ => {}
-                    },
-                    _ => {
-                        TranslateMessage(&message);
-                        DispatchMessageW(&message);
-                    }
-                }
+                // Session and power notifications are handled in
+                // `monitor_proc`; anything posted is dispatched to it too.
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
             }
 
             WTSUnRegisterSessionNotification(hwnd);
             DestroyWindow(hwnd);
-            THREAD_ID.store(0, Ordering::Relaxed);
-            !SHUTTING_DOWN.load(Ordering::Relaxed)
+            THREAD_ID.store(0, Ordering::SeqCst);
+            MONITOR_APP.with(|cell| *cell.borrow_mut() = None);
+            !SHUTTING_DOWN.load(Ordering::SeqCst)
         }
     }
 
@@ -554,7 +596,7 @@ mod platform {
     }
 
     pub fn shutdown() {
-        let thread_id = THREAD_ID.swap(0, Ordering::Relaxed);
+        let thread_id = THREAD_ID.swap(0, Ordering::SeqCst);
         if thread_id != 0 {
             unsafe {
                 PostThreadMessageW(thread_id, 0x0012, 0, 0);
@@ -632,6 +674,91 @@ mod platform {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentThreadId() -> u32;
+        fn GetModuleHandleW(name: *const u16) -> isize;
+        fn GetLastError() -> u32;
+    }
+
+    /// Registers the monitor class once per process. A retry after a failed
+    /// monitor run finds the class already registered, which is fine.
+    fn register_class() -> bool {
+        unsafe {
+            let class = WndClassExW {
+                size: std::mem::size_of::<WndClassExW>() as u32,
+                style: 0,
+                wnd_proc: Some(monitor_proc),
+                cls_extra: 0,
+                wnd_extra: 0,
+                instance: GetModuleHandleW(ptr::null()),
+                icon: 0,
+                cursor: 0,
+                background: 0,
+                menu_name: ptr::null(),
+                class_name: MONITOR_CLASS.as_ptr(),
+                icon_small: 0,
+            };
+            RegisterClassExW(&class) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS
+        }
+    }
+
+    /// Window procedure for the hidden monitor window. Lock, unlock, suspend
+    /// and resume all arrive here as sent messages.
+    unsafe extern "system" fn monitor_proc(
+        hwnd: Hwnd,
+        message: u32,
+        w_param: usize,
+        l_param: isize,
+    ) -> isize {
+        match message {
+            WM_WTSSESSION_CHANGE => {
+                with_app(|app| match w_param {
+                    WTS_SESSION_LOCK => {
+                        transition(app, true, "Windows locked. Media and remote control stopped.");
+                    }
+                    WTS_SESSION_UNLOCK => {
+                        transition(app, false, "Windows unlocked. Media stays paused until you resume it.");
+                    }
+                    _ => {}
+                });
+                0
+            }
+            WM_POWERBROADCAST => {
+                with_app(|app| match w_param {
+                    PBT_APMSUSPEND => {
+                        transition(app, true, "Windows is going to sleep. Media and remote control stopped.");
+                    }
+                    PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
+                        // Resume can land on the lock screen. Only clear the
+                        // safety pause when the input desktop is not secure.
+                        let locked = current_locked();
+                        transition(
+                            app,
+                            locked,
+                            if locked {
+                                "Windows resumed on the lock screen. Media stays paused."
+                            } else {
+                                "Windows resumed. Media stays paused until you resume it."
+                            },
+                        );
+                    }
+                    _ => {}
+                });
+                // TRUE grants any (legacy) suspend query; we never veto sleep.
+                1
+            }
+            _ => DefWindowProcW(hwnd, message, w_param, l_param),
+        }
+    }
+
+    fn with_app(f: impl FnOnce(&tauri::AppHandle)) {
+        // `try_with` guards against a message arriving while thread-locals are
+        // being torn down; `try_borrow` against re-entrancy from a nested send.
+        let _ = MONITOR_APP.try_with(|cell| {
+            if let Ok(slot) = cell.try_borrow() {
+                if let Some(app) = slot.as_ref() {
+                    f(app);
+                }
+            }
+        });
     }
 
     fn win_thread_id() -> u32 {

@@ -26,14 +26,21 @@ on:
 permissions:
   contents: read
 
+# Keyed on the tag, not the ref: a manual run (ref = a branch) and a tag push
+# (ref = refs/tags/...) for the same version must not build and publish at once.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   build:
     name: Build and verify
     runs-on: windows-2022
+    # Signing secrets must live in the `release` environment (Settings →
+    # Environments), protected by required reviewers and a `v*` tag rule.
+    # Without that, anyone with write access can run this workflow from any
+    # branch or tag and receive the Authenticode and updater keys.
+    environment: release
     permissions:
       contents: read
     outputs:
@@ -57,9 +64,8 @@ jobs:
         with:
           toolchain: 1.90.0
 
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: src-tauri
+      # No build cache here: the cache is shared with CI runs on other refs,
+      # and anything restored from it would end up inside a signed binary.
 
       - name: Resolve and validate the release tag
         id: resolve
@@ -253,10 +259,12 @@ jobs:
     needs: build
     if: needs.build.outputs.should_publish == 'true'
     runs-on: windows-2022
+    environment: release
     permissions:
       contents: write
+    # GH_TOKEN is set only on the steps that call `gh`, so repository scripts
+    # (verify-release.mjs and anything it spawns) never see a write token.
     env:
-      GH_TOKEN: ${{ github.token }}
       MELDRIFT_TAG: ${{ needs.build.outputs.tag }}
       MELDRIFT_UPDATER_CHANNEL_TAG: ${{ needs.build.outputs.channel }}
     steps:
@@ -290,6 +298,8 @@ jobs:
 
       - name: Refuse to overwrite a public release
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $json = gh release view $env:MELDRIFT_TAG --json isDraft 2>$null
           if ($LASTEXITCODE -eq 0) {
@@ -304,6 +314,8 @@ jobs:
 
       - name: Verify the updater channel release exists
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $json = gh release view $env:MELDRIFT_UPDATER_CHANNEL_TAG --json isDraft,isPrerelease 2>$null
           if ($LASTEXITCODE -ne 0) {
@@ -335,6 +347,8 @@ jobs:
 
       - name: Verify the draft has every required asset
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $json = gh release view $env:MELDRIFT_TAG --json isDraft,assets
           if ($LASTEXITCODE -ne 0) { throw "Could not read draft release $env:MELDRIFT_TAG." }
@@ -367,6 +381,8 @@ jobs:
 
       - name: Verify the published release is public
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $json = gh release view $env:MELDRIFT_TAG --json isDraft,assets
           if ($LASTEXITCODE -ne 0) { throw "Could not read published release $env:MELDRIFT_TAG." }
@@ -376,6 +392,8 @@ jobs:
 
       - name: Promote latest.json to the updater channel
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload $env:MELDRIFT_UPDATER_CHANNEL_TAG artifacts/latest.json --clobber
           if ($LASTEXITCODE -ne 0) {

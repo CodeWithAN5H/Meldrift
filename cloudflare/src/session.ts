@@ -17,6 +17,7 @@ import {
 import type { Env } from './config';
 import {
   conversationAudience,
+  friendViewFor,
   insertMessage,
   isConversationMember,
   presenceAudience,
@@ -342,6 +343,14 @@ export class SessionHub implements DurableObject {
       this.send(ws, { t: 'message.error', clientId, error: 'No access to this conversation' });
       return;
     }
+    // Same rule as the Bun adapter: voice channels have no text surface.
+    const kind = await this.env.DB.prepare('SELECT kind FROM channels WHERE id = ?')
+      .bind(scopeId)
+      .first<{ kind: string }>();
+    if (kind?.kind !== 'text') {
+      this.send(ws, { t: 'message.error', clientId, error: 'Messages can only be sent to text channels' });
+      return;
+    }
 
     const row: MessageRow = {
       id: crypto.randomUUID(),
@@ -393,6 +402,15 @@ export class SessionHub implements DurableObject {
     const scopeId = String(event.scopeId ?? '');
     if (!scopeId || !(await isConversationMember(this.env.DB, scopeId, attachment.userId))) {
       this.send(ws, { t: 'message.error', clientId, error: 'No access to this conversation' });
+      return;
+    }
+    // History stays readable after an unfriend, but sending needs a current
+    // friendship, matching `openConversation` and the Bun adapter.
+    const peerId = (await conversationAudience(this.env.DB, scopeId)).find(
+      (userId) => userId !== attachment.userId,
+    );
+    if (!peerId || !(await friendViewFor(this.env.DB, attachment.userId, peerId))) {
+      this.send(ws, { t: 'message.error', clientId, error: 'You are no longer friends with that player' });
       return;
     }
 

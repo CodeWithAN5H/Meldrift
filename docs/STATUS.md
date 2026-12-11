@@ -247,7 +247,8 @@ Version: `0.7.1-alpha.1` · Updated: 2026-12-09
   endpoint, `requireSignedVersion`, passive NSIS mode and matching version in
   all six metadata files. The documented path creates and verifies the tag
   before any upload, never uses the default branch and never overwrites a tag.
-- `bun run release:local` requires `deepseek/redesign` and a clean tree. Dirty
+- `bun run release:local` requires a release branch (`main` or
+  `deepseek/redesign`, overridable with `MELDRIFT_RELEASE_BRANCHES`) and a clean tree. Dirty
   means any tracked, staged or non-ignored untracked path. It records the exact
   commit, branch and dirty state in `build-report.json`, re-checks them after
   the executable build, keeps the unsigned test path explicitly labelled and
@@ -757,7 +758,8 @@ separate app-data directories or two machines.
   does not create a PiP window.
 - **Camera is not physically verified.** The camera capture/transceiver path and
   all fallback states are implemented and tested with fake media. There is no
-  camera device picker, and Windows lock handling (M9) is not implemented.
+  camera device picker. Windows lock/sleep handling (M9) stops the camera like
+  the microphone, but has not been exercised on a physical lock.
 - **File transfer (M13) is approved but not implemented.** No transfer protocol,
   storage or UI exists yet.
 - **Accessibility** covers focus, labels and reduced motion, but has not been
@@ -778,5 +780,6 @@ separate app-data directories or two machines.
 4. **M3 follow-ups**: per-participant volume, TURN deployment guide validation
    against coturn.
 5. **M7 camera**: run a physical-camera, two-machine video call and a camera +
-   screenshare + remote-control pass. Windows lock behavior remains M9.
+   screenshare + remote-control pass, including a real Windows lock and sleep
+   while all three are active.
 6. **M7 release pipeline**: signed releases on GitHub Releases.

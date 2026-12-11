@@ -238,7 +238,8 @@ before anything becomes public.
 - A publicly trusted Authenticode code-signing certificate as a
   password-protected `.pfx`.
 - The updater private key and password.
-- The branch `deepseek/redesign`.
+- A release branch: `main` or `deepseek/redesign` by default
+  (override with `MELDRIFT_RELEASE_BRANCHES`, comma-separated).
 - A completely clean working tree.
 - `docs/releases/<version>.md`.
 
@@ -249,7 +250,8 @@ internal test build.
 
 `bun run release:local` refuses to run unless all of these are true:
 
-- The current branch is `deepseek/redesign`.
+- The current branch is one of the release branches (`main` or
+  `deepseek/redesign` unless `MELDRIFT_RELEASE_BRANCHES` says otherwise).
 - The working tree is clean.
 - The updater plugin, public key, endpoint, `requireSignedVersion` and NSIS
   settings exist in the exact commit being built.
@@ -403,7 +405,7 @@ Only after the first release and channel exist, set
    ```
 2. Add `docs/releases/0.7.1-alpha.2.md`.
 3. Run the local checks.
-4. Commit and push `deepseek/redesign`.
+4. Commit and push the release branch (`main` once the redesign is merged).
 5. Create the tag on the exact release commit:
    ```bash
    git tag -a v0.7.1-alpha.2 <release-commit> -m "Meldrift v0.7.1-alpha.2"
@@ -487,7 +489,7 @@ publish a public release just to complete the test.
 
 | Symptom | Check |
 | --- | --- |
-| “Release builds must run on deepseek/redesign” | Switch branch. Do not release from `main`. |
+| “Release builds must run on one of: …” | Switch to a release branch, or set `MELDRIFT_RELEASE_BRANCHES`. |
 | “Working tree is dirty” | Commit, stash or remove the listed paths. Ignored `artifacts/` and `.local-signing/` do not count. |
 | “Release commit ... has no plugins.updater” | The tag points at a commit without the updater. Create the tag on the correct commit. |
 | Endpoint returns 404 | The repository and `updater-channel` must be public, and `latest.json` must be uploaded there. |

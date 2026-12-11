@@ -1501,7 +1501,10 @@ export class SignalingService {
   private listMessages(url: URL, user: PublicUser, origin: string | null): Response {
     const scopeType = url.searchParams.get('scopeType') as MessageScope | null;
     const scopeId = url.searchParams.get('scopeId') ?? '';
-    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 100)));
+    // `Number('abc')` is NaN and `1.5` is not an integer; SQLite rejects both
+    // with a datatype mismatch, so fall back to the default instead of a 500.
+    const requested = Number.parseInt(url.searchParams.get('limit') ?? '', 10);
+    const limit = Number.isFinite(requested) ? Math.min(200, Math.max(1, requested)) : 100;
     if (
       scopeType !== 'room' &&
       scopeType !== 'dm' &&
@@ -1558,6 +1561,27 @@ export class SignalingService {
     if (scopeType === 'channel') return Boolean(this.channelMember(userId, scopeId));
     if (scopeType === 'group') return this.isGroupMember(userId, scopeId);
     return this.isConversationMember(userId, scopeId);
+  }
+
+  /**
+   * Posting is stricter than reading. History stays readable to both members
+   * after an unfriend, but sending a DM needs a current friendship, matching
+   * `openConversation`. Server text belongs in text channels only; voice
+   * channels have no text surface and search does not index them.
+   */
+  private canPost(userId: string, scopeType: MessageScope, scopeId: string): string | null {
+    if (!this.canRead(userId, scopeType, scopeId)) return 'No access to this conversation';
+    if (scopeType === 'dm') {
+      const row = this.db
+        .query('SELECT member_a, member_b FROM dm_conversations WHERE id = ?')
+        .get(scopeId) as { member_a: string; member_b: string } | null;
+      const peerId = row ? (row.member_a === userId ? row.member_b : row.member_a) : null;
+      if (!peerId || !this.friendViewFor(userId, peerId)) return 'You are no longer friends with that player';
+    }
+    if (scopeType === 'channel' && this.channelRow(scopeId)?.kind !== 'text') {
+      return 'Messages can only be sent to text channels';
+    }
+    return null;
   }
 
   /** Membership for a stream/control scope; Server channels support voice/camera only. */
@@ -3048,8 +3072,9 @@ export class SignalingService {
       this.send(socket, { t: 'message.error', clientId: event.clientId, error: 'Unknown scope' });
       return;
     }
-    if (!this.canRead(socket.data.userId, event.scopeType, event.scopeId)) {
-      this.send(socket, { t: 'message.error', clientId: event.clientId, error: 'No access to this conversation' });
+    const denied = this.canPost(socket.data.userId, event.scopeType, event.scopeId);
+    if (denied) {
+      this.send(socket, { t: 'message.error', clientId: event.clientId, error: denied });
       return;
     }
 

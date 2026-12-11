@@ -23,7 +23,9 @@ import {
   expectedInstallerUrl,
   gitState,
   isExpectedInstallerUrl,
+  isReleaseBranch,
   parseTrustedComment,
+  RELEASE_BRANCHES,
   trustedCommentVersion,
   validateSourceAtCommit,
 } from './release-guards.mjs';
@@ -94,8 +96,8 @@ check(reportCommit === head.commit, `build report commit ${reportCommit} != HEAD
 check(report.git?.dirty === false, 'build report says the working tree was dirty');
 check(report.git?.dirtyFiles === 0, 'build report says dirty files were present');
 check(
-  report.git?.branch === 'deepseek/redesign' || report.git?.branch === 'HEAD',
-  `build report branch ${report.git?.branch} is not deepseek/redesign or HEAD`,
+  isReleaseBranch(report.git?.branch, { allowDetached: true }),
+  `build report branch ${report.git?.branch} is not ${RELEASE_BRANCHES.join(', ')} or HEAD`,
 );
 let source = null;
 try {
