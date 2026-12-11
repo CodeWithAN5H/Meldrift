@@ -162,7 +162,11 @@ pub fn validate_batch(batch: &InputBatch) -> Result<(), String> {
         }
     }
     for movement in &batch.moves {
-        if movement.dx.abs() > MAX_MOVE_DELTA || movement.dy.abs() > MAX_MOVE_DELTA {
+        // `unsigned_abs` cannot overflow: `i32::MIN.abs()` panics in debug and
+        // wraps negative in release, which would slip past this bound.
+        if movement.dx.unsigned_abs() > MAX_MOVE_DELTA as u32
+            || movement.dy.unsigned_abs() > MAX_MOVE_DELTA as u32
+        {
             return Err("Mouse movement is out of range".into());
         }
     }
@@ -171,7 +175,7 @@ pub fn validate_batch(batch: &InputBatch) -> Result<(), String> {
             return Err("Unknown mouse button".into());
         }
     }
-    if batch.wheel.abs() > MAX_WHEEL_DELTA {
+    if batch.wheel.unsigned_abs() > MAX_WHEEL_DELTA as u32 {
         return Err("Mouse wheel delta is out of range".into());
     }
     Ok(())
@@ -186,6 +190,14 @@ pub fn init(app: &tauri::AppHandle) {
 /// released immediately. The webview still revokes the server grant itself.
 pub fn on_session_lock(reason: &str) {
     platform::lock(reason);
+}
+
+/// Windows unlocked or resumed onto the normal desktop. Retries any key-up or
+/// button-up that Windows refused while the secure desktop owned input, so a
+/// key held at lock time does not stay down in the game after unlock. This
+/// never re-arms or resumes control.
+pub fn on_session_unlock() {
+    platform::retry_stuck_releases();
 }
 
 pub fn shutdown() {
@@ -293,6 +305,7 @@ mod platform {
     const MOD_NOREPEAT: u32 = 0x4000;
     const VK_F12: u32 = 0x7B;
     const WM_HOTKEY: u32 = 0x0312;
+    const PM_REMOVE: u32 = 0x0001;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -407,7 +420,7 @@ mod platform {
         paused: bool,
     }
 
-    #[derive(Default)]
+    #[derive(Default, Clone)]
     struct Held {
         /// scan code → (virtual key, extended)
         keys: HashMap<u16, (u16, bool)>,
@@ -423,6 +436,10 @@ mod platform {
         /// free the cursor if a controller goes silent while still granted, so
         /// a disconnected or hung client cannot leave the cursor confined.
         last_inject: Option<Instant>,
+        /// Releases Windows refused (for example on the secure desktop during
+        /// a lock). Kept so the key-up/button-up is retried once input is
+        /// accepted again instead of being forgotten.
+        stuck: Held,
     }
 
     /// `Mutex::new(State::default())` is not const-friendly, so the state is
@@ -451,7 +468,9 @@ mod platform {
             }
             let mut message: Msg = std::mem::zeroed();
             loop {
-                let result = PeekMessageW(&mut message, 0, 0, 0, 0);
+                // PM_REMOVE: with PM_NOREMOVE (0) the same WM_HOTKEY is peeked
+                // forever and the emergency stop runs in a tight loop.
+                let result = PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE);
                 if result == 0 {
                     std::thread::sleep(Duration::from_millis(40));
                     continue;
@@ -503,16 +522,26 @@ mod platform {
     /// webview cannot inject a held key or queued frame after unlock.
     pub fn lock(reason: &str) {
         unclip_cursor();
-        let (had_armed, releases) = {
+        let (had_armed, held, releases) = {
             let mut guard = match state().lock() {
                 Ok(guard) => guard,
                 Err(poison) => poison.into_inner(),
             };
-            disarm(&mut guard)
+            let held = guard.held.clone();
+            let (had_armed, releases) = disarm(&mut guard);
+            (had_armed, held, releases)
         };
         if !releases.is_empty() {
-            unsafe {
-                let _ = dispatch(&releases);
+            // The lock notification usually arrives after Windows has switched
+            // to the secure desktop, where SendInput is refused. Keep what was
+            // held so the release is retried on unlock.
+            let refused = unsafe { dispatch(&releases) }.is_err();
+            if refused {
+                let mut guard = match state().lock() {
+                    Ok(guard) => guard,
+                    Err(poison) => poison.into_inner(),
+                };
+                remember_stuck(&mut guard, held);
             }
         }
         if had_armed {
@@ -681,7 +710,7 @@ mod platform {
     }
 
     pub fn arm(app: &tauri::AppHandle, id: &str) -> Result<ArmedTarget, String> {
-        let target = arm_window(id)?;
+        let target = arm_window(id, true)?;
         let hwnd: Hwnd = target
             .id
             .parse()
@@ -698,7 +727,9 @@ mod platform {
     }
 
     /// Arms without the Tauri watchdog; used by the native verification test.
-    fn arm_window(id: &str) -> Result<ArmedTarget, String> {
+    /// `require_session` is false only for the native verification test, which
+    /// runs without the Windows session monitor.
+    fn arm_window(id: &str, require_session: bool) -> Result<ArmedTarget, String> {
         let hwnd: Hwnd = id
             .trim()
             .parse()
@@ -731,7 +762,23 @@ mod platform {
                     Ok(guard) => guard,
                     Err(poison) => poison.into_inner(),
                 };
+                // Re-check under the control mutex. `control_arm` checked
+                // before `SetForegroundWindow` and a 150 ms wait; a lock in that
+                // gap must not leave a grant armed into the unlock. The session
+                // side sets the locked flag before it calls `lock()`, and
+                // `lock()` needs this mutex, so either we see the flag here or
+                // `lock()` runs after us and disarms what we set.
+                if require_session
+                    && (!crate::session::supported() || crate::session::is_locked())
+                {
+                    release_all(&mut guard);
+                    return Err(
+                        "Windows locked while the window was being armed. Arm it again after you unlock."
+                            .into(),
+                    );
+                }
                 release_all(&mut guard);
+                retry_stuck(&mut guard);
                 guard.generation += 1;
                 guard.armed = Some(Armed {
                     hwnd,
@@ -1001,11 +1048,16 @@ mod platform {
     /// be injected. Split out so the "nothing stays held" guarantee is testable
     /// without calling `SendInput` on the developer's desktop.
     fn take_release_inputs(state: &mut State) -> Vec<Input> {
+        release_inputs(std::mem::take(&mut state.held))
+    }
+
+    /// The key-up/button-up events that release everything in `held`.
+    fn release_inputs(held: Held) -> Vec<Input> {
         let mut inputs: Vec<Input> = Vec::new();
-        for (scan, (vk, extended)) in state.held.keys.drain() {
+        for (scan, (vk, extended)) in held.keys {
             inputs.push(key_input(scan, vk, extended, false));
         }
-        for button in state.held.buttons.drain() {
+        for button in held.buttons {
             let flags = match button {
                 1 => MOUSEEVENTF_LEFTUP,
                 2 => MOUSEEVENTF_RIGHTUP,
@@ -1020,10 +1072,37 @@ mod platform {
     /// Releases every key/button Meldrift pressed. Runs on revoke, target loss,
     /// emergency stop, stream stop, sign-out and application shutdown.
     fn release_all(state: &mut State) {
+        let held = state.held.clone();
         let inputs = take_release_inputs(state);
-        unsafe {
-            let _ = dispatch(&inputs);
+        if unsafe { dispatch(&inputs) }.is_err() {
+            remember_stuck(state, held);
         }
+    }
+
+    /// Records releases Windows refused so they can be retried later.
+    fn remember_stuck(state: &mut State, held: Held) {
+        state.stuck.keys.extend(held.keys);
+        state.stuck.buttons.extend(held.buttons);
+    }
+
+    /// Re-sends refused releases. Anything still refused stays recorded.
+    fn retry_stuck(state: &mut State) {
+        if state.stuck.keys.is_empty() && state.stuck.buttons.is_empty() {
+            return;
+        }
+        let stuck = std::mem::take(&mut state.stuck);
+        let inputs = release_inputs(stuck.clone());
+        if unsafe { dispatch(&inputs) }.is_err() {
+            state.stuck = stuck;
+        }
+    }
+
+    pub fn retry_stuck_releases() {
+        let mut guard = match state().lock() {
+            Ok(guard) => guard,
+            Err(poison) => poison.into_inner(),
+        };
+        retry_stuck(&mut guard);
     }
 
     /// Invalidates the armed target and releases held input in one step. Used by
@@ -1259,6 +1338,27 @@ mod platform {
             assert_eq!(state.generation, 3);
         }
 
+        /// A release Windows refused during a lock must be kept for retry, and
+        /// repeated refusals must merge rather than overwrite.
+        #[test]
+        fn refused_releases_are_kept_for_retry() {
+            let mut state = State::default();
+            let mut first = Held::default();
+            first.keys.insert(0x11, (0x57, false));
+            first.buttons.insert(1);
+            remember_stuck(&mut state, first);
+
+            let mut second = Held::default();
+            second.keys.insert(0x1E, (0x41, false));
+            remember_stuck(&mut state, second);
+
+            assert_eq!(state.stuck.keys.len(), 2);
+            assert!(state.stuck.buttons.contains(&1));
+            assert_eq!(release_inputs(state.stuck.clone()).len(), 3);
+            // Recording stuck releases never touches live held input.
+            assert!(state.held.keys.is_empty());
+        }
+
         #[test]
         fn releasing_drains_every_held_key_and_button() {
             let mut state = State::default();
@@ -1368,7 +1468,7 @@ Add-Content -Path $LogPath -Value "ready layout=$([System.Windows.Forms.InputLan
                 })
                 .expect("target window did not appear");
 
-            let armed = arm_window(&hwnd).expect("arm target");
+            let armed = arm_window(&hwnd, false).expect("arm target");
             assert!(armed.title.contains("Meldrift Input Target"));
             std::thread::sleep(Duration::from_millis(250));
 
@@ -1500,6 +1600,7 @@ mod platform {
     pub fn init(_app: &tauri::AppHandle) {}
     pub fn shutdown() {}
     pub fn lock(_reason: &str) {}
+    pub fn retry_stuck_releases() {}
 
     pub fn targets() -> Result<Vec<ControlTarget>, String> {
         Err("Remote control is Windows-only in this build.".into())

@@ -23,7 +23,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { gitState, validateSourceAtCommit } from './release-guards.mjs';
+import {
+  gitState,
+  isReleaseBranch,
+  RELEASE_BRANCHES,
+  validateSourceAtCommit,
+} from './release-guards.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const bundleDir = join(root, 'src-tauri', 'target', 'release', 'bundle', 'nsis');
@@ -51,8 +56,10 @@ if (requireSigning) {
       `Working tree is dirty (${state.dirtyFiles} path(s)). Release packaging requires a clean tree.`,
     );
   }
-  if (!['deepseek/redesign', 'HEAD'].includes(state.branch)) {
-    fail(`Release packaging must run on deepseek/redesign or a detached release tag. Current branch: ${state.branch}.`);
+  if (!isReleaseBranch(state.branch, { allowDetached: true })) {
+    fail(
+      `Release packaging must run on ${RELEASE_BRANCHES.join(', ')} or a detached release tag. Current branch: ${state.branch}.`,
+    );
   }
   try {
     validateSourceAtCommit(state.commit, version);
