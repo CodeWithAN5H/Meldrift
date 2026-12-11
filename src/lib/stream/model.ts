@@ -108,6 +108,13 @@ export function captureBounds(
  * shares an entire display and reports honestly that window capture has no
  * audio track. Microphone audio is never routed into this stream: voice keeps
  * its own peer connections.
+ *
+ * Loopback captures *everything* sent to the speakers, which includes the other
+ * members' voices that Meldrift itself is playing. Viewers would then hear
+ * themselves and each other a second time through the stream. `restrictOwnAudio`
+ * asks Chromium to capture the system mix minus this app's own audio (on
+ * Windows it uses process-loopback exclusion of the browser's process tree), so
+ * the stream carries desktop audio − Meldrift's voice chat.
  */
 /*
  * Low-latency video playout.
@@ -160,11 +167,15 @@ export function displayCaptureConstraints(
     // Only the processing flags are requested. Chromium force-disables them for
     // loopback audio anyway, and asking for channel layouts it cannot satisfy
     // makes getDisplayMedia reject the whole capture with OverconstrainedError.
+    // `restrictOwnAudio` excludes Meldrift's own playback (voice chat) from the
+    // loopback. It is a plain (ideal) constraint, so a runtime without it still
+    // captures; `ownAudioExcluded` reports whether it was honoured.
     audio: withAudio
       ? {
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
+          restrictOwnAudio: true,
         }
       : false,
     monitorTypeSurfaces: mode === 'desktop' ? 'include' : 'exclude',
@@ -172,6 +183,21 @@ export function displayCaptureConstraints(
     selfBrowserSurface: 'exclude',
     systemAudio: withAudio ? 'include' : 'exclude',
   } as DisplayMediaStreamOptions;
+}
+
+/**
+ * Whether the loopback track excludes Meldrift's own audio. `true` only when
+ * the runtime reports the setting as applied; `false` when it reports it off or
+ * does not know the setting, so the caller can warn instead of assuming.
+ */
+export function ownAudioExcluded(track: MediaStreamTrack | null): boolean {
+  if (!track) return false;
+  try {
+    const settings = track.getSettings() as MediaTrackSettings & { restrictOwnAudio?: boolean };
+    return settings.restrictOwnAudio === true;
+  } catch {
+    return false;
+  }
 }
 
 export type StreamQualityReason =

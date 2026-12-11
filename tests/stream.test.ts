@@ -10,6 +10,7 @@ import {
   readReceiverReport,
   readSenderReport,
   nextPlayoutDelay,
+  ownAudioExcluded,
   systemAudioSupport,
   systemAudioTrack,
   viewerAudioEnabled,
@@ -85,6 +86,22 @@ describe('capture constraints', () => {
     expect(window.audio).toBe(false);
     expect(window.systemAudio).toBe('exclude');
     expect(systemAudioSupport('window')).toBe('window-unavailable');
+  });
+
+  it('asks for desktop audio without Meldrift\'s own voice chat', () => {
+    const desktop = displayCaptureConstraints('desktop', 'auto', ceiling, {
+      includeSystemAudio: true,
+    }) as unknown as { audio: { restrictOwnAudio?: boolean } | false };
+    expect(desktop.audio).not.toBe(false);
+    if (desktop.audio) expect(desktop.audio.restrictOwnAudio).toBe(true);
+
+    const track = (settings: Record<string, unknown>) =>
+      ({ getSettings: () => settings }) as unknown as MediaStreamTrack;
+    expect(ownAudioExcluded(track({ restrictOwnAudio: true }))).toBe(true);
+    // Reported off, or unknown to this runtime: the caller must warn.
+    expect(ownAudioExcluded(track({ restrictOwnAudio: false }))).toBe(false);
+    expect(ownAudioExcluded(track({}))).toBe(false);
+    expect(ownAudioExcluded(null)).toBe(false);
   });
 
   it('separates the loopback track from video and gates viewer playback', () => {
