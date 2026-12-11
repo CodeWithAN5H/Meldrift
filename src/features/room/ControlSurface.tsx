@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Gamepad2, MousePointer2, ShieldAlert } from 'lucide-react';
+import { Gamepad2, Maximize2, Minimize2, MousePointer2, ShieldAlert } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { useControlRoom } from '@/state/controlRoom';
 import { CONTROL_ESCAPE_HINT, resolveEscapeAction } from '@/lib/stream/presentation';
@@ -23,11 +23,16 @@ export function ControlSurface({
   stream,
   label,
   muted = true,
+  fullscreen = false,
+  onToggleFullscreen,
 }: {
   stream: MediaStream;
   label: string;
   /** Game/system audio follows the viewer's own mute choice. */
   muted?: boolean;
+  /** The stage fills the monitor while controlling; the HUD can leave it. */
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -70,7 +75,9 @@ export function ControlSurface({
   useEffect(() => {
     return () => {
       if (useControlRoom.getState().local === 'active') {
-        useControlRoom.getState().stopControlling();
+        // The surface also unmounts when the video briefly drops (reconnect,
+        // Retry). Stop sending input but keep the host's grant.
+        useControlRoom.getState().stopControlling(false);
       }
     };
   }, []);
@@ -160,12 +167,16 @@ export function ControlSurface({
     };
     const onDown = (event: MouseEvent) => {
       if (!activeRef.current || fromHud(event)) return;
+      // Only left/middle/right exist on the host. Before the mouse is captured
+      // a click (including the capturing click) would land wherever the host's
+      // cursor happens to be, so it is not forwarded.
+      if (event.button > 2 || !locked) return;
       if (pausedRef.current) resumeInput();
       pressMouse(event.button as 0 | 1 | 2, true);
       event.preventDefault();
     };
     const onUp = (event: MouseEvent) => {
-      if (!activeRef.current || fromHud(event)) return;
+      if (!activeRef.current || fromHud(event) || event.button > 2) return;
       pressMouse(event.button as 0 | 1 | 2, false);
     };
     const onWheel = (event: WheelEvent) => {
@@ -272,6 +283,16 @@ export function ControlSurface({
             </>
           )}
         </span>
+        {onToggleFullscreen ? (
+          <Button
+            size="sm"
+            icon={fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+            onClick={onToggleFullscreen}
+            title={fullscreen ? 'Show Meldrift around the game' : 'Fill the screen with the game'}
+          >
+            {fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+          </Button>
+        ) : null}
         <Button size="sm" variant="danger" onClick={letGo}>
           Release
         </Button>

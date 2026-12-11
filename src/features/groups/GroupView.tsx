@@ -67,7 +67,10 @@ export function GroupView({ group }: { group: Group }) {
     const stream = useStreamRoom.getState();
     const control = useControlRoom.getState();
     const streamIdle = !stream.hosting && !stream.watching && !stream.session;
-    const controlIdle = !control.session && control.local === 'idle';
+    const controlIdle =
+      control.local === 'idle' &&
+      !control.armed &&
+      (!control.session || (!control.session.enabled && !control.session.controller));
     if (stream.roomId === group.id || streamIdle) enterStreamRoom(group.id);
     if (control.roomId === group.id || controlIdle) enterControlRoom(group.id);
   }, [group.id, enterStreamRoom, enterControlRoom]);

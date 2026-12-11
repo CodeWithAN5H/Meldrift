@@ -380,7 +380,6 @@ mod platform {
         fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
         fn ClientToScreen(hwnd: Hwnd, point: *mut Point) -> i32;
         fn ClipCursor(rect: *const Rect) -> i32;
-        fn GetClipCursor(rect: *mut Rect) -> i32;
         fn RegisterHotKey(hwnd: Hwnd, id: i32, modifiers: u32, key: u32) -> i32;
         #[allow(dead_code)] // only the ignored native input test moves the cursor.
         fn SetCursorPos(x: i32, y: i32) -> i32;
@@ -675,23 +674,31 @@ mod platform {
                 right: bottom_right.x,
                 bottom: bottom_right.y,
             };
-            ClipCursor(&rect) != 0
+            let clipped = ClipCursor(&rect) != 0;
+            if clipped {
+                CURSOR_CLIPPED.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            clipped
         }
     }
+
+    /// Set when Meldrift confines the cursor. `GetClipCursor` cannot tell us:
+    /// it succeeds with the whole screen when nothing is clipped, and the old
+    /// check compared its success value the wrong way, so the idle unclip never
+    /// ran and the host's mouse stayed trapped in the game.
+    static CURSOR_CLIPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     /// Releases the clip. The host's cursor is never confined unless a grant is
     /// actively injecting input into an armed window.
     fn unclip_cursor() {
+        CURSOR_CLIPPED.store(false, std::sync::atomic::Ordering::SeqCst);
         unsafe {
             ClipCursor(std::ptr::null());
         }
     }
 
     fn cursor_is_clipped() -> bool {
-        unsafe {
-            let mut rect = Rect::default();
-            GetClipCursor(&mut rect) == 0 && rect.right > rect.left
-        }
+        CURSOR_CLIPPED.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn check_target(hwnd: Hwnd) -> Result<(), String> {

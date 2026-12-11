@@ -63,7 +63,13 @@ export function RoomView({ roomId }: { roomId: string }) {
     const stream = useStreamRoom.getState();
     const control = useControlRoom.getState();
     const streamIdle = !stream.hosting && !stream.watching && !stream.session;
-    const controlIdle = !control.session && control.local === 'idle';
+    // The server always returns a view, so "no session" never happens after the
+    // first room; an unused view (not enabled, nobody controlling, no armed
+    // window) is idle too.
+    const controlIdle =
+      control.local === 'idle' &&
+      !control.armed &&
+      (!control.session || (!control.session.enabled && !control.session.controller));
     if (stream.roomId === roomId || streamIdle) enterStreamRoom(roomId);
     if (control.roomId === roomId || controlIdle) enterControlRoom(roomId);
   }, [roomId, enterStreamRoom, enterControlRoom]);

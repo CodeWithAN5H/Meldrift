@@ -11,6 +11,7 @@ import {
 import {
   VOICE_CONNECT_TIMEOUT_MS,
   VoiceMesh,
+  isNewSession,
   type OutgoingVoiceSignal,
 } from '@/lib/voice/session';
 
@@ -164,11 +165,14 @@ class FakePeerConnection {
   getTransceivers = () => this.transceivers;
   createOffer = vi.fn(async () => ({ type: 'offer', sdp: 'offer-sdp' }));
   createAnswer = vi.fn(async () => ({ type: 'answer', sdp: 'answer-sdp' }));
+  signalingState: RTCSignalingState = 'stable';
   setLocalDescription = vi.fn(async (description: { type: string; sdp: string }) => {
     this.localDescription = description;
+    this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable';
   });
   setRemoteDescription = vi.fn(async (description: { type: string; sdp: string }) => {
     this.remoteDescription = description;
+    this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable';
   });
   addIceCandidate = vi.fn(async (candidate: unknown) => {
     this.addedCandidates.push(candidate);
@@ -529,6 +533,13 @@ describe('voice mesh', () => {
 });
 
 describe('voice peer lifecycle hardening', () => {
+  it('treats an offer with a new DTLS fingerprint as a rebuilt peer', () => {
+    const old = 'v=0\r\na=fingerprint:sha-256 AA:BB\r\n';
+    expect(isNewSession(old, 'v=0\r\na=fingerprint:sha-256 CC:DD\r\n')).toBe(true);
+    expect(isNewSession(old, 'v=0\r\na=fingerprint:sha-256 aa:bb\r\n')).toBe(false);
+    expect(isNewSession(undefined, old)).toBe(false);
+  });
+
   it('ignores ICE for a peer that was already closed instead of creating one', async () => {
     const { mesh } = makeMesh();
     const candidate: VoiceIceCandidate = {

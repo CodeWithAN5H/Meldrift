@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Eye,
   Gamepad2,
@@ -22,6 +23,7 @@ import { ControlIndicator, ControlSurface } from '@/features/room/ControlSurface
 import { useNetwork } from '@/state/network';
 import { useWorkspace } from '@/state/workspace';
 import { copyText } from '@/lib/clipboard';
+import { isTauri } from '@/lib/ipc';
 import {
   STREAM_PRESET_ORDER,
   STREAM_PRESET_SPECS,
@@ -197,6 +199,53 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
 
   const stageRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  // While this viewer is controlling, the host's picture fills the monitor.
+  const controllingStream = Boolean(
+    session && watching && remoteStream && mineControl && controlLocal === 'active',
+  );
+  const [immersive, setImmersive] = useState(false);
+  const immersiveRun = useRef(0);
+  /** True only when this stage put the window into fullscreen, so leaving
+   *  control restores what the user had before. */
+  const enteredWindowFullscreen = useRef(false);
+
+  const enterImmersive = useCallback(() => {
+    const run = ++immersiveRun.current;
+    setImmersive(true);
+    if (isTauri()) {
+      const win = getCurrentWindow();
+      void win
+        .isFullscreen()
+        .then((full) => {
+          if (full || run !== immersiveRun.current) return;
+          enteredWindowFullscreen.current = true;
+          return win.setFullscreen(true);
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (!document.fullscreenElement) {
+      // Without a recent click the browser may refuse; the fixed overlay still
+      // fills the whole window.
+      void stageRef.current?.requestFullscreen?.().catch(() => undefined);
+    }
+  }, []);
+
+  const exitImmersive = useCallback(() => {
+    immersiveRun.current += 1;
+    setImmersive(false);
+    if (enteredWindowFullscreen.current) {
+      enteredWindowFullscreen.current = false;
+      void getCurrentWindow().setFullscreen(false).catch(() => undefined);
+    }
+    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!controllingStream) return;
+    enterImmersive();
+    return exitImmersive;
+  }, [controllingStream, enterImmersive, exitImmersive]);
   const [chromeIdleMs, setChromeIdleMs] = useState(0);
   const [pointerInside, setPointerInside] = useState(true);
   const lastActivity = useRef(performance.now());
@@ -262,7 +311,8 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
 
   const stageProps = {
     ref: stageRef,
-    'data-fullscreen': fullscreen,
+    'data-fullscreen': fullscreen || immersive,
+    'data-immersive': immersive,
     'data-chrome': chromeVisible ? 'shown' : 'hidden',
     onMouseMove: noteActivity,
     onMouseEnter: () => {
@@ -420,6 +470,8 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
                 stream={remoteStream}
                 muted={!audioOn}
                 label={`${session.host.displayName}'s game — remote control`}
+                fullscreen={immersive}
+                onToggleFullscreen={immersive ? exitImmersive : enterImmersive}
               />
             ) : (
               <VideoSurface

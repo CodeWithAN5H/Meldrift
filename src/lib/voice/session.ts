@@ -71,6 +71,22 @@ const MAX_OPUS_BITRATE = 48_000;
  */
 export const VOICE_CONNECT_TIMEOUT_MS = 12_000;
 const MAX_NEGOTIATION_ATTEMPTS = 2;
+/** A failed peer is rebuilt automatically this many times before giving up. */
+const MAX_FAILURE_REBUILDS = 3;
+const FAILURE_REBUILD_MS = 1_500;
+
+function fingerprintOf(sdp: string | undefined): string | null {
+  if (!sdp) return null;
+  const match = /^a=fingerprint:(.+)$/im.exec(sdp);
+  return match ? match[1].trim().toLowerCase() : null;
+}
+
+/** True when an incoming offer belongs to a rebuilt peer, not a renegotiation. */
+export function isNewSession(currentRemote: string | undefined, offer: string): boolean {
+  const before = fingerprintOf(currentRemote);
+  const after = fingerprintOf(offer);
+  return Boolean(before && after && before !== after);
+}
 
 let sharedContext: AudioContext | null = null;
 
@@ -156,7 +172,16 @@ export class VoiceMesh {
     // stuck on "Connecting", because its remote description already belonged
     // to the previous join. Only a connected peer may receive a valid
     // ICE-restart offer in place.
-    if (existing && (existing.state === 'failed' || (existing.remoteSet && existing.state !== 'connected'))) {
+    if (
+      existing &&
+      (existing.state === 'failed' ||
+        (existing.remoteSet && existing.state !== 'connected') ||
+        // A different DTLS fingerprint means the other side rebuilt its peer
+        // (it reconnected to the server). Applying that offer to the old,
+        // still-"connected" peer fails and left the whole room stuck on
+        // "Reconnecting" until everyone rejoined.
+        isNewSession(existing.pc.remoteDescription?.sdp, sdp))
+    ) {
       this.closePeer(from);
     }
     const peer = this.ensurePeer(from, false);
@@ -177,6 +202,9 @@ export class VoiceMesh {
   async handleAnswer(from: string, sdp: string): Promise<void> {
     const peer = this.peers.get(from);
     if (!peer) return;
+    // A late or duplicate answer for an offer we no longer have pending is
+    // harmless; applying it would throw and mark a healthy peer failed.
+    if (peer.pc.signalingState !== 'have-local-offer') return;
     try {
       await peer.pc.setRemoteDescription({ type: 'answer', sdp });
       peer.remoteSet = true;
@@ -394,6 +422,7 @@ export class VoiceMesh {
       peer.state = state;
       this.deps.onPeerState(userId, state);
       if (state === 'connected') {
+        this.failures.delete(userId);
         if (peer.connectTimer) clearTimeout(peer.connectTimer);
         peer.connectTimer = null;
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -512,12 +541,30 @@ export class VoiceMesh {
     }, 900 + Math.random() * 400);
   }
 
+  private failures = new Map<string, number>();
+
   private fail(peer: Peer, message: string): void {
     peer.state = 'failed';
     if (peer.connectTimer) clearTimeout(peer.connectTimer);
     peer.connectTimer = null;
     this.deps.onPeerState(peer.userId, 'failed');
-    this.deps.onAudioError(message);
+    // Recover on our own instead of leaving the room on "Reconnecting" until
+    // everyone rejoins. Only the side that offers rebuilds, so both sides never
+    // offer at once; the other side accepts the fresh offer as a new session.
+    const count = (this.failures.get(peer.userId) ?? 0) + 1;
+    this.failures.set(peer.userId, count);
+    if (!peer.offerer || count > MAX_FAILURE_REBUILDS) {
+      if (count > MAX_FAILURE_REBUILDS) this.deps.onAudioError(message);
+      return;
+    }
+    const userId = peer.userId;
+    setTimeout(() => {
+      const current = this.peers.get(userId);
+      if (current !== peer || peer.state === 'connected') return;
+      if (!this.deps.localStream()) return;
+      this.closePeer(userId);
+      void this.offerTo(userId);
+    }, FAILURE_REBUILD_MS);
   }
 
   /**
@@ -531,6 +578,9 @@ export class VoiceMesh {
       peer.connectTimer = null;
       if (!this.peers.has(peer.userId)) return;
       if (peer.state === 'connected') return;
+      // Only the offering side rebuilds. If both sides re-offered at the same
+      // moment, the offers collided and the call ended in "Leave and rejoin".
+      if (!peer.offerer) return;
       if (peer.attempts >= MAX_NEGOTIATION_ATTEMPTS) {
         this.fail(peer, 'Voice connection timed out. Leave and rejoin the voice channel.');
         return;

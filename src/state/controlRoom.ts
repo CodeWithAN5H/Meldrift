@@ -194,6 +194,24 @@ function scheduleFlush(): void {
   }, INPUT_FLUSH_MS);
 }
 
+/** The player the host is approving right now. The server revokes the
+ *  previous controller just before granting the next one; that revoke must not
+ *  disarm the window this approval just armed. */
+let approvingFor: string | null = null;
+
+let lastHostError = '';
+let lastHostErrorAt = 0;
+
+/** Injection errors repeat once per input frame; show each one once. */
+function reportHostError(message: string, set: (partial: Partial<ControlRoomState>) => void): void {
+  const now = Date.now();
+  if (message === lastHostError && now - lastHostErrorAt < 4_000) return;
+  lastHostError = message;
+  lastHostErrorAt = now;
+  set({ error: message });
+  useUi.getState().pushToast(message, 'error');
+}
+
 function releaseAllInputs(): void {
   const released = held.releaseAll();
   for (const key of released.keys) batcher.addWireKey(key);
@@ -469,7 +487,9 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       return;
     }
     closeHostSession();
+    approvingFor = userId;
     if (!send({ t: 'control.approve', roomId: state.roomId, userId })) {
+      approvingFor = null;
       set({ busy: false, error: 'The server connection dropped.' });
       void controlDesktop.end().catch(() => undefined);
       set({ armed: null });
@@ -531,6 +551,8 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         useUi.getState().pushToast('You have control of the game', 'success');
       },
       onClosed: (reason) => {
+        // Clear held keys so they cannot leak into the next grant.
+        releaseAllInputs();
         stopControllerSession();
         set({ local: 'revoked', notice: reason, latencyMs: null, grant: null });
         useUi.getState().pushToast(reason, 'error');
@@ -540,6 +562,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         set({ latencyMs: ms });
       },
       onError: (message) => {
+        releaseAllInputs();
         stopControllerSession();
         set({ error: message, local: 'error', grant: null, latencyMs: null });
         useUi.getState().pushToast(message, 'error');
@@ -557,8 +580,10 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       }
       stopControllerSession();
     }
+    const keepGrant = !notify && get().grant;
     set({
-      local: 'idle',
+      // A kept grant can be resumed with Start without asking the host again.
+      local: keepGrant ? 'granted' : 'idle',
       latencyMs: null,
       heldCount: 0,
       inputPaused: false,
@@ -710,6 +735,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         }
 
         if (isHost) {
+          approvingFor = null;
           const armed = get().armed;
           if (!armed) {
             // Never hold a grant we cannot enforce locally.
@@ -728,10 +754,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
               await controlDesktop.inject(frame);
               diagnostics.record('input.inject', performance.now() - started);
             },
-            (message) => {
-              set({ error: message });
-              useUi.getState().pushToast(message, 'error');
-            },
+            (message) => reportHostError(message, set),
           );
           pump = pumpRef;
           hostSession = new ControlHostSession({
@@ -756,10 +779,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
               if (!pump) return Promise.reject(new Error('Remote input is not armed.'));
               return pump.push(frame);
             },
-            onError: (message) => {
-              set({ error: message });
-              useUi.getState().pushToast(message, 'error');
-            },
+            onError: (message) => reportHostError(message, set),
           });
           set({ grant, notice: `${grant.controller.displayName} has control.`, error: null });
         }
@@ -783,6 +803,12 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         }
         if (state.session?.host.userId === self) {
           closeHostSession();
+          if (approvingFor && approvingFor !== event.controllerId) {
+            // Handoff: the old controller is out, the window stays armed for
+            // the player being approved.
+            set({ grant: null, notice: event.reason });
+            return;
+          }
           if (state.armed) void controlDesktop.end().catch(() => undefined);
           set({ armed: null, grant: null, local: 'idle', notice: event.reason });
         }
@@ -813,6 +839,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       case 'control.error': {
         if (event.roomId && event.roomId !== get().roomId) return;
         const state = get();
+        approvingFor = null;
         // A rejected approval must not leave the game armed and focused with no
         // session to use it.
         if (state.armed && !hostSession) {

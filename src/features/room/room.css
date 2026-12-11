@@ -981,6 +981,15 @@
   background: var(--bg-void);
 }
 
+/* Remote control: the stage covers the whole app (and, in the desktop app,
+   the window is fullscreen too) so the controller sees only the host's PC. */
+.md-stage[data-immersive="true"] {
+  position: fixed;
+  inset: 0;
+  /* Above the app, below modals and toasts so prompts stay visible. */
+  z-index: var(--z-overlay);
+}
+
 .md-stage[data-fullscreen="true"] .md-stream__video,
 .md-stage:fullscreen .md-stream__video {
   object-fit: contain;
