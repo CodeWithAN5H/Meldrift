@@ -21,6 +21,7 @@ import {
   modeLabel,
   nextPlayoutDelay,
   systemAudioTrack,
+  ownAudioExcluded,
   type CaptureCeiling,
   type EncodeState,
   type ReceiverStatsSummary,
@@ -288,6 +289,30 @@ async function captureDisplay(mode: StreamMode, preset: StreamPreset): Promise<M
   return stream;
 }
 
+/**
+ * Second attempt to keep voice chat out of the shared desktop audio, for a
+ * runtime that ignored the constraint at capture time but accepts it on the
+ * live track. If it still is not applied, the host is told rather than letting
+ * viewers silently hear the call echoed back through the stream.
+ */
+async function excludeOwnAudio(track: MediaStreamTrack): Promise<void> {
+  try {
+    await track.applyConstraints({
+      ...track.getConstraints(),
+      restrictOwnAudio: true,
+    } as MediaTrackConstraints);
+  } catch {
+    // Reported below from the track's actual settings.
+  }
+  if (track !== captureAudio || ownAudioExcluded(track)) return;
+  useUi
+    .getState()
+    .pushToast(
+      'This version of WebView2 cannot keep voice chat out of shared desktop audio, so viewers may hear the call. Turn stream audio off or update WebView2.',
+      'info',
+    );
+}
+
 function applyHostTrack(stream: MediaStream, mode: StreamMode, preset: StreamPreset): void {
   const track = stream.getVideoTracks()[0];
   // `motion` tells the encoder this is gameplay, not a slide: it prefers frame
@@ -313,6 +338,9 @@ function applyHostTrack(stream: MediaStream, mode: StreamMode, preset: StreamPre
         .pushToast('System audio stopped — the output device changed or was disconnected.', 'info');
     };
     captureAudio.addEventListener('ended', audioEndedHandler);
+    if (!ownAudioExcluded(captureAudio)) {
+      void excludeOwnAudio(captureAudio);
+    }
   }
   stoppingCapture = false;
   trackEndedHandler = () => {
