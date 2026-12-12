@@ -109,6 +109,13 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 
 pub fn run() {
     let app = tauri::Builder::default()
+        // Must be the first plugin. A second launch (Start menu, shortcut, a
+        // file association) hands over to this process instead of starting a
+        // second one, and the hidden window comes back to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            startup::log("second launch asked the running app to come forward");
+            reveal_main(app);
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
