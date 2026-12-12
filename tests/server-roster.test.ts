@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupServerMembers } from '../src/lib/serverRoster';
+import { groupServerMembers, serverVoiceMemberIds } from '../src/lib/serverRoster';
 import type { ServerMember } from '../src/lib/model';
 
 function member(id: string, presence: ServerMember['presence']): ServerMember {
@@ -40,5 +40,36 @@ describe('groupServerMembers', () => {
     const groups = groupServerMembers(members, new Set(['ghost']));
     expect(groups.inVoice).toHaveLength(0);
     expect(groups.online).toHaveLength(3);
+  });
+});
+
+describe('serverVoiceMemberIds', () => {
+  const participants = {
+    kai: { userId: 'kai' },
+    aria: { userId: 'aria' },
+  };
+
+  it('lists everyone in the connected voice channel of this server', () => {
+    expect([...serverVoiceMemberIds(['voice-a', 'voice-b'], 'voice-a', participants)]).toEqual([
+      'kai',
+      'aria',
+    ]);
+  });
+
+  it('names nobody when the connected room belongs to another server', () => {
+    expect(serverVoiceMemberIds(['voice-a'], 'other-server-voice', participants).size).toBe(0);
+  });
+
+  it('names nobody when the connected room is not a voice channel here', () => {
+    expect(serverVoiceMemberIds(['voice-a'], 'text-a', participants).size).toBe(0);
+  });
+
+  it('names nobody when this PC is not in voice at all', () => {
+    expect(serverVoiceMemberIds(['voice-a'], null, participants).size).toBe(0);
+  });
+
+  it('counts every participant once the connected channel matches', () => {
+    const ids = serverVoiceMemberIds(['voice-a'], 'voice-a', participants);
+    expect([...ids]).toEqual(['kai', 'aria']);
   });
 });

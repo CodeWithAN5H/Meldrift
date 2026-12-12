@@ -242,7 +242,8 @@ export function playUiSound(event: UiSoundEvent): void {
   if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
 
   const recipe = RECIPES[event];
-  const volume = Math.min(1, Math.max(0, settings.uiSoundVolume));
+  // The setting is stored as a whole percentage (0-100); the graph wants 0-1.
+  const volume = Math.min(1, Math.max(0, settings.uiSoundVolume / 100));
   if (volume <= 0.001) return;
 
   const start = ctx.currentTime + 0.005;
