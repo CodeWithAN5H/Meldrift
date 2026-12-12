@@ -1192,3 +1192,13 @@
 .md-room__tabbody {
   padding: 0;
 }
+
+/* Idle stage: keep the empty room from reading as a black hole. */
+.md-stage {
+  background: radial-gradient(
+      ellipse at 50% 0%,
+      rgba(46, 230, 197, 0.05),
+      transparent 62%
+    ),
+    var(--surface-sunken);
+}
