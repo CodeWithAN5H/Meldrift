@@ -9,7 +9,11 @@ mod startup;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tauri::Manager;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager,
+};
 
 /// Set as soon as the webview reports any page. The watchdog uses it to tell a
 /// slow first paint from a launch that will never produce a page.
@@ -43,6 +47,64 @@ fn reveal<R: tauri::Runtime>(window: &tauri::Window<R>) {
 /// The hidden-until-paint design must never leave an invisible process behind.
 fn should_reveal_anyway(page_loaded: bool, waited: Duration) -> bool {
     !page_loaded && waited >= FALLBACK_REVEAL_AFTER
+}
+
+/// Brings the one real window back from the tray.
+fn reveal_main(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        reveal(&window.as_ref().window());
+    }
+}
+
+/// A tray icon with two actions. Close hides the window into the tray, so
+/// quitting is a deliberate choice here, never an accident of the `x` button.
+fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open Meldrift", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Meldrift", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+
+    let mut builder = TrayIconBuilder::with_id("main")
+        .tooltip("Meldrift - still running")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => reveal_main(app),
+            "quit" => {
+                startup::log("quit chosen in the tray menu");
+                app.exit(0);
+            }
+            other => startup::log(&format!("tray menu item: {other}")),
+        })
+        // A left click toggles the window, so the tray behaves like a taskbar
+        // button for people who expect that.
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                let visible = app
+                    .get_webview_window("main")
+                    .and_then(|window| window.is_visible().ok())
+                    .unwrap_or(false);
+                if visible {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                } else {
+                    reveal_main(app);
+                }
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
 }
 
 pub fn run() {
@@ -90,6 +152,11 @@ pub fn run() {
             } else {
                 startup::log("FAILED: main window missing after setup");
             }
+            if let Err(error) = build_tray(app.handle()) {
+                startup::log(&format!("FAILED creating the tray icon: {error}"));
+            } else {
+                startup::log("tray icon ready");
+            }
             // Safety net: a page that never loads (broken WebView2 runtime,
             // failed asset load) must not leave a running process with no
             // visible window. This does not delay a normal launch, which
@@ -129,9 +196,23 @@ pub fn run() {
             session::announce(webview.app_handle());
             reveal(&webview.window());
         })
-        // A closing window must never leave a remotely held key down.
+        // Close hides the window and keeps the app alive in the tray. A real
+        // close (wrong key stuck down, held input, sidecar) happens on Quit,
+        // and that path still runs the shutdown below through RunEvent::Exit.
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    if let Err(error) = window.hide() {
+                        startup::log(&format!("FAILED hiding to tray: {error}"));
+                    } else {
+                        startup::log("window hidden to tray");
+                    }
+                    let _ = window.emit("app://hidden-to-tray", ());
+                    return;
+                }
+                // No other window exists today, but any future one must still
+                // close cleanly without killing the whole app.
                 session::shutdown();
                 control::shutdown();
                 signaling::shutdown(window.app_handle());

@@ -14,6 +14,7 @@ import { TitleBar } from './TitleBar';
 import { SessionLockBanner } from './SessionLockBanner';
 import { useSessionLockBridge } from './useSessionLockBridge';
 import { useUiSoundBridge } from './useUiSoundBridge';
+import { useTrayHint } from './useTrayHint';
 import { ToastHost } from './ToastHost';
 import { NavRail } from './NavRail';
 import { RoomSidebar } from '@/features/sidebar/RoomSidebar';
@@ -68,6 +69,7 @@ export function App() {
   usePushToTalk();
   useSessionLockBridge();
   useUiSoundBridge();
+  useTrayHint();
 
   if (!ready) return <Splash />;
   if (bootError) return <BootError message={bootError} onRetry={() => void init()} />;
