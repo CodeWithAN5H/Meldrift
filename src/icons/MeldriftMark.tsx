@@ -1,8 +1,12 @@
 import { useId } from 'react';
 
-/** The Meldrift mark: two gamepad grips forming a heart. */
+/**
+ * The Meldrift mark: two shards of one obsidian plate, parted along a tilted
+ * rift. Mint above, indigo below. The rift is the "drift"; the shape they make
+ * together is the "meld", which is what the start-up animation plays out.
+ */
 export function MeldriftMark({ size = 26 }: { size?: number }) {
-  const gradientId = useId();
+  const id = useId();
   return (
     <svg
       width={size}
@@ -13,23 +17,25 @@ export function MeldriftMark({ size = 26 }: { size?: number }) {
       className="md-mark"
     >
       <defs>
-        <linearGradient id={gradientId} x1="6" y1="4" x2="26" y2="29" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#86dbd4" />
-          <stop offset="52%" stopColor="#62c7bf" />
-          <stop offset="100%" stopColor="#3a958e" />
+        <linearGradient id={`${id}-top`} x1="16" y1="5.4" x2="16" y2="16.1" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#7CF8E2" />
+          <stop offset="100%" stopColor="#1CB79C" />
+        </linearGradient>
+        <linearGradient id={`${id}-bottom`} x1="16" y1="26.6" x2="16" y2="15.95" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#8B78FF" />
+          <stop offset="100%" stopColor="#4C36CC" />
         </linearGradient>
       </defs>
       <path
-        d="M16 7.4c2.5-2.3 6.1-2.1 8.1.6 1.8 2.4 1.7 5.6.6 9.6l-1.5 5.4c-.5 1.7-2.7 2.2-3.9.9L16 20.1l-3.3 3.8c-1.2 1.3-3.4.8-3.9-.9l-1.5-5.4c-1.1-4-1.2-7.2.6-9.6 2-2.7 5.6-2.9 8.1-.6Z"
-        fill={`url(#${gradientId})`}
+        className="md-mark__half md-mark__half--top"
+        d="M16 5.4 L26.6 14.9 L5.4 16.1 Z"
+        fill={`url(#${id}-top)`}
       />
       <path
-        d="M16 11.6c.9-1.2 2.7-1.4 3.6-.2.6.8.6 1.9.1 3.2l-.4 1.4c-.3.9-1.4 1.1-2 .3l-1.3-1.6-1.3 1.6c-.6.8-1.7.6-2-.3l-.4-1.4c-.5-1.3-.5-2.4.1-3.2.9-1.2 2.7-1 3.6.2Z"
-        fill="#070809"
-        fillOpacity="0.55"
+        className="md-mark__half md-mark__half--bottom"
+        d="M16 26.6 L26.6 15.95 L5.4 17.15 Z"
+        fill={`url(#${id}-bottom)`}
       />
-      <circle cx="9.9" cy="11.6" r="1.05" fill="#070809" fillOpacity="0.5" />
-      <circle cx="22.1" cy="11.6" r="1.05" fill="#070809" fillOpacity="0.5" />
     </svg>
   );
 }

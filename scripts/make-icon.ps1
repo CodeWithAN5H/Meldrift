@@ -1,60 +1,65 @@
 Add-Type -AssemblyName System.Drawing
 
+# Renders the current Meldrift mark (two shards parted by a tilted rift) as a
+# 1024px app icon. The mark is the same geometry as src/icons/MeldriftMark.tsx,
+# scaled from its 32-unit viewBox. Run `npx tauri icon app-icon.png` afterwards
+# to write every size in src-tauri/icons.
+
 $size = 1024
 $bmp = New-Object System.Drawing.Bitmap($size, $size)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
 $g.Clear([System.Drawing.Color]::Transparent)
 
-# Rounded square background with the Meldrift purple gradient.
-$radius = 230
-$path = New-Object System.Drawing.Drawing2D.GraphicsPath
+# Obsidian tile with rounded corners.
+$radius = 232
 $d = $radius * 2
-$path.AddArc(0, 0, $d, $d, 180, 90)
-$path.AddArc($size - $d, 0, $d, $d, 270, 90)
-$path.AddArc($size - $d, $size - $d, $d, $d, 0, 90)
-$path.AddArc(0, $size - $d, $d, $d, 90, 90)
-$path.CloseFigure()
+$tile = New-Object System.Drawing.Drawing2D.GraphicsPath
+$tile.AddArc(0, 0, $d, $d, 180, 90)
+$tile.AddArc($size - $d, 0, $d, $d, 270, 90)
+$tile.AddArc($size - $d, $size - $d, $d, $d, 0, 90)
+$tile.AddArc(0, $size - $d, $d, $d, 90, 90)
+$tile.CloseFigure()
+$bg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 12, 16, 22))
+$g.FillPath($bg, $tile)
 
-$rect = New-Object System.Drawing.Rectangle(0, 0, $size, $size)
-$brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
-  $rect,
-  [System.Drawing.Color]::FromArgb(255, 155, 109, 255),
-  [System.Drawing.Color]::FromArgb(255, 76, 29, 149),
-  45.0
+# A little mint light in the upper half.
+$haze = New-Object System.Drawing.Drawing2D.GraphicsPath
+$haze.AddEllipse(110, -240, 820, 700)
+$hazeBrush = New-Object System.Drawing.Drawing2D.PathGradientBrush($haze)
+$hazeBrush.CenterColor = [System.Drawing.Color]::FromArgb(30, 46, 230, 197)
+$hazeBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 46, 230, 197))
+$g.FillPath($hazeBrush, $haze)
+
+# 32-unit marks mapped to the tile: point * 23 + 144.
+function Point([double]$x, [double]$y) {
+  return New-Object System.Drawing.PointF([float]($x * 23 + 144), [float]($y * 23 + 144))
+}
+
+$top = @((Point 16 5.4), (Point 26.6 14.9), (Point 5.4 16.1))
+$bottom = @((Point 16 26.6), (Point 26.6 15.95), (Point 5.4 17.15))
+
+$mintFrom = New-Object System.Drawing.PointF(512, 268)
+$mintTo = New-Object System.Drawing.PointF(512, 514)
+$mint = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+  $mintFrom,
+  $mintTo,
+  [System.Drawing.Color]::FromArgb(255, 124, 248, 226),
+  [System.Drawing.Color]::FromArgb(255, 28, 183, 156)
 )
-$g.FillPath($brush, $path)
+$g.FillPolygon($mint, [System.Drawing.PointF[]]$top)
 
-# Soft highlight in the top-left corner.
-$gloss = New-Object System.Drawing.Drawing2D.GraphicsPath
-$gloss.AddEllipse(-260, -320, 900, 700)
-$glossBrush = New-Object System.Drawing.Drawing2D.PathGradientBrush($gloss)
-$glossBrush.CenterColor = [System.Drawing.Color]::FromArgb(46, 255, 255, 255)
-$glossBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 255, 255, 255))
-$g.FillPath($glossBrush, $gloss)
-
-# White gamepad glyph.
-$white = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 255, 255))
-$body = New-Object System.Drawing.Drawing2D.GraphicsPath
-$body.AddBezier(300, 400, 360, 340, 664, 340, 724, 400)
-$body.AddBezier(724, 400, 820, 410, 830, 540, 790, 640)
-$body.AddBezier(790, 640, 760, 720, 660, 700, 620, 640)
-$body.AddLine(620, 640, 404, 640)
-$body.AddBezier(404, 640, 364, 700, 264, 720, 234, 640)
-$body.AddBezier(234, 640, 194, 540, 204, 410, 300, 400)
-$body.CloseFigure()
-$g.FillPath($white, $body)
-
-# Cut a heart-shaped notch so the mark reads as "share the game".
-$heart = New-Object System.Drawing.Drawing2D.GraphicsPath
-$heart.AddBezier(512, 600, 440, 540, 424, 470, 468, 446)
-$heart.AddBezier(468, 446, 496, 432, 512, 456, 512, 470)
-$heart.AddBezier(512, 470, 512, 456, 528, 432, 556, 446)
-$heart.AddBezier(556, 446, 600, 470, 584, 540, 512, 600)
-$heart.CloseFigure()
-$g.FillPath($brush, $heart)
+$indigoFrom = New-Object System.Drawing.PointF(512, 756)
+$indigoTo = New-Object System.Drawing.PointF(512, 511)
+$indigo = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+  $indigoFrom,
+  $indigoTo,
+  [System.Drawing.Color]::FromArgb(255, 139, 120, 255),
+  [System.Drawing.Color]::FromArgb(255, 76, 54, 204)
+)
+$g.FillPolygon($indigo, [System.Drawing.PointF[]]$bottom)
 
 $bmp.Save((Join-Path (Get-Location) 'app-icon.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $g.Dispose()
 $bmp.Dispose()
-Write-Output 'icon written'
+Write-Output 'icon written: app-icon.png'

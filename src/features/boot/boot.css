@@ -1,0 +1,182 @@
+/* Start-up intro.
+
+   Two shards drift together into the mark, the word settles under it and a
+   single light pass crosses the rule. Nothing here claims progress: the light
+   pass is one gesture, not a growing bar. The overlay then fades into the app. */
+
+.md-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(120% 80% at 50% 32%, rgba(46, 230, 197, 0.06), transparent 62%),
+    var(--bg-void);
+  opacity: 1;
+  transition: opacity 460ms var(--ease-out);
+}
+
+.md-boot[data-phase='exit'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.md-boot[data-theme='light'] {
+  background:
+    radial-gradient(120% 80% at 50% 32%, rgba(10, 111, 94, 0.07), transparent 62%),
+    #f3f6f8;
+}
+
+.md-boot[data-theme='light'] .md-boot__word {
+  color: #52606f;
+}
+
+.md-boot[data-theme='light'] .md-boot__sweep {
+  background: #d9e0e7;
+}
+
+.md-boot__inner {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  transition: transform 460ms var(--ease-out);
+}
+
+.md-boot[data-phase='exit'] .md-boot__inner {
+  transform: translateY(-8px) scale(1.03);
+}
+
+.md-boot__mark {
+  filter: drop-shadow(0 0 20px rgba(46, 230, 197, 0.28));
+  animation: md-boot-bloom 900ms var(--ease-out) both;
+}
+
+.md-mark__half {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.md-boot .md-mark__half--top {
+  animation: md-boot-shard-top 820ms 60ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.md-boot .md-mark__half--bottom {
+  animation: md-boot-shard-bottom 820ms 60ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.md-boot__word {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.42em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  animation: md-boot-rise 620ms 320ms var(--ease-out) both;
+}
+
+.md-boot__sweep {
+  position: relative;
+  width: 148px;
+  height: 1px;
+  overflow: hidden;
+  background: var(--line);
+}
+
+.md-boot__sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--accent-bright), transparent);
+  transform: translateX(-100%);
+  animation: md-boot-sweep 1050ms 380ms cubic-bezier(0.33, 1, 0.68, 1) forwards;
+}
+
+/* A slow breath while the app is still loading, so the hold never looks stuck. */
+.md-boot[data-phase='hold'] .md-boot__mark {
+  animation: md-boot-breathe 2200ms ease-in-out 1000ms infinite;
+}
+
+.md-boot[data-phase='hold'] .md-boot__sweep::after {
+  animation-fill-mode: both;
+}
+
+@keyframes md-boot-shard-top {
+  from {
+    transform: translateY(-16px) translateX(-3px) rotate(-7deg);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes md-boot-shard-bottom {
+  from {
+    transform: translateY(16px) translateX(3px) rotate(7deg);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes md-boot-bloom {
+  from {
+    filter: drop-shadow(0 0 0 rgba(46, 230, 197, 0));
+    opacity: 0;
+  }
+  to {
+    filter: drop-shadow(0 0 20px rgba(46, 230, 197, 0.28));
+    opacity: 1;
+  }
+}
+
+@keyframes md-boot-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+    letter-spacing: 0.52em;
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    letter-spacing: 0.42em;
+  }
+}
+
+@keyframes md-boot-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes md-boot-breathe {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 14px rgba(46, 230, 197, 0.2));
+  }
+  50% {
+    filter: drop-shadow(0 0 26px rgba(46, 230, 197, 0.42));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-boot,
+  .md-boot__inner {
+    transition-duration: 180ms;
+  }
+  .md-boot__mark,
+  .md-boot .md-mark__half--top,
+  .md-boot .md-mark__half--bottom,
+  .md-boot__word,
+  .md-boot__sweep::after,
+  .md-boot[data-phase='hold'] .md-boot__mark {
+    animation: none;
+  }
+}

@@ -34,6 +34,7 @@ import { ServerSidebar } from '@/features/server/ServerSidebar';
 import { ServerRail } from '@/features/server/ServerRail';
 import { ServerContextPanel } from '@/features/server/ServerContextPanel';
 import { Onboarding } from '@/features/onboarding/Onboarding';
+import { BootIntro } from '@/features/boot/BootIntro';
 import { ModalHost } from '@/features/modals/ModalHost';
 import { CommandPalette } from '@/features/palette/CommandPalette';
 import { SearchOverlay } from '@/features/search/SearchOverlay';
@@ -71,11 +72,19 @@ export function App() {
   useUiSoundBridge();
   useTrayHint();
 
-  if (!ready) return <Splash />;
-  if (bootError) return <BootError message={bootError} onRetry={() => void init()} />;
-  if (!profile) return <Onboarding />;
+  let content;
+  if (!ready) content = <Splash />;
+  else if (bootError) content = <BootError message={bootError} onRetry={() => void init()} />;
+  else if (!profile) content = <Onboarding />;
+  else content = <Shell />;
 
-  return <Shell />;
+  return (
+    <>
+      {content}
+      {/* Sits above the first screen and fades away once the app is ready. */}
+      <BootIntro ready={ready || Boolean(bootError)} />
+    </>
+  );
 }
 
 /* Below this width the expanded sidebar would push the workspace under the
