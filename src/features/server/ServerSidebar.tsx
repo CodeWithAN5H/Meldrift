@@ -1,19 +1,23 @@
-import { Hash, Headphones, Plus, UserPlus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Hash, Headphones, Plus, UserPlus } from 'lucide-react';
 import { useServer, useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { useVoiceRoom } from '@/state/voiceRoom';
 import { colorFor, vars, type ChannelKind } from '@/lib/model';
+import { clampSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '@/lib/stream/presentation';
 import { copyText } from '@/lib/clipboard';
+import { usePanelResize } from '@/features/sidebar/usePanelResize';
 import './server.css';
 
 export function ServerSidebar({
   serverId,
   channelId,
-  compact,
+  collapsed,
+  narrow,
 }: {
   serverId: string;
   channelId?: string;
-  compact: boolean;
+  collapsed: boolean;
+  narrow: boolean;
 }) {
   const server = useServer(serverId);
   const navigate = useUi((state) => state.navigate);
@@ -21,6 +25,20 @@ export function ServerSidebar({
   const pushToast = useUi((state) => state.pushToast);
   const voiceRoomId = useVoiceRoom((state) => state.roomId);
   const profile = useWorkspace((state) => state.profile);
+  const width = useWorkspace((state) => state.settings.serverSidebarWidth);
+  const updateSettings = useWorkspace((state) => state.updateSettings);
+  const resize = usePanelResize({
+    width,
+    enabled: !collapsed,
+    onWidth: (next) =>
+      useWorkspace.setState((state) => ({
+        settings: { ...state.settings, serverSidebarWidth: next },
+      })),
+    onCommit: () =>
+      void updateSettings({
+        serverSidebarWidth: useWorkspace.getState().settings.serverSidebarWidth,
+      }),
+  });
 
   if (!server) return null;
 
@@ -35,9 +53,20 @@ export function ServerSidebar({
     pushToast(ok ? `Invite code ${server.inviteCode} copied` : 'Could not copy the invite code', ok ? 'success' : 'error');
   };
 
-  if (compact) {
+  if (collapsed) {
     return (
       <aside className="md-server-side md-server-side--compact" aria-label={`${server.name} channels`}>
+        {!narrow ? (
+          <button
+            type="button"
+            className="md-server-side__expand"
+            aria-label="Expand the channel panel"
+            title="Expand the channel panel"
+            onClick={() => void updateSettings({ serverSidebarCollapsed: false })}
+          >
+            <ChevronRight size={15} />
+          </button>
+        ) : null}
         {text.map((channel) => (
           <button
             key={channel.id}
@@ -86,6 +115,15 @@ export function ServerSidebar({
             {server.members.length} {server.members.length === 1 ? 'member' : 'members'}
           </span>
         </div>
+        <button
+          type="button"
+          className="md-server-side__collapse"
+          aria-label="Collapse the channel panel"
+          title="Collapse the channel panel"
+          onClick={() => void updateSettings({ serverSidebarCollapsed: true })}
+        >
+          <ChevronLeft size={15} />
+        </button>
       </header>
 
       <div className="md-server-side__scroll">
@@ -170,6 +208,29 @@ export function ServerSidebar({
           </p>
         ) : null}
       </footer>
+
+      <span
+        className="md-server-side__resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the channel panel"
+        aria-valuenow={width}
+        aria-valuemin={SIDEBAR_MIN_WIDTH}
+        aria-valuemax={SIDEBAR_MAX_WIDTH}
+        tabIndex={0}
+        onMouseDown={resize}
+        onDoubleClick={() => void updateSettings({ serverSidebarWidth: 232 })}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          const delta = event.key === 'ArrowLeft' ? -16 : 16;
+          void updateSettings({
+            serverSidebarWidth: clampSidebarWidth(
+              useWorkspace.getState().settings.serverSidebarWidth + delta,
+            ),
+          });
+        }}
+      />
     </aside>
   );
 }

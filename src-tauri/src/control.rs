@@ -139,6 +139,61 @@ pub fn target_verdict(
     TargetVerdict::Ok
 }
 
+/// Virtual keys a remote player may never press. The renderer blocks these
+/// shortcuts too, but the webview is not the trust boundary: every batch is
+/// checked here before `SendInput` runs.
+pub const BLOCKED_VK: [u32; 5] = [
+    0x2C, // PrintScreen
+    0x5B, // Left Windows
+    0x5C, // Right Windows
+    0x7A, // F11
+    0x7B, // F12
+];
+
+/// Chords that leave the armed window or reach the host's shell. `alt`, `ctrl`
+/// and `shift` start from what is already held; keys inside the batch update
+/// them in order, so a chord cannot slip through by sharing one batch.
+pub fn blocked_chord(
+    batch: &InputBatch,
+    alt: bool,
+    ctrl: bool,
+    shift: bool,
+) -> Option<&'static str> {
+    let mut alt = alt;
+    let mut ctrl = ctrl;
+    let mut shift = shift;
+    for key in &batch.keys {
+        let vk = key.vk;
+        let is_alt = matches!(vk, 0x12 | 0xA4 | 0xA5);
+        let is_ctrl = matches!(vk, 0x11 | 0xA2 | 0xA3);
+        let is_shift = matches!(vk, 0x10 | 0xA0 | 0xA1);
+        if key.down {
+            // Alt+Tab and Alt+F4 leave the game for another window.
+            if (alt || is_alt) && matches!(vk, 0x09 | 0x73) {
+                return Some("Alt+Tab and Alt+F4 are not sent to the host.");
+            }
+            // Ctrl+Shift+Esc opens the host's Task Manager.
+            if (ctrl || is_ctrl) && (shift || is_shift) && vk == 0x1B {
+                return Some("Ctrl+Shift+Esc is not sent to the host.");
+            }
+            alt = alt || is_alt;
+            ctrl = ctrl || is_ctrl;
+            shift = shift || is_shift;
+        } else {
+            if is_alt {
+                alt = false;
+            }
+            if is_ctrl {
+                ctrl = false;
+            }
+            if is_shift {
+                shift = false;
+            }
+        }
+    }
+    None
+}
+
 /// Pure validation shared by Windows and the non-Windows stub, so the protocol
 /// rules are testable everywhere.
 pub fn validate_batch(batch: &InputBatch) -> Result<(), String> {
@@ -159,6 +214,9 @@ pub fn validate_batch(batch: &InputBatch) -> Result<(), String> {
         }
         if key.vk == 0 || key.vk > 0xFF {
             return Err("Unknown virtual key".into());
+        }
+        if BLOCKED_VK.contains(&key.vk) {
+            return Err("That key is blocked for remote control".into());
         }
     }
     for movement in &batch.moves {
@@ -182,7 +240,23 @@ pub fn validate_batch(batch: &InputBatch) -> Result<(), String> {
 }
 
 pub fn init(app: &tauri::AppHandle) {
+    install_panic_hook();
     platform::init(app);
+}
+
+/// A panic must not leave a key held on the host's keyboard. The release build
+/// uses `panic = "abort"`, so no destructor or `Drop` runs, but the panic hook
+/// still does. Every held key and button is released before the process ends.
+fn install_panic_hook() {
+    use std::sync::Once;
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            platform::panic_release();
+            previous(info);
+        }));
+    });
 }
 
 /// Windows locked or went to sleep. This runs before the webview is notified so
@@ -510,6 +584,21 @@ mod platform {
         let mut guard = match state().lock() {
             Ok(guard) => guard,
             Err(poison) => poison.into_inner(),
+        };
+        release_all(&mut guard);
+        guard.armed = None;
+        guard.generation += 1;
+    }
+
+    /// Best-effort release from the panic hook. `try_lock` is deliberate: the
+    /// panicking thread may still own the mutex, and blocking here would hang
+    /// the process instead of aborting it.
+    pub fn panic_release() {
+        unclip_cursor();
+        let mut guard = match state().try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poison)) => poison.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
         };
         release_all(&mut guard);
         guard.armed = None;
@@ -1151,6 +1240,25 @@ mod platform {
             None => return Err("No control target is armed.".into()),
         };
         check_target(hwnd)?;
+        // Chord checks are stateful: Alt may have gone down in an earlier batch.
+        let alt_held = guard
+            .held
+            .keys
+            .values()
+            .any(|(vk, _)| matches!(*vk, 0x12 | 0xA4 | 0xA5));
+        let ctrl_held = guard
+            .held
+            .keys
+            .values()
+            .any(|(vk, _)| matches!(*vk, 0x11 | 0xA2 | 0xA3));
+        let shift_held = guard
+            .held
+            .keys
+            .values()
+            .any(|(vk, _)| matches!(*vk, 0x10 | 0xA0 | 0xA1));
+        if let Some(reason) = super::blocked_chord(batch, alt_held, ctrl_held, shift_held) {
+            return Err(reason.to_string());
+        }
         // Another application can clear the clip at any time; re-asserting it is
         // cheap and keeps remote movement inside the approved window.
         if !cursor_is_clipped() {
@@ -1582,6 +1690,62 @@ Add-Content -Path $LogPath -Value "ready layout=$([System.Windows.Forms.InputLan
     }
 }
 
+#[cfg(test)]
+mod rule_tests {
+    use super::{blocked_chord, validate_batch, InputBatch, KeyInput};
+
+    /// The blocklist lives here, not in the renderer, so these rules hold even
+    /// when the client is modified. They run on every platform.
+    #[test]
+    fn blocked_keys_and_chords_are_refused() {
+        let key = |vk: u32, down: bool| KeyInput {
+            scan: 0x39,
+            vk,
+            extended: false,
+            down,
+        };
+
+        // Windows-key shortcuts, F11/F12 and PrintScreen never reach SendInput.
+        for vk in [0x5Bu32, 0x5C, 0x7A, 0x7B, 0x2C] {
+            let batch = InputBatch {
+                keys: vec![key(vk, true)],
+                ..Default::default()
+            };
+            assert!(validate_batch(&batch).is_err(), "vk {vk:#x} must be blocked");
+        }
+
+        // One batch: Alt down then Tab down.
+        let alt_tab = InputBatch {
+            keys: vec![key(0xA4, true), key(0x09, true)],
+            ..Default::default()
+        };
+        assert!(validate_batch(&alt_tab).is_ok());
+        assert!(blocked_chord(&alt_tab, false, false, false).is_some());
+
+        // Alt already held from an earlier batch: a lone Tab is still refused.
+        let tab = InputBatch {
+            keys: vec![key(0x09, true)],
+            ..Default::default()
+        };
+        assert!(blocked_chord(&tab, true, false, false).is_some());
+
+        // Ctrl+Shift+Esc, including when the modifiers arrive first.
+        let esc = InputBatch {
+            keys: vec![key(0x1B, true)],
+            ..Default::default()
+        };
+        assert!(blocked_chord(&esc, false, true, true).is_some());
+
+        // Ordinary typing and mouse work are untouched.
+        let typing = InputBatch {
+            keys: vec![key(0x57, true)],
+            ..Default::default()
+        };
+        assert!(validate_batch(&typing).is_ok());
+        assert!(blocked_chord(&typing, false, false, false).is_none());
+    }
+}
+
 #[cfg(all(test, not(windows)))]
 mod platform_tests {
     use super::{target_verdict, TargetVerdict};
@@ -1606,6 +1770,7 @@ mod platform {
 
     pub fn init(_app: &tauri::AppHandle) {}
     pub fn shutdown() {}
+    pub fn panic_release() {}
     pub fn lock(_reason: &str) {}
     pub fn retry_stuck_releases() {}
 

@@ -28,8 +28,10 @@ export function ServerView({ serverId, channelId }: { serverId: string; channelI
   const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
   const pushToast = useUi((state) => state.pushToast);
-  const toggleContext = useUi((state) => state.toggleContext);
+  const setContextOpen = useUi((state) => state.setContextOpen);
   const contextOpen = useUi((state) => state.contextOpen);
+  const updateSettings = useWorkspace((state) => state.updateSettings);
+  const membersCollapsed = useWorkspace((state) => state.settings.serverMembersCollapsed);
   const online = useNetwork((state) => state.status === 'online');
   const markChannelRead = useWorkspace((state) => state.markChannelRead);
 
@@ -105,8 +107,14 @@ export function ServerView({ serverId, channelId }: { serverId: string; channelI
         </div>
 
         <div className="md-server-head__actions">
-          {!contextOpen ? (
-            <IconButton label="Show members" onClick={toggleContext}>
+          {!contextOpen || membersCollapsed ? (
+            <IconButton
+              label="Show members"
+              onClick={() => {
+                void updateSettings({ serverMembersCollapsed: false });
+                setContextOpen(true);
+              }}
+            >
               <PanelRight size={16} />
             </IconButton>
           ) : null}

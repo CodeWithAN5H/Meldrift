@@ -122,9 +122,7 @@ export function SessionControlBar({
           {joining ? 'Connecting…' : 'Join voice'}
         </Button>
         <span className="md-sessionctl__note">
-          {kind === 'server'
-            ? 'Voice + camera · no screen sharing'
-            : 'Voice and sharing share one session · camera is opt-in'}
+          Voice, camera and screen sharing share one session · camera is opt-in
         </span>
       </div>
     );
@@ -190,7 +188,7 @@ export function SessionControlBar({
 
       <span className="md-sessionctl__divider" aria-hidden="true" />
 
-      {kind !== 'server' && live ? (
+      {live ? (
         isStreamHost ? (
           <span className="md-sessionctl__mode">
             <ShieldCheck size={12} />

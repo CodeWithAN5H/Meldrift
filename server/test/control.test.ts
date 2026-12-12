@@ -396,6 +396,34 @@ describe('grants, handoff and revocation', () => {
     guestSocket.close();
   });
 
+  it('revokes the grant when the host moves control to another window', async () => {
+    const { guest, room, hostSocket, guestSocket } = await roomWithStream();
+    await enableControl(hostSocket, room.id);
+    await grantTo(hostSocket, guestSocket, guest.user.id, room.id);
+
+    guestSocket.events.length = 0;
+    hostSocket.send({ t: 'control.enable', roomId: room.id, enabled: true, targetLabel: 'Browser' });
+
+    const revoked = await waitFor(guestSocket.events, (event) => event.t === 'control.revoked');
+    expect(revoked.t === 'control.revoked' && revoked.reason).toContain(
+      'changed the controlled window',
+    );
+    const moved = await waitForState(
+      hostSocket,
+      (state) => state.controller === null && state.targetLabel === 'Browser',
+    );
+    expect(moved.t).toBe('control.state');
+
+    // Re-enabling the same window keeps the current controller.
+    await grantTo(hostSocket, guestSocket, guest.user.id, room.id);
+    hostSocket.send({ t: 'control.enable', roomId: room.id, enabled: true, targetLabel: 'Browser' });
+    const kept = await waitForState(hostSocket, (state) => state.controller?.userId === guest.user.id);
+    expect(kept.t).toBe('control.state');
+
+    hostSocket.close();
+    guestSocket.close();
+  });
+
   it('revokes on controller disconnect, host disconnect and stream stop', async () => {
     const { guest, room, hostSocket, guestSocket } = await roomWithStream();
     await enableControl(hostSocket, room.id);

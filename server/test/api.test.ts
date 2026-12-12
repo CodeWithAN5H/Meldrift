@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Server } from 'bun';
 import type { ServerEvent } from '../../shared/protocol';
 import { SignalingService, type ServiceOptions, type SocketData } from '../src/app';
+import { hashSessionToken } from '../src/auth';
 
 /* These tests drive a real HTTP + WebSocket server against an in-memory
    SQLite database. Nothing is mocked: hashing, sessions, membership checks and
@@ -522,6 +523,91 @@ describe('room deletion', () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('session tokens', () => {
+  it('accepts the token in the Authorization header only, never in the URL', async () => {
+    const { token } = await registerUser('Header Only');
+
+    const withHeader = await api('/api/bootstrap', {}, token);
+    expect(withHeader.status).toBe(200);
+
+    // A query-string token would land in logs, history and Referer headers.
+    const inQuery = await api(`/api/bootstrap?token=${encodeURIComponent(token)}`);
+    expect(inQuery.status).toBe(401);
+  });
+
+  it('stores only a SHA-256 digest of the token', async () => {
+    const { token } = await registerUser('Digest');
+    const rows = service.db.query('SELECT token FROM sessions').all() as Array<{ token: string }>;
+    const stored = rows.map((row) => row.token);
+
+    // A copy of the database file must not work as a bearer token.
+    expect(stored).not.toContain(token);
+    expect(stored).toContain(hashSessionToken(token));
+    expect(hashSessionToken(token)).toMatch(/^[0-9a-f]{64}$/);
+    expect((await api('/api/bootstrap', {}, token)).status).toBe(200);
+  });
+
+  it('expires a session at its deadline', async () => {
+    const { token } = await registerUser('Expiring');
+    const row = service.db
+      .query('SELECT expires_at FROM sessions WHERE token = ?')
+      .get(hashSessionToken(token)) as { expires_at: number };
+
+    // The default lifetime is 30 days, counted from creation.
+    expect(row.expires_at).toBeGreaterThan(Date.now() + 29 * 24 * 60 * 60 * 1000);
+
+    service.db
+      .query('UPDATE sessions SET expires_at = ? WHERE token = ?')
+      .run(Date.now() - 1, hashSessionToken(token));
+    expect((await api('/api/bootstrap', {}, token)).status).toBe(401);
+
+    // A token that is past its deadline can never become valid again.
+    expect(
+      service.db.query('SELECT 1 FROM sessions WHERE token = ?').get(hashSessionToken(token)),
+    ).toBeNull();
+  });
+
+  it('revokes the session with the raw token the client holds', async () => {
+    const { token } = await registerUser('Logout');
+    expect((await api('/api/auth/logout', { method: 'POST' }, token)).status).toBe(200);
+    expect((await api('/api/bootstrap', {}, token)).status).toBe(401);
+    expect(
+      service.db.query('SELECT 1 FROM sessions WHERE token = ?').get(hashSessionToken(token)),
+    ).toBeNull();
+  });
+});
+
+describe('browser origin allowlist', () => {
+  it('rejects a disallowed origin and still accepts a request with none', async () => {
+    const limited = startServer({ authBurst: 50, allowedOrigins: ['https://app.example'] });
+    try {
+      const blocked = await fetch(`${limited.base}/api/health`, {
+        headers: { origin: 'https://evil.example' },
+      });
+      expect(blocked.status).toBe(403);
+      expect(blocked.headers.get('access-control-allow-origin')).toBe('*');
+
+      const allowed = await fetch(`${limited.base}/api/health`, {
+        headers: { origin: 'https://app.example' },
+      });
+      expect(allowed.status).toBe(200);
+      expect(allowed.headers.get('access-control-allow-origin')).toBe('https://app.example');
+
+      // The packaged desktop client and curl send no Origin at all.
+      const native = await fetch(`${limited.base}/api/health`);
+      expect(native.status).toBe(200);
+
+      const preflight = await fetch(`${limited.base}/api/health`, {
+        method: 'OPTIONS',
+        headers: { origin: 'https://evil.example' },
+      });
+      expect(preflight.status).toBe(403);
+    } finally {
+      limited.stop();
     }
   });
 });

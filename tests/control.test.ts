@@ -9,6 +9,7 @@ import {
   HeldInput,
   InjectionPump,
   InputBatcher,
+  INPUT_PRESSES_PER_SECOND,
   InputReceiver,
   encodeInputMessage,
   parseInputMessage,
@@ -226,6 +227,42 @@ describe('host input gate', () => {
     });
     expect(receiver.accept(keyUp)).toBe('accepted');
     expect(receiver.accept(frame(3))).toBe('stale');
+  });
+
+  it('caps key presses per second and still lets a release through', () => {
+    // A modified controller could otherwise hold the injector busy with
+    // key-downs. Key-ups must always pass, or a held key stays stuck.
+    const receiver = new InputReceiver('g', 't', 600);
+    receiver.handshake({ grantId: 'g', token: 't' });
+    const press = (seq: number) =>
+      frame(seq, {
+        keys: [{ scan: 0x11, vk: 0x57, extended: false, down: true }],
+        moves: [],
+      });
+
+    for (let seq = 1; seq <= INPUT_PRESSES_PER_SECOND; seq += 1) {
+      expect(receiver.accept(press(seq))).toBe('accepted');
+    }
+    expect(receiver.accept(press(INPUT_PRESSES_PER_SECOND + 1))).toBe('throttled');
+
+    const keyUp = frame(INPUT_PRESSES_PER_SECOND + 2, {
+      keys: [{ scan: 0x11, vk: 0x57, extended: false, down: false }],
+      moves: [],
+    });
+    expect(receiver.accept(keyUp)).toBe('accepted');
+  });
+
+  it('stops accepting input once the grant deadline passes', () => {
+    // An open data channel sends no server message, so the deadline has to be
+    // enforced here; otherwise input outlives the host's approval.
+    const expired = new InputReceiver('g', 't', 600, Date.now() - 1);
+    expect(expired.expired).toBe(true);
+    expect(expired.handshake({ grantId: 'g', token: 't' })).toBe(false);
+    expect(expired.accept(frame(1))).toBe('expired');
+
+    const live = new InputReceiver('g', 't', 600, Date.now() + 60_000);
+    expect(live.handshake({ grantId: 'g', token: 't' })).toBe(true);
+    expect(live.accept(frame(1))).toBe('accepted');
   });
 });
 

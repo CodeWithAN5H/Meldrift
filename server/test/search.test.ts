@@ -318,7 +318,7 @@ describe('M5b migration and backfill', () => {
       db = null;
 
       db = openDatabase(path);
-      expect(schemaVersion(db)).toBe(3);
+      expect(schemaVersion(db)).toBe(4);
       const backups = readdirSync(dir).filter((name) => name.includes('.pre-m5b-'));
       expect(backups.length).toBeGreaterThan(0);
       expect((db.query('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n).toBe(4);

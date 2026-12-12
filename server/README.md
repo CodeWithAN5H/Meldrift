@@ -16,6 +16,8 @@ MELDRIFT_DATA=./data/meldrift.db bun run start     # http://127.0.0.1:8787
 | `MELDRIFT_PORT` | `8787` | Listen port. |
 | `MELDRIFT_DATA` | `./data/meldrift.db` | SQLite file. WAL mode is enabled. |
 | `MELDRIFT_TRUST_PROXY` | off | Set `1` **only** behind a proxy you control, so `X-Forwarded-For` is used for rate limiting. |
+| `MELDRIFT_SESSION_DAYS` | `30` | Fixed session lifetime in days. Clamped to 1–90. Same rule as the Cloudflare adapter. |
+| `MELDRIFT_ALLOWED_ORIGINS` | empty | Comma-separated browser origins. Empty accepts any origin (local mode); when set, a request that carries an `Origin` must match, including the `/ws` upgrade. Requests with no `Origin` (the packaged desktop client, curl) are always accepted. |
 | `MELDRIFT_STUN_URLS` | `stun:stun.l.google.com:19302` | Comma-separated `stun:`/`stuns:` URLs advertised to signed-in clients. |
 | `MELDRIFT_TURN_URLS` | none | Comma-separated `turn:`/`turns:` URLs. |
 | `MELDRIFT_TURN_USERNAME` | none | TURN username paired with the credential. |
@@ -23,7 +25,7 @@ MELDRIFT_DATA=./data/meldrift.db bun run start     # http://127.0.0.1:8787
 
 ## What it does
 
-- Accounts with argon2id password hashes and opaque 256-bit session tokens.
+- Accounts with argon2id password hashes and opaque 256-bit session tokens. Only the SHA-256 digest of a token is stored, so the database file cannot be replayed as credentials.
 - Rooms with 7-character invite codes; joining is by code.
 - Room chat and direct messages, persisted in SQLite.
 - Friend requests, accept/remove, and presence for friends and people who share

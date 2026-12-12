@@ -722,6 +722,72 @@ describe('RoomHub state restoration after eviction', () => {
     expect(sync.session.controller?.userId).toBe('bob');
     expect(sync.session.targetLabel).toBe('Game window');
   });
+
+  it('revokes the grant when the host moves control to another window', async () => {
+    const c = cluster();
+    const bob = await mount(c, BOB);
+    await roomEvent(c, 'room-1', ALICE, 1, {
+      t: 'stream.start',
+      roomId: 'room-1',
+      mode: 'window',
+      preset: 'auto',
+    });
+    await roomEvent(c, 'room-1', ALICE, 1, {
+      t: 'control.enable',
+      roomId: 'room-1',
+      enabled: true,
+      targetLabel: 'Game window',
+    });
+    await roomEvent(c, 'room-1', BOB, 2, { t: 'control.request', roomId: 'room-1' });
+    await roomEvent(c, 'room-1', ALICE, 1, { t: 'control.approve', roomId: 'room-1', userId: 'bob' });
+    bob.sent.length = 0;
+
+    await roomEvent(c, 'room-1', ALICE, 1, {
+      t: 'control.enable',
+      roomId: 'room-1',
+      enabled: true,
+      targetLabel: 'Browser',
+    });
+
+    // The old consent covered a different window, so the grant dies.
+    const revoked = bob.events().find((event) => event.t === 'control.revoked');
+    expect(revoked?.t === 'control.revoked' && revoked.reason).toContain('changed the controlled window');
+
+    const sync = await roomEvent(c, 'room-1', ALICE, 1, { t: 'control.sync', roomId: 'room-1' });
+    if (sync?.t !== 'control.state') throw new Error('expected control.state');
+    expect(sync.session.controller).toBeNull();
+    expect(sync.session.targetLabel).toBe('Browser');
+  });
+
+  it('keeps the grant when the host re-enables the same window', async () => {
+    const c = cluster();
+    const bob = await mount(c, BOB);
+    await roomEvent(c, 'room-1', ALICE, 1, {
+      t: 'stream.start',
+      roomId: 'room-1',
+      mode: 'window',
+      preset: 'auto',
+    });
+    await roomEvent(c, 'room-1', ALICE, 1, {
+      t: 'control.enable',
+      roomId: 'room-1',
+      enabled: true,
+      targetLabel: 'Game window',
+    });
+    await roomEvent(c, 'room-1', BOB, 2, { t: 'control.request', roomId: 'room-1' });
+    await roomEvent(c, 'room-1', ALICE, 1, { t: 'control.approve', roomId: 'room-1', userId: 'bob' });
+
+    await roomEvent(c, 'room-1', ALICE, 1, {
+      t: 'control.enable',
+      roomId: 'room-1',
+      enabled: true,
+      targetLabel: 'Game window',
+    });
+
+    const sync = await roomEvent(c, 'room-1', ALICE, 1, { t: 'control.sync', roomId: 'room-1' });
+    if (sync?.t !== 'control.state') throw new Error('expected control.state');
+    expect(sync.session.controller?.userId).toBe('bob');
+  });
 });
 
 /* ---- stale socket identity ---------------------------------------------- */

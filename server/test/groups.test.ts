@@ -419,7 +419,8 @@ describe('M5c migration preserves existing data', () => {
        VALUES ('m-group', 'group', 'group-1', 'u1', 'group', ?)`,
     ).run(now);
 
-    expect(schemaVersion(db)).toBe(3);
+    // Fresh database: M5b, then the M6 session-expiry step.
+    expect(schemaVersion(db)).toBe(4);
     migrateDownFromM5b(db);
     expect(schemaVersion(db)).toBe(2);
     migrateDownFromM5c(db);

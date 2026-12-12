@@ -298,7 +298,7 @@ describe('M5d migrations', () => {
     const path = join(dir, 'meldrift.sqlite');
     const db = openDatabase(path);
     try {
-      expect(schemaVersion(db)).toBe(3);
+      expect(schemaVersion(db)).toBe(4);
       const userId = crypto.randomUUID();
       const roomId = crypto.randomUUID();
       db.query(

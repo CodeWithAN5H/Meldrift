@@ -78,6 +78,8 @@ const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SCHEMA_VERSION_M5D = 1;
 const SCHEMA_VERSION_M5C = 2;
 const SCHEMA_VERSION_M5B = 3;
+/** M6: sessions gain a fixed expiry, matching the Cloudflare adapter. */
+const SCHEMA_VERSION_M6 = 4;
 
 export function makeInviteCode(): string {
   const bytes = new Uint8Array(7);
@@ -149,7 +151,8 @@ export function migrate(db: Database, path = ':memory:'): void {
       token      TEXT PRIMARY KEY,
       user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       created_at INTEGER NOT NULL,
-      last_seen  INTEGER NOT NULL
+      last_seen  INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS rooms (
@@ -213,6 +216,7 @@ export function migrate(db: Database, path = ':memory:'): void {
     backupBeforeM5b(db, path);
     migrateToM5b(db);
   }
+  if (schemaVersion(db) < SCHEMA_VERSION_M6) migrateToM6(db);
 }
 
 /**
@@ -539,6 +543,28 @@ export function migrateDownFromM5b(db: Database): void {
       DROP TABLE IF EXISTS messages_fts;
       PRAGMA user_version = ${SCHEMA_VERSION_M5C};
     `);
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
+  }
+}
+
+/**
+ * M6 up migration: add `sessions.expires_at`. Existing rows get 0, which reads
+ * as already expired, so every client signs in again once after the upgrade.
+ * Stored tokens are digests, so an old session is no longer a usable
+ * credential anyway; deleting them silently would leave dead rows behind.
+ */
+export function migrateToM6(db: Database): void {
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const columns = db.query('PRAGMA table_info(sessions)').all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === 'expires_at')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0;');
+    }
+    db.exec('DELETE FROM sessions WHERE expires_at <= 0;');
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION_M6};`);
     db.exec('COMMIT;');
   } catch (error) {
     db.exec('ROLLBACK;');

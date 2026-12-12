@@ -199,9 +199,15 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
 
   const stageRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
-  // While this viewer is controlling, the host's picture fills the monitor.
+  // The moment this viewer starts controlling, the host's picture fills the
+  // monitor. It starts on 'connecting' too, so the switch happens at the click
+  // instead of after the input channel opens, and it does not wait for the
+  // video element to exist.
   const controllingStream = Boolean(
-    session && watching && remoteStream && mineControl && controlLocal === 'active',
+    session &&
+      watching &&
+      mineControl &&
+      (controlLocal === 'active' || controlLocal === 'connecting'),
   );
   const [immersive, setImmersive] = useState(false);
   const immersiveRun = useRef(0);

@@ -277,11 +277,11 @@
 }
 
 .md-body[data-server="true"] {
-  grid-template-columns: 46px var(--sidebar-w) minmax(0, 1fr);
+  grid-template-columns: 46px var(--server-sidebar-w) minmax(0, 1fr);
 }
 
 .md-body[data-server="true"][data-context="true"] {
-  grid-template-columns: 46px var(--sidebar-w) minmax(0, 1fr) var(--context-w);
+  grid-template-columns: 46px var(--server-sidebar-w) minmax(0, 1fr) var(--server-members-w);
 }
 
 .md-body[data-sidebar="hidden"] .md-workspace {
@@ -537,6 +537,27 @@
   }
 }
 
+/* Server panels can be wider than the Room context panel, so the member panel
+   becomes a drawer earlier. The central chat keeps the 764px contract. */
+@media (max-width: 1320px) {
+  .md-body[data-server="true"][data-context="true"] {
+    grid-template-columns: 46px var(--server-sidebar-w) minmax(0, 1fr);
+  }
+
+  .md-body[data-server="true"][data-context="true"] .md-server-context {
+    position: fixed;
+    top: var(--titlebar-h);
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-sticky);
+    display: flex;
+    width: min(var(--server-members-w), calc(100vw - 72px));
+    border-left: 1px solid var(--line-strong);
+    background: var(--surface-panel);
+    box-shadow: -28px 0 60px -36px rgba(0, 0, 0, 0.95);
+  }
+}
+
 /* The main column must stay >= 764px: the context panel closes before that,
    and below 1100px App.tsx collapses the sidebar to the 44px icon strip. */
 @media (max-width: 1258px) {
@@ -545,7 +566,7 @@
   }
 
   .md-body[data-server="true"][data-context="true"] {
-    grid-template-columns: 46px var(--sidebar-w) minmax(0, 1fr);
+    grid-template-columns: 46px var(--server-sidebar-w) minmax(0, 1fr);
   }
 
   /* Below the three-column threshold the context panel becomes a drawer so

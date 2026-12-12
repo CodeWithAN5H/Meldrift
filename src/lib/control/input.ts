@@ -22,6 +22,12 @@ export const INPUT_MAX_WHEEL = 6_000;
 export const INPUT_MAX_MESSAGE_BYTES = 4_096;
 export const INPUT_MAX_BUFFERED_BYTES = 64_000;
 export const INPUT_FRAMES_PER_SECOND = 600;
+/**
+ * Key/button presses accepted per second, summed over all frames. A person
+ * cannot press that fast; the cap stops a modified controller from flooding the
+ * host injector. Releases are never dropped by it.
+ */
+export const INPUT_PRESSES_PER_SECOND = 120;
 /** The controller flushes mouse movement at most this often. */
 export const INPUT_FLUSH_MS = 8;
 
@@ -276,7 +282,7 @@ export class HeldInput {
 
 /* ---- Host -------------------------------------------------------------- */
 
-export type FrameVerdict = 'accepted' | 'stale' | 'not-ready' | 'throttled';
+export type FrameVerdict = 'accepted' | 'stale' | 'not-ready' | 'throttled' | 'expired';
 
 /**
  * Host-side gate for one grant. The session object is replaced on every grant,
@@ -287,39 +293,64 @@ export class InputReceiver {
   private lastSeq = 0;
   private windowStart = 0;
   private windowCount = 0;
+  private pressCount = 0;
 
   constructor(
     readonly grantId: string,
     private readonly token: string,
     private readonly maxFramesPerSecond = INPUT_FRAMES_PER_SECOND,
+    /**
+     * Absolute deadline from the grant. Input itself never touches the server,
+     * so the deadline must be checked here: an open data channel would
+     * otherwise keep injecting long after the host's approval expired.
+     */
+    private readonly expiresAt: number | null = null,
   ) {}
 
   get active(): boolean {
     return this.ready;
   }
 
+  /** True once the grant deadline passed; no frame is accepted after it. */
+  get expired(): boolean {
+    return this.expiresAt !== null && Date.now() >= this.expiresAt;
+  }
+
   handshake(message: { grantId: string; token: string }): boolean {
-    if (this.ready) return false;
+    if (this.ready || this.expired) return false;
     if (message.grantId !== this.grantId || message.token !== this.token) return false;
     this.ready = true;
     return true;
   }
 
   accept(frame: InputFrame): FrameVerdict {
+    if (this.expired) return 'expired';
     if (!this.ready) return 'not-ready';
     if (frame.seq <= this.lastSeq) return 'stale';
 
-    // Safety transitions are never throttled.
-    const hasTransition = frame.keys.length > 0 || frame.buttons.length > 0;
-    if (!hasTransition) {
-      const now = Date.now();
-      if (now - this.windowStart >= 1_000) {
-        this.windowStart = now;
-        this.windowCount = 0;
-      }
-      if (this.windowCount >= this.maxFramesPerSecond) return 'throttled';
-      this.windowCount += 1;
+    // Every frame counts against the frame cap, but a frame that releases a key
+    // or a button is never dropped: a lost release leaves that key held down on
+    // the host. Presses get their own cap, so a modified controller cannot flood
+    // the injector with key-downs either.
+    const now = Date.now();
+    if (now - this.windowStart >= 1_000) {
+      this.windowStart = now;
+      this.windowCount = 0;
+      this.pressCount = 0;
     }
+    const presses =
+      frame.keys.filter((key) => key.down).length +
+      frame.buttons.filter((button) => button.down).length;
+    const releases =
+      frame.keys.some((key) => !key.down) || frame.buttons.some((button) => !button.down);
+    if (!releases) {
+      if (this.windowCount >= this.maxFramesPerSecond) return 'throttled';
+      if (presses > 0 && this.pressCount + presses > INPUT_PRESSES_PER_SECOND) {
+        return 'throttled';
+      }
+    }
+    this.windowCount += 1;
+    this.pressCount += presses;
 
     this.lastSeq = frame.seq;
     return 'accepted';

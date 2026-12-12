@@ -93,10 +93,15 @@ export async function hashToken(token: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * Session tokens come from the Authorization header only; a token in the query
+ * string leaks into logs and history. The WebSocket upgrade reads its own
+ * `?token=` in index.ts, because a browser cannot set headers there.
+ */
 export function tokenFromRequest(request: Request): string | null {
   const header = request.headers.get('authorization');
   if (header?.toLowerCase().startsWith('bearer ')) {
     return header.slice(7).trim() || null;
   }
-  return new URL(request.url).searchParams.get('token');
+  return null;
 }

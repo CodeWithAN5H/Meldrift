@@ -64,7 +64,7 @@ import {
   type ServerCapabilitiesView,
   type TurnStatusView,
 } from '../../shared/contract';
-import { AuthError, createSession, hashPassword, revokeSession, toPublicUser, tokenFromRequest, userForToken, validateCredentials, verifyPassword } from './auth';
+import { AuthError, DEFAULT_SESSION_TTL_MS, createSession, hashPassword, revokeSession, toPublicUser, tokenFromRequest, userForToken, validateCredentials, verifyPassword } from './auth';
 import { makeInviteCode, makeToken, openDatabase, orderedPair, type ChannelRow, type GroupInviteRow, type GroupRow, type MessageRow, type RoomRow, type ServerRow, type UserRow } from './db';
 import { searchMessages } from './search';
 import { SEARCH_QUERY_MAX_LENGTH, searchLimit } from '../../shared/search';
@@ -185,11 +185,40 @@ export interface ServiceOptions {
    * a client cannot raise it.
    */
   maxRoomMembers?: number;
+  /**
+   * Browser origins allowed to call this service. Empty accepts any origin, so
+   * local mode and the desktop shell keep working before an operator sets it.
+   * Requests with no Origin (native clients, curl) are always accepted.
+   */
+  allowedOrigins?: string[];
+  /** Fixed session lifetime. Clamped to 1–90 days; 30 days by default. */
+  sessionTtlMs?: number;
+}
+
+/** Comma-separated list, case- and trailing-slash-insensitive. */
+export function parseAllowedOrigins(value: string | undefined): string[] {
+  return (value ?? '')
+    .split(',')
+    .map((entry) => entry.trim().replace(/\/$/, '').toLowerCase())
+    .filter(Boolean);
+}
+
+export function originAllowed(allowlist: string[], origin: string | null): boolean {
+  if (!origin) return true;
+  if (allowlist.length === 0) return true;
+  return allowlist.includes(origin.trim().replace(/\/$/, '').toLowerCase());
 }
 
 function asUser(row: UserRow): PublicUser {
   return toPublicUser(row);
 }
+
+/**
+ * How often expired grants are swept. Coarse on purpose: the host client also
+ * checks the deadline on every input frame, so this only keeps the shared state
+ * (queue, controller name, buttons) honest for everyone else.
+ */
+const CONTROL_SWEEP_INTERVAL_MS = 30_000;
 
 export class SignalingService {
   readonly db: Database;
@@ -203,6 +232,10 @@ export class SignalingService {
   private streams = new Map<string, StreamSession>();
   /** roomId → remote-control authority. Never persisted; dies with the stream. */
   private controlSessions = new Map<string, ControlSession>();
+  private controlSweep: ReturnType<typeof setInterval> | null = null;
+  /** Normalised once at startup; the same list gates HTTP and the upgrade. */
+  private readonly allowedOrigins: string[];
+  private readonly sessionTtlMs: number;
   private nextSocketId = 1;
 
   constructor(
@@ -210,8 +243,24 @@ export class SignalingService {
     private readonly options: ServiceOptions = {},
   ) {
     this.db = openDatabase(dbPath);
+    this.allowedOrigins = (this.options.allowedOrigins ?? [])
+      .map((entry) => entry.trim().replace(/\/$/, '').toLowerCase())
+      .filter(Boolean);
+    const day = 24 * 60 * 60 * 1000;
+    const ttl = Math.trunc(this.options.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS);
+    this.sessionTtlMs = Math.min(90 * day, Math.max(day, Number.isFinite(ttl) ? ttl : DEFAULT_SESSION_TTL_MS));
     const configured = Math.trunc(this.options.maxRoomMembers ?? ROOM_MAX_MEMBERS);
     this.maxRoomMembers = Math.max(1, Math.min(32, Number.isFinite(configured) ? configured : ROOM_MAX_MEMBERS));
+    // Grants expire whether or not anyone signals again. Input travels over the
+    // data channel, so a stale grant would otherwise survive until revoke.
+    this.controlSweep = setInterval(() => {
+      try {
+        this.sweepExpiredGrants();
+      } catch (error) {
+        console.error('[meldrift] control sweep failed', error);
+      }
+    }, CONTROL_SWEEP_INTERVAL_MS);
+    (this.controlSweep as unknown as { unref?: () => void }).unref?.();
   }
 
   /** Spectators are everyone except the host. */
@@ -224,6 +273,10 @@ export class SignalingService {
   }
 
   close(): void {
+    if (this.controlSweep) {
+      clearInterval(this.controlSweep);
+      this.controlSweep = null;
+    }
     this.db.close();
   }
 
@@ -260,6 +313,15 @@ export class SignalingService {
   async handle(request: Request, server: Server<SocketData>): Promise<Response | undefined> {
     const url = new URL(request.url);
     const origin = request.headers.get('origin');
+
+    // Optional browser-origin allowlist (MELDRIFT_ALLOWED_ORIGINS). Unset means
+    // "accept any origin"; when set, a request that states an origin must match
+    // it, and the /ws upgrade is covered by the same rule. Requests with no
+    // Origin are always allowed. This backs up the bearer token, it does not
+    // replace it.
+    if (!originAllowed(this.allowedOrigins, origin)) {
+      return this.fail('This origin is not allowed', 403, null, 'forbidden');
+    }
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: this.cors(origin) });
@@ -485,7 +547,7 @@ export class SignalingService {
       )
       .run(user.id, user.username, user.display_name, user.avatar_color, user.password_hash, user.created_at);
 
-    const token = createSession(this.db, user.id);
+    const token = createSession(this.db, user.id, this.sessionTtlMs);
     return this.json({ token, user: asUser(user) }, 201, origin);
   }
 
@@ -511,7 +573,7 @@ export class SignalingService {
     const valid = await verifyPassword(password, hash);
     if (!row || !valid) return this.fail('Wrong username or password', 401, origin);
 
-    const token = createSession(this.db, row.id);
+    const token = createSession(this.db, row.id, this.sessionTtlMs);
     return this.json({ token, user: asUser(row) }, 200, origin);
   }
 
@@ -1584,10 +1646,17 @@ export class SignalingService {
     return null;
   }
 
-  /** Membership for a stream/control scope; Server channels support voice/camera only. */
+  /**
+   * Membership for a stream/control scope. A Server voice channel uses normal
+   * server membership; hosting still requires the caller to be in that voice
+   * channel, which is checked when the stream starts.
+   */
   private isMediaScopeMember(userId: string, scopeId: string): boolean {
     if (this.groupRow(scopeId)) return this.isGroupMember(userId, scopeId);
-    if (this.channelRow(scopeId)) return false;
+    const channel = this.channelRow(scopeId);
+    if (channel) {
+      return channel.kind === 'voice' && this.isServerMember(userId, channel.server_id);
+    }
     return this.isRoomMember(userId, scopeId);
   }
 
@@ -2094,11 +2163,29 @@ export class SignalingService {
     }
     const room = this.db.query('SELECT * FROM rooms WHERE id = ?').get(roomId) as RoomRow | null;
     const group = room ? null : this.groupRow(roomId);
-    if (!room && !group) {
+    const channel = room || group ? null : this.channelRow(roomId);
+    if (!room && !group && !channel) {
       this.send(socket, { t: 'stream.error', roomId, error: 'Room not found' });
       return;
     }
-    if (group) {
+    if (channel) {
+      if (channel.kind !== 'voice') {
+        this.send(socket, { t: 'stream.error', roomId, error: 'Only a voice channel can share a screen' });
+        return;
+      }
+      if (!this.isServerMember(socket.data.userId, channel.server_id)) {
+        this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this server' });
+        return;
+      }
+      if (!this.voiceRooms.get(roomId)?.has(socket.data.userId)) {
+        this.send(socket, {
+          t: 'stream.error',
+          roomId,
+          error: 'Join Server Voice before sharing your screen',
+        });
+        return;
+      }
+    } else if (group) {
       if (!this.isGroupMember(socket.data.userId, roomId)) {
         this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this group' });
         return;
@@ -2451,6 +2538,21 @@ export class SignalingService {
     this.broadcastControl(session);
   }
 
+  /**
+   * Drops every grant whose deadline passed. Exposed so tests can sweep without
+   * waiting for the timer, and called by the interval above.
+   */
+  sweepExpiredGrants(now = Date.now()): number {
+    let dropped = 0;
+    for (const session of [...this.controlSessions.values()]) {
+      if (session.grantExpiresAt !== null && session.grantExpiresAt <= now) {
+        this.dropGrant(session, 'The control grant expired.');
+        dropped += 1;
+      }
+    }
+    return dropped;
+  }
+
   /** Ends control completely, including the enabled flag and queue. */
   private endControl(roomId: string, reason: string): void {
     const session = this.controlSessions.get(roomId);
@@ -2481,7 +2583,7 @@ export class SignalingService {
     }
     const room = this.db.query('SELECT * FROM rooms WHERE id = ?').get(roomId) as RoomRow | null;
     const group = room ? null : this.groupRow(roomId);
-    if (!room && !group) {
+    if (!room && !group && !this.channelRow(roomId)) {
       this.controlError(socket, roomId, 'Room not found');
       return;
     }
@@ -3150,7 +3252,12 @@ export class SignalingService {
   }
 
   private broadcastToRoom(roomId: string, event: ServerEvent, excludeUserId?: string): void {
-    const audience = this.groupRow(roomId) ? this.groupAudience(roomId) : this.roomAudience(roomId);
+    const channel = this.channelRow(roomId);
+    const audience = channel
+      ? this.serverAudience(channel.server_id)
+      : this.groupRow(roomId)
+        ? this.groupAudience(roomId)
+        : this.roomAudience(roomId);
     for (const userId of audience) {
       if (userId === excludeUserId) continue;
       this.sendTo(userId, event);

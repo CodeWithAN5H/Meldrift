@@ -1,9 +1,11 @@
-import { Copy, Crown, Hash, Settings, UserPlus, Users } from 'lucide-react';
+import { ChevronRight, Copy, Crown, Hash, Settings, UserPlus, Users } from 'lucide-react';
 import { useServer, useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { Avatar, Button } from '@/components/ui';
 import { copyText } from '@/lib/clipboard';
 import type { ServerMember } from '@/lib/model';
+import { clampSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '@/lib/stream/presentation';
+import { usePanelResize } from '@/features/sidebar/usePanelResize';
 import './server.css';
 
 export function ServerContextPanel({ serverId }: { serverId: string }) {
@@ -11,6 +13,21 @@ export function ServerContextPanel({ serverId }: { serverId: string }) {
   const profile = useWorkspace((state) => state.profile);
   const openModal = useUi((state) => state.openModal);
   const pushToast = useUi((state) => state.pushToast);
+  const width = useWorkspace((state) => state.settings.serverMembersWidth);
+  const updateSettings = useWorkspace((state) => state.updateSettings);
+  const resize = usePanelResize({
+    width,
+    enabled: true,
+    invert: true,
+    onWidth: (next) =>
+      useWorkspace.setState((state) => ({
+        settings: { ...state.settings, serverMembersWidth: next },
+      })),
+    onCommit: () =>
+      void updateSettings({
+        serverMembersWidth: useWorkspace.getState().settings.serverMembersWidth,
+      }),
+  });
 
   if (!server) return null;
 
@@ -29,15 +46,26 @@ export function ServerContextPanel({ serverId }: { serverId: string }) {
         <span className="md-server-context__label">
           <Users size={13} /> Members <span>{server.members.length}</span>
         </span>
-        <button
-          type="button"
-          className="md-server-context__settings"
-          aria-label="Server settings"
-          title="Server settings"
-          onClick={() => openModal('server-settings', { serverId })}
-        >
-          <Settings size={15} />
-        </button>
+        <span className="md-server-context__actions">
+          <button
+            type="button"
+            className="md-server-context__settings"
+            aria-label="Server settings"
+            title="Server settings"
+            onClick={() => openModal('server-settings', { serverId })}
+          >
+            <Settings size={15} />
+          </button>
+          <button
+            type="button"
+            className="md-server-context__settings"
+            aria-label="Collapse the members panel"
+            title="Collapse the members panel"
+            onClick={() => void updateSettings({ serverMembersCollapsed: true })}
+          >
+            <ChevronRight size={15} />
+          </button>
+        </span>
       </section>
 
       <div className="md-server-context__scroll">
@@ -59,6 +87,29 @@ export function ServerContextPanel({ serverId }: { serverId: string }) {
         </Button>
         {owner ? <p className="md-server-context__owner">Owned by {owner.displayName}</p> : null}
       </footer>
+
+      <span
+        className="md-server-context__resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the members panel"
+        aria-valuenow={width}
+        aria-valuemin={SIDEBAR_MIN_WIDTH}
+        aria-valuemax={SIDEBAR_MAX_WIDTH}
+        tabIndex={0}
+        onMouseDown={resize}
+        onDoubleClick={() => void updateSettings({ serverMembersWidth: 232 })}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          const delta = event.key === 'ArrowLeft' ? 16 : -16;
+          void updateSettings({
+            serverMembersWidth: clampSidebarWidth(
+              useWorkspace.getState().settings.serverMembersWidth + delta,
+            ),
+          });
+        }}
+      />
     </aside>
   );
 }

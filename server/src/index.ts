@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { SignalingService, type SocketData } from './app';
+import { SignalingService, parseAllowedOrigins, type SocketData } from './app';
 
 /* --------------------------------------------------------------------------
    Meldrift signaling service
@@ -28,6 +28,18 @@ import { SignalingService, type SocketData } from './app';
    Group size:
      MELDRIFT_MAX_ROOM_MEMBERS   people per room, host included (default 3).
                                  This also bounds voice, spectators and control.
+
+   Sessions:
+     MELDRIFT_SESSION_DAYS       fixed session lifetime in days (default 30,
+                                 clamped to 1-90). Same rule as the Cloudflare
+                                 adapter.
+
+   Browser origins:
+     MELDRIFT_ALLOWED_ORIGINS    comma-separated origins allowed to call this
+                                 service. Empty accepts any origin (local mode);
+                                 when set, a request that carries an Origin must
+                                 match it. Native clients send no Origin and are
+                                 always accepted.
    -------------------------------------------------------------------------- */
 
 const port = Number(process.env.MELDRIFT_PORT ?? 8787);
@@ -47,6 +59,10 @@ const service = new SignalingService(dataPath, {
   trustProxy: process.env.MELDRIFT_TRUST_PROXY === '1',
   maxRoomMembers: process.env.MELDRIFT_MAX_ROOM_MEMBERS
     ? Number(process.env.MELDRIFT_MAX_ROOM_MEMBERS)
+    : undefined,
+  allowedOrigins: parseAllowedOrigins(process.env.MELDRIFT_ALLOWED_ORIGINS),
+  sessionTtlMs: process.env.MELDRIFT_SESSION_DAYS
+    ? Number(process.env.MELDRIFT_SESSION_DAYS) * 24 * 60 * 60 * 1000
     : undefined,
   voice: {
     stunUrls: urlList(process.env.MELDRIFT_STUN_URLS),

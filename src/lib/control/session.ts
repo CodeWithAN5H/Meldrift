@@ -252,7 +252,14 @@ export class ControlHostSession {
   private active = false;
 
   constructor(private readonly deps: HostControlDeps) {
-    this.receiver = new InputReceiver(deps.grant.grantId, deps.grant.token);
+    // The deadline is enforced on every frame, not only while signalling:
+    // an open channel sends no server message, so nothing else would stop it.
+    this.receiver = new InputReceiver(
+      deps.grant.grantId,
+      deps.grant.token,
+      undefined,
+      deps.grant.expiresAt ?? null,
+    );
   }
 
   get isActive(): boolean {
@@ -356,7 +363,12 @@ export class ControlHostSession {
     }
     if (message.t !== 'input') return;
 
-    if (this.receiver.accept(message) !== 'accepted') return;
+    const verdict = this.receiver.accept(message);
+    if (verdict === 'expired') {
+      this.fail('The control grant expired. Ask the host to grant control again.');
+      return;
+    }
+    if (verdict !== 'accepted') return;
     try {
       await this.deps.onInput(message);
     } catch (error) {

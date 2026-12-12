@@ -148,6 +148,12 @@ export interface Settings {
   /** Room panel state, so the workspace opens the way the player left it. */
   sidebarCollapsed: boolean;
   sidebarWidth: number;
+  /** Server channel panel width, separate from the temporary Room sidebar. */
+  serverSidebarWidth: number;
+  serverSidebarCollapsed: boolean;
+  /** Server members panel width, separate from the channel panel. */
+  serverMembersWidth: number;
+  serverMembersCollapsed: boolean;
   /** Capture the host's system audio alongside the video, when Windows allows. */
   shareSystemAudio: boolean;
   /** Local mode starts the bundled signaling sidecar; remote uses a URL. */
@@ -237,6 +243,10 @@ export function defaultSettings(): Settings {
     dnd: false,
     sidebarCollapsed: false,
     sidebarWidth: 232,
+    serverSidebarWidth: 232,
+    serverSidebarCollapsed: false,
+    serverMembersWidth: 232,
+    serverMembersCollapsed: false,
     shareSystemAudio: true,
     serverMode: 'local',
     remoteServerUrl: '',
@@ -289,6 +299,24 @@ export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Set
     sidebarCollapsed: bool(raw.sidebarCollapsed, base.sidebarCollapsed),
     sidebarWidth: clampSidebarWidth(
       typeof raw.sidebarWidth === 'number' ? raw.sidebarWidth : base.sidebarWidth,
+    ),
+    serverSidebarWidth: clampSidebarWidth(
+      typeof raw.serverSidebarWidth === 'number'
+        ? raw.serverSidebarWidth
+        : base.serverSidebarWidth,
+    ),
+    serverSidebarCollapsed: bool(
+      raw.serverSidebarCollapsed,
+      base.serverSidebarCollapsed,
+    ),
+    serverMembersWidth: clampSidebarWidth(
+      typeof raw.serverMembersWidth === 'number'
+        ? raw.serverMembersWidth
+        : base.serverMembersWidth,
+    ),
+    serverMembersCollapsed: bool(
+      raw.serverMembersCollapsed,
+      base.serverMembersCollapsed,
     ),
     shareSystemAudio: bool(raw.shareSystemAudio, base.shareSystemAudio),
     serverMode: raw.serverMode === 'remote' ? 'remote' : 'local',

@@ -27,7 +27,7 @@ import {
   roomById,
   type MessageRow,
 } from './db';
-import { isServerMember, voiceChannelFor } from './servers';
+import { isServerMember, serverAudience, voiceChannelFor } from './servers';
 import { groupAudience, groupById, isGroupMember } from './groups';
 import {
   emptyRoom,
@@ -265,17 +265,24 @@ export class RoomHub implements DurableObject {
 
   private async broadcast(event: ServerEvent, excludeUserId?: string): Promise<void> {
     const roomId = this.roomId();
-    const audience = (await groupById(this.env.DB, roomId))
-      ? await groupAudience(this.env.DB, roomId)
-      : await roomAudience(this.env.DB, roomId);
+    const channel = await voiceChannelFor(this.env.DB, roomId);
+    const audience = channel
+      ? await serverAudience(this.env.DB, channel.server_id)
+      : (await groupById(this.env.DB, roomId))
+        ? await groupAudience(this.env.DB, roomId)
+        : await roomAudience(this.env.DB, roomId);
     await sendToSessions(this.env, audience, event, excludeUserId);
   }
 
-  /** True for a Room member or a current Group member; channels have no stream/control. */
+  /**
+   * True for a Room member, a Group member, or a member of the Server that owns
+   * a voice channel. Hosting still requires presence in that voice channel.
+   */
   private async isMediaMember(userId: string): Promise<boolean> {
     const id = this.roomId();
     if (await groupById(this.env.DB, id)) return isGroupMember(this.env.DB, id, userId);
-    if (await voiceChannelFor(this.env.DB, id)) return false;
+    const channel = await voiceChannelFor(this.env.DB, id);
+    if (channel) return isServerMember(this.env.DB, channel.server_id, userId);
     return isRoomMember(this.env.DB, id, userId);
   }
 
@@ -365,6 +372,11 @@ export class RoomHub implements DurableObject {
     this.remember(actor);
     this.counters.events += 1;
     const roomId = this.roomId();
+
+    // A grant ages out even when the controller never signals again: input
+    // travels over the data channel, not through this object. This sweep keeps
+    // the shared state honest; the host client enforces the deadline per frame.
+    if (event.t.startsWith('control.')) await this.expireControlGrant();
 
     switch (event.t) {
       case 'message.send':
@@ -716,11 +728,21 @@ export class RoomHub implements DurableObject {
     const roomId = this.roomId();
     const room = await roomById(this.env.DB, roomId);
     const group = room ? null : await groupById(this.env.DB, roomId);
-    if (!room && !group) {
+    const channel = room || group ? null : await voiceChannelFor(this.env.DB, roomId);
+    if (!room && !group && !channel) {
       reply.set({ t: 'stream.error', roomId, error: 'Room not found' });
       return;
     }
-    if (group) {
+    if (channel) {
+      if (!(await isServerMember(this.env.DB, channel.server_id, actor.userId))) {
+        reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this server' });
+        return;
+      }
+      if (!this.live?.voice.some((member) => member.participant.userId === actor.userId)) {
+        reply.set({ t: 'stream.error', roomId, error: 'Join Server Voice before sharing your screen' });
+        return;
+      }
+    } else if (group) {
       if (!(await isGroupMember(this.env.DB, roomId, actor.userId))) {
         reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this group' });
         return;
@@ -1040,6 +1062,15 @@ export class RoomHub implements DurableObject {
     return session;
   }
 
+  /** Drops a grant whose deadline passed. Cheap when nothing is active. */
+  private async expireControlGrant(): Promise<void> {
+    const session = this.live?.control;
+    if (!session || !session.grantId) return;
+    if (session.grantExpiresAt === null || session.grantExpiresAt > Date.now()) return;
+    await this.dropGrant(session, 'The control grant expired.');
+    await this.persist();
+  }
+
   private async handleControlEnable(
     actor: Actor,
     event: Extract<ClientEvent, { t: 'control.enable' }>,
@@ -1048,7 +1079,7 @@ export class RoomHub implements DurableObject {
     const roomId = this.roomId();
     const room = await roomById(this.env.DB, roomId);
     const group = room ? null : await groupById(this.env.DB, roomId);
-    if (!room && !group) {
+    if (!room && !group && !(await voiceChannelFor(this.env.DB, roomId))) {
       this.controlError(reply, roomId, 'Room not found');
       return;
     }
@@ -1101,6 +1132,11 @@ export class RoomHub implements DurableObject {
     } else {
       live.control.enabled = true;
       live.control.hostSocketId = actor.socketId;
+      if (live.control.targetLabel !== label && live.control.controllerId) {
+        // Moving the consent boundary to another window must not silently
+        // extend the current controller's reach. Same rule as the Bun adapter.
+        await this.dropGrant(live.control, 'The host changed the controlled window.');
+      }
       live.control.targetLabel = label;
     }
     await this.broadcastControl(live.control);

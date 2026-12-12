@@ -106,13 +106,26 @@ function Shell() {
   const contextOpen = useUi((state) => state.contextOpen);
   const sidebarCollapsed = useWorkspace((state) => state.settings.sidebarCollapsed);
   const sidebarWidth = useWorkspace((state) => state.settings.sidebarWidth);
+  const serverSidebarCollapsed = useWorkspace(
+    (state) => state.settings.serverSidebarCollapsed,
+  );
+  const serverSidebarWidth = useWorkspace((state) => state.settings.serverSidebarWidth);
+  const serverMembersWidth = useWorkspace((state) => state.settings.serverMembersWidth);
+  const serverMembersCollapsed = useWorkspace(
+    (state) => state.settings.serverMembersCollapsed,
+  );
   const compact = useCompactSidebar();
   const collapsed = sidebarCollapsed || compact;
+  const serverCollapsed = serverSidebarCollapsed || compact;
   // Each screen owns its left panel: Rooms and the conversation screens use
   // their reference browse rails, while only a live room and the library use
   // the shared room sidebar.
   const sidebarVisible = view.kind === 'room' || view.kind === 'games' || view.kind === 'server';
   const serverView = view.kind === 'server' ? view : null;
+  const showContext =
+    view.kind === 'server'
+      ? contextOpen && !serverMembersCollapsed
+      : view.kind === 'room' && contextOpen;
 
   return (
     <div className="md-shell" data-lockbanner={lockBanner ? 'true' : 'false'}>
@@ -121,12 +134,16 @@ function Shell() {
       <SessionLockBanner />
       <div
         className="md-body"
-        data-context={(view.kind === 'room' || view.kind === 'server') && contextOpen}
+        data-context={showContext ? 'true' : 'false'}
         data-sidebar={!sidebarVisible ? 'hidden' : collapsed ? 'collapsed' : 'expanded'}
         data-server={serverView ? 'true' : 'false'}
         style={
           {
             '--sidebar-w': `${collapsed ? 44 : sidebarWidth}px`,
+            // Server channel and member panels are independent. Neither uses
+            // the temporary Room sidebar's collapsed width.
+            '--server-sidebar-w': `${serverCollapsed ? 44 : serverSidebarWidth}px`,
+            '--server-members-w': `${serverMembersWidth}px`,
           } as CSSProperties
         }
       >
@@ -135,7 +152,8 @@ function Shell() {
           <ServerSidebar
             serverId={serverView.serverId}
             channelId={serverView.channelId}
-            compact={compact}
+            collapsed={serverCollapsed}
+            narrow={compact}
           />
         ) : sidebarVisible ? (
           <RoomSidebar compact={compact} />
@@ -144,7 +162,7 @@ function Shell() {
           <WorkspaceView view={view} />
         </main>
         {view.kind === 'room' && contextOpen ? <ContextPanel roomId={view.roomId} /> : null}
-        {serverView && contextOpen ? (
+        {serverView && showContext ? (
           <ServerContextPanel serverId={serverView.serverId} />
         ) : null}
       </div>
