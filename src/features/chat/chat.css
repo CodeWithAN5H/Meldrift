@@ -286,3 +286,157 @@
 .md-emoji__item:hover {
   background: var(--surface-raised);
 }
+
+/* ---- Room invite menu and card ----------------------------------------- */
+
+.md-invite {
+  position: absolute;
+  right: -6px;
+  bottom: 40px;
+  width: 236px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: var(--r-xl);
+  background: var(--surface-float-strong);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-pop);
+  z-index: var(--z-sticky);
+  animation: md-fade-in var(--dur-fast) var(--ease-out) both;
+}
+
+.md-invite__title {
+  padding: 2px 6px 6px;
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.md-invite__empty {
+  padding: 4px 6px 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+.md-invite__room {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.md-invite__room:hover {
+  background: var(--surface-raised);
+  border-color: var(--line);
+}
+
+.md-invite__name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-invite__code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+
+.md-invite__new {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 7px 8px;
+  border-radius: var(--r-sm);
+  border-top: 1px solid var(--line-hairline);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--accent-bright);
+  text-align: left;
+}
+
+.md-invite__new:hover {
+  background: var(--accent-wash);
+}
+
+.md-invite-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  margin: 4px 0 2px;
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: linear-gradient(100deg, var(--accent-wash), transparent 70%),
+    var(--surface-card);
+  border: 1px solid var(--line-accent);
+  box-shadow: var(--inset-top);
+}
+
+.md-invite-card__glyph {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--r-md);
+  color: var(--accent-bright);
+  background: var(--accent-wash);
+  border: 1px solid var(--line-accent);
+}
+
+.md-invite-card__copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.md-invite-card__title {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.md-invite-card__meta {
+  margin-top: 1px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.md-invite-card__code {
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+}
+
+.md-invite-card__copybtn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--r-sm);
+  color: var(--text-tertiary);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  transition: color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.md-invite-card__copybtn:hover {
+  color: var(--text-primary);
+  border-color: var(--line-strong);
+}

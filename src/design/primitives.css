@@ -730,3 +730,9 @@
     height: 28px;
   }
 }
+
+/* Light interface: avatar initials need ink, not white. */
+:root[data-theme="light"] .md-avatar {
+  color: color-mix(in srgb, var(--av-bg, #5b6778) 45%, #0b111a);
+  border-color: color-mix(in srgb, var(--av-bg, var(--line)) 32%, transparent);
+}

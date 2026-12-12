@@ -881,7 +881,6 @@ body[data-sessiondock] .md-workspace {
   border: 1px solid var(--line-strong);
   border-radius: var(--r-2xl);
   background: var(--surface-float-strong);
-  backdrop-filter: blur(14px);
 }
 
 @keyframes md-sessiondock-in {
@@ -1065,7 +1064,6 @@ body[data-sessiondock] .md-workspace {
   background: var(--surface-float-strong);
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-  backdrop-filter: blur(14px);
 }
 
 .md-sessionmini:hover {

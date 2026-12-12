@@ -248,7 +248,6 @@
   border: 1px solid var(--line);
   font-size: var(--fs-micro);
   color: var(--text-secondary);
-  backdrop-filter: blur(6px);
 }
 
 .md-stream__scrim {
@@ -975,7 +974,6 @@
   font-size: var(--fs-micro);
   text-align: left;
   cursor: pointer;
-  backdrop-filter: blur(8px);
 }
 
 .md-controlsurface__capture:hover {
@@ -1039,7 +1037,6 @@
   z-index: 3;
   border-radius: var(--r-lg);
   background: var(--overlay-bar);
-  backdrop-filter: blur(10px);
   padding: 8px 10px;
 }
 
@@ -1075,7 +1072,6 @@
   background: var(--overlay-chip);
   color: var(--text-primary);
   font-size: var(--fs-sm);
-  backdrop-filter: blur(8px);
 }
 
 .md-stream__soundgate:hover {
@@ -1175,7 +1171,6 @@
 
 .md-stage__badge {
   border-radius: var(--r-pill);
-  backdrop-filter: blur(10px);
   background: var(--overlay-chip);
 }
 
@@ -1201,4 +1196,23 @@
       transparent 62%
     ),
     var(--surface-sunken);
+}
+
+/* Narrow windows: the header keeps the actions that matter and drops the
+   two read-outs, so nothing is clipped at the 940px minimum. */
+@media (max-width: 1180px) {
+  .md-room__code,
+  .md-room__control {
+    display: none;
+  }
+
+  .md-room__actions {
+    gap: 4px;
+  }
+}
+
+@media (max-width: 1040px) {
+  .md-room__actions .md-btn:not(.md-btn--primary) {
+    display: none;
+  }
 }

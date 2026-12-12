@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { MessageSquare, Send, Smile } from 'lucide-react';
+import { Copy, Gamepad2, MessageSquare, Plus, Send, Smile } from 'lucide-react';
 import { useScopeMessages, scopeKey, useWorkspace } from '@/state/workspace';
 import { useUi } from '@/state/ui';
 import { useDismiss } from '@/lib/model';
+import { copyText } from '@/lib/clipboard';
+import { playUiSound } from '@/lib/audio/uiSounds';
+import { parseRoomInvite, roomInviteBody } from '@/lib/roomInvite';
 import { clockTime, dayLabel } from '@/lib/format';
 import { Avatar, EmptyState, Spinner } from '@/components/ui';
 import { MAX_MESSAGE_LENGTH, type Message, type MessageScope } from '@/lib/model';
@@ -43,12 +46,18 @@ export function ChatThread({
   const searchTarget = useUi((state) => state.searchTarget);
   const focusSearchTarget = useUi((state) => state.focusSearchTarget);
 
+  const openModal = useUi((state) => state.openModal);
+  const rooms = useWorkspace((state) => state.rooms);
+  const ownedRooms = useMemo(() => rooms.filter((room) => room.isOwned), [rooms]);
+
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const stickToBottom = useRef(true);
   const emoji = useDismiss(emojiOpen, () => setEmojiOpen(false));
+  const invite = useDismiss(inviteOpen, () => setInviteOpen(false));
 
   useEffect(() => {
     void loadMessages(scopeType, scopeId);
@@ -95,6 +104,15 @@ export function ChatThread({
       stickToBottom.current = true;
     }
     setBusy(false);
+  };
+
+  const sendInvite = async (code: string) => {
+    const ok = await sendMessage(scopeType, scopeId, roomInviteBody(code));
+    if (ok) {
+      setInviteOpen(false);
+      stickToBottom.current = true;
+      playUiSound('inviteReceived');
+    }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -166,6 +184,50 @@ export function ChatThread({
           />
 
           <div className="md-composer__actions">
+            {scopeType !== 'room' ? (
+              <div className="md-composer__emoji-wrap" ref={invite.ref}>
+                <button
+                  type="button"
+                  className="md-composer__icon"
+                  aria-label="Invite to a room"
+                  aria-expanded={inviteOpen}
+                  onClick={() => setInviteOpen((open) => !open)}
+                >
+                  <Gamepad2 size={17} />
+                </button>
+                {inviteOpen ? (
+                  <div className="md-invite" role="dialog" aria-label="Invite to a room">
+                    <p className="md-invite__title">Invite to a room</p>
+                    {ownedRooms.length === 0 ? (
+                      <p className="md-invite__empty">You host no rooms yet.</p>
+                    ) : (
+                      ownedRooms.slice(0, 4).map((room) => (
+                        <button
+                          key={room.id}
+                          type="button"
+                          className="md-invite__room"
+                          onClick={() => void sendInvite(room.inviteCode)}
+                        >
+                          <span className="md-invite__name">{room.name}</span>
+                          <span className="md-invite__code">{room.inviteCode}</span>
+                        </button>
+                      ))
+                    )}
+                    <button
+                      type="button"
+                      className="md-invite__new"
+                      onClick={() => {
+                        setInviteOpen(false);
+                        openModal('create-room');
+                      }}
+                    >
+                      <Plus size={12} /> New room
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="md-composer__emoji-wrap" ref={emoji.ref}>
               <button
                 type="button"
@@ -236,11 +298,60 @@ function MessageRow({
             </time>
           </header>
         )}
-        <p className="md-msg__body">
-          <MessageBody body={message.body} names={mentionNames} />
-        </p>
+        {parseRoomInvite(message.body) ? (
+          <RoomInviteCard code={parseRoomInvite(message.body) as string} />
+        ) : (
+          <p className="md-msg__body">
+            <MessageBody body={message.body} names={mentionNames} />
+          </p>
+        )}
       </div>
     </article>
+  );
+}
+
+/** Renders a room invite message as a card with real Join and Copy actions. */
+function RoomInviteCard({ code }: { code: string }) {
+  const openModal = useUi((state) => state.openModal);
+  const pushToast = useUi((state) => state.pushToast);
+
+  return (
+    <div className="md-invite-card">
+      <span className="md-invite-card__glyph" aria-hidden="true">
+        <Gamepad2 size={16} />
+      </span>
+      <div className="md-invite-card__copy">
+        <p className="md-invite-card__title">Room invite</p>
+        <p className="md-invite-card__meta">
+          Invite code <span className="md-invite-card__code">{code}</span>
+        </p>
+      </div>
+      <button
+        type="button"
+        className="md-invite-card__copybtn"
+        aria-label="Copy invite code"
+        title="Copy invite code"
+        onClick={async () => {
+          const ok = await copyText(code);
+          pushToast(
+            ok ? 'Invite code copied' : 'Could not copy invite code',
+            ok ? 'success' : 'error',
+          );
+        }}
+      >
+        <Copy size={13} />
+      </button>
+      <button
+        type="button"
+        className="md-btn md-btn--sm md-btn--primary"
+        onClick={() => {
+          playUiSound('click');
+          openModal('join-room', { code });
+        }}
+      >
+        Join room
+      </button>
+    </div>
   );
 }
 

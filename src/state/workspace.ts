@@ -760,14 +760,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const next = sanitizeSettings({ ...get().settings, ...patch });
     set({ settings: next });
     applyPreferences(next);
-    try {
-      await port.saveSettings(next);
-    } catch (error) {
-      useUi.getState().pushToast(
-        error instanceof Error ? error.message : 'Settings could not be saved.',
-        'error',
-      );
-    }
+    // Sliders fire on every step. The UI updates at once, the write is
+    // coalesced, and a pending write flushes when the window goes away.
+    scheduleSettingsSave(next);
   },
 
   createRoom: async (input) => {
@@ -1003,6 +998,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 
   clearWorkspace: async () => {
+    // A queued settings write must not land after the wipe.
+    pendingSettingsSave = null;
+    if (settingsTimer !== null) {
+      window.clearTimeout(settingsTimer);
+      settingsTimer = null;
+    }
     if (getRemoteAdapter()) {
       useUi.getState().pushToast('Sign out before clearing local data.', 'info');
       return;
@@ -1047,6 +1048,49 @@ function syncSearchScope(scopeType: MessageScope, scopeId: string, messages: Mes
 function applyPreferences(settings: Settings): void {
   document.documentElement.dataset.motion = settings.reduceMotion ? 'reduced' : 'full';
   document.documentElement.dataset.density = settings.compactDensity ? 'compact' : 'comfy';
+  document.documentElement.dataset.theme = settings.theme;
+}
+
+/* ---- Coalesced settings writes ------------------------------------------ */
+
+let pendingSettingsSave: Settings | null = null;
+let settingsTimer: number | null = null;
+
+async function flushSettingsSave(): Promise<void> {
+  if (settingsTimer !== null) {
+    window.clearTimeout(settingsTimer);
+    settingsTimer = null;
+  }
+  const next = pendingSettingsSave;
+  pendingSettingsSave = null;
+  if (!next) return;
+  try {
+    await port.saveSettings(next);
+  } catch (error) {
+    useUi.getState().pushToast(
+      error instanceof Error ? error.message : 'Settings could not be saved.',
+      'error',
+    );
+  }
+}
+
+function scheduleSettingsSave(next: Settings): void {
+  pendingSettingsSave = next;
+  if (typeof window === 'undefined') {
+    void flushSettingsSave();
+    return;
+  }
+  if (settingsTimer !== null) return;
+  settingsTimer = window.setTimeout(() => {
+    settingsTimer = null;
+    void flushSettingsSave();
+  }, 250);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    void flushSettingsSave();
+  });
 }
 
 /* ---- Selectors used by screens (kept outside components to stay stable) --- */

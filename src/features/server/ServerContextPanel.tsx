@@ -14,6 +14,7 @@ import { useUi } from '@/state/ui';
 import { Avatar, Button } from '@/components/ui';
 import { copyText } from '@/lib/clipboard';
 import type { ServerMember } from '@/lib/model';
+import { groupServerMembers } from '@/lib/serverRoster';
 import { clampSidebarWidth, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '@/lib/stream/presentation';
 import { usePanelResize } from '@/features/sidebar/usePanelResize';
 import './server.css';
@@ -56,13 +57,7 @@ export function ServerContextPanel({ serverId }: { serverId: string }) {
       ? Object.values(voiceParticipants).map((person) => person.userId)
       : [],
   );
-  const inVoice = server.members.filter((member) => inVoiceIds.has(member.userId));
-  const online = server.members.filter(
-    (member) => member.presence !== 'offline' && !inVoiceIds.has(member.userId),
-  );
-  const offline = server.members.filter(
-    (member) => member.presence === 'offline' && !inVoiceIds.has(member.userId),
-  );
+  const { inVoice, online, offline } = groupServerMembers(server.members, inVoiceIds);
   const owner = server.members.find((member) => member.role === 'owner');
 
   const invite = async () => {

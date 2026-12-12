@@ -142,6 +142,8 @@ export interface Settings {
   voiceTurnCredential: string;
   reduceMotion: boolean;
   compactDensity: boolean;
+  /** Dark is the default; light re-values the same tokens. */
+  theme: 'dark' | 'light';
   /** Subtle synthesised UI cues; never routed through voice or stream audio. */
   uiSounds: boolean;
   /** 0.0 - 1.0. Stored as a percentage integer so it survives sanitising. */
@@ -243,6 +245,7 @@ export function defaultSettings(): Settings {
     voiceTurnCredential: '',
     reduceMotion: false,
     compactDensity: false,
+    theme: 'dark',
     uiSounds: true,
     uiSoundVolume: 35,
     desktopNotifications: true,
@@ -300,7 +303,15 @@ export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Set
     voiceTurnCredential: text(raw.voiceTurnCredential, 256, base.voiceTurnCredential),
     reduceMotion: bool(raw.reduceMotion, base.reduceMotion),
     compactDensity: bool(raw.compactDensity, base.compactDensity),
-    uiSounds: bool(raw.uiSounds, base.uiSounds),
+    theme: raw.theme === 'light' ? 'light' : 'dark',
+    // A saved settings object that predates the sound engine gets silence, so
+    // an update does not start playing cues the player never asked for.
+    uiSounds:
+      typeof raw.uiSounds === 'boolean'
+        ? raw.uiSounds
+        : Object.keys(raw).length === 0
+          ? base.uiSounds
+          : false,
     uiSoundVolume: num(raw.uiSoundVolume, 0, 100, base.uiSoundVolume),
     desktopNotifications: bool(raw.desktopNotifications, base.desktopNotifications),
     dnd: bool(raw.dnd, base.dnd),

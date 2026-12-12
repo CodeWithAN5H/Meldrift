@@ -81,3 +81,23 @@ describe('identity helpers', () => {
     expect(colorFor('Player One')).toMatch(/^#[0-9a-f]{6}$/i);
   });
 });
+
+describe('appearance and sound settings', () => {
+  it('defaults the theme to dark and accepts light', () => {
+    expect(defaultSettings().theme).toBe('dark');
+    expect(sanitizeSettings({ theme: 'light' }).theme).toBe('light');
+    expect(sanitizeSettings({ theme: 'neon' as never }).theme).toBe('dark');
+  });
+
+  it('clamps the UI sound volume', () => {
+    expect(sanitizeSettings({ uiSoundVolume: 500 }).uiSoundVolume).toBe(100);
+    expect(sanitizeSettings({ uiSoundVolume: -20 }).uiSoundVolume).toBe(0);
+    expect(defaultSettings().uiSoundVolume).toBe(35);
+  });
+
+  it('keeps sound off for saved settings that predate the sound engine', () => {
+    expect(sanitizeSettings({}).uiSounds).toBe(true);
+    expect(sanitizeSettings({ reduceMotion: false }).uiSounds).toBe(false);
+    expect(sanitizeSettings({ uiSounds: true }).uiSounds).toBe(true);
+  });
+});

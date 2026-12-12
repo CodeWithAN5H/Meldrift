@@ -1101,6 +1101,21 @@ function AppearanceSection() {
 
   return (
     <>
+      <Group title="Theme">
+        <Row
+          title="Light interface"
+          hint="Keeps the same layout with a light ground. Video overlays stay dark for contrast."
+        >
+          <Switch
+            label="Light interface"
+            checked={settings.theme === 'light'}
+            onChange={(next) =>
+              void updateSettings({ theme: next ? 'light' : 'dark' })
+            }
+          />
+        </Row>
+      </Group>
+
       <Group title="Motion">
         <Row
           title="Reduce motion"
