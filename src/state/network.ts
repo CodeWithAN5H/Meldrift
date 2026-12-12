@@ -576,7 +576,7 @@ function handleEvent(event: ServerEvent): void {
           body: 'The owner deleted this group and its messages.',
           createdAt: Date.now(),
           actorName: 'Meldrift',
-          actorColor: '#84a9b8',
+          actorColor: '#62c7bf',
           route: { kind: 'messages' },
         });
       }
@@ -606,7 +606,7 @@ function handleEvent(event: ServerEvent): void {
           body: 'The owner deleted this server and its channels.',
           createdAt: Date.now(),
           actorName: 'Meldrift',
-          actorColor: '#84a9b8',
+          actorColor: '#62c7bf',
           route: { kind: 'home' },
         });
       }
@@ -639,7 +639,7 @@ function handleEvent(event: ServerEvent): void {
           body: 'The host closed this room. Its messages were removed from the server.',
           createdAt: Date.now(),
           actorName: 'Meldrift',
-          actorColor: '#84a9b8',
+          actorColor: '#62c7bf',
           route: { kind: 'rooms' },
         });
         const settings = useWorkspace.getState().settings;

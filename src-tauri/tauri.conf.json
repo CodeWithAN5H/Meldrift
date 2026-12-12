@@ -22,7 +22,7 @@
         "resizable": true,
         "decorations": false,
         "transparent": false,
-        "backgroundColor": "#08070C",
+        "backgroundColor": "#0C0F12",
         "theme": "Dark",
         "visible": false
       }

@@ -14,9 +14,9 @@ export function MeldriftMark({ size = 26 }: { size?: number }) {
     >
       <defs>
         <linearGradient id={gradientId} x1="6" y1="4" x2="26" y2="29" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#9dc0cd" />
-          <stop offset="52%" stopColor="#84a9b8" />
-          <stop offset="100%" stopColor="#5d8595" />
+          <stop offset="0%" stopColor="#86dbd4" />
+          <stop offset="52%" stopColor="#62c7bf" />
+          <stop offset="100%" stopColor="#3a958e" />
         </linearGradient>
       </defs>
       <path

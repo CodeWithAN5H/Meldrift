@@ -259,7 +259,7 @@
   align-items: center;
   justify-content: center;
   gap: 9px;
-  background: rgba(5, 4, 8, 0.66);
+  background: var(--surface-scrim);
   font-size: var(--fs-sm);
   color: var(--text-secondary);
 }

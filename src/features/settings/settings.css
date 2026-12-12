@@ -159,6 +159,15 @@
   border-top: 1px solid var(--line-hairline);
 }
 
+/* Fields and the profile block sit between dividers like the rows do. */
+.md-setcard__body > :is(.md-field, .md-profile) {
+  padding-block: 12px;
+}
+
+.md-setcard__body > .md-note {
+  margin-bottom: 12px;
+}
+
 .md-setrow {
   display: flex;
   align-items: center;
@@ -585,7 +594,7 @@
 }
 
 .md-update__status[data-state="success"] {
-  border-color: rgba(74, 186, 133, 0.32);
+  border-color: rgba(92, 201, 143, 0.32);
   background: var(--green-wash);
 }
 
@@ -593,7 +602,7 @@
 .md-update__status[data-state="signature"],
 .md-update__status[data-state="offline"],
 .md-update__status[data-state="unavailable"] {
-  border-color: rgba(242, 85, 95, 0.35);
+  border-color: rgba(229, 132, 138, 0.35);
   background: var(--red-wash);
   color: var(--text-primary);
 }
@@ -707,7 +716,7 @@
 }
 
 .md-note--error {
-  border-color: rgba(242, 85, 95, 0.35);
+  border-color: rgba(229, 132, 138, 0.35);
   background: var(--red-wash);
   color: var(--text-primary);
 }

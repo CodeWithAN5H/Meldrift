@@ -1,65 +1,66 @@
 /* ==========================================================================
-   Meldrift design tokens - Obsidian Quiet
-   Near-black ground, hairline separation, one muted ice-blue accent. Every
-   colour, dimension, radius, motion and type value lives here so screens and
-   primitives cannot invent a second visual language.
+   Meldrift design tokens - Graphite
+   Graphite surfaces that lighten with each layer, hairline separation and one
+   muted ice-teal accent. Every colour, dimension, radius, motion and type
+   value lives here so screens and primitives cannot invent a second visual
+   language.
    Source of truth: design-concepts/01-DESIGN-SYSTEM.md (v1.0).
    ========================================================================== */
 
 :root {
-  /* Ground + surfaces ---------------------------------------------------- */
-  --bg-void: #050506;
-  --bg-app: #0a0b0d;
-  --surface-card: #0c0e11;
-  --surface-panel: #0d0f12;
-  --surface-sunken: #08090b;
-  --surface-raised: #13161a;
-  --surface-raised-hover: #181c22;
-  --surface-raised-2: #1b2026;
-  --surface-input: #0b0d10;
-  --surface-float: #0e1013;
-  --surface-float-strong: rgba(8, 9, 11, 0.94);
-  --surface-scrim: rgba(4, 5, 6, 0.72);
+  /* Ground + surfaces: graphite, each layer a step lighter -------------- */
+  --bg-void: #07090b;
+  --bg-app: #0c0f12;
+  --surface-card: #12161b;
+  --surface-panel: #101318;
+  --surface-sunken: #0a0c0f;
+  --surface-raised: #181d23;
+  --surface-raised-hover: #1e242b;
+  --surface-raised-2: #232a32;
+  --surface-input: #141920;
+  --surface-float: #161b21;
+  --surface-float-strong: rgba(17, 21, 26, 0.95);
+  --surface-scrim: rgba(5, 7, 9, 0.72);
   --scrim: var(--surface-scrim);
-  --overlay-bar: rgba(8, 9, 11, 0.94);
-  --overlay-chip: rgba(7, 9, 11, 0.88);
+  --overlay-bar: rgba(14, 17, 21, 0.94);
+  --overlay-chip: rgba(14, 17, 21, 0.88);
   --scrim-video-soft: rgba(0, 0, 0, 0.35);
 
   /* Legacy surface name still referenced by existing feature CSS. */
   --surface-panel-2: var(--surface-card);
 
   /* Lines ---------------------------------------------------------------- */
-  --line-hairline: #14171c;
-  --line: #1a1e24;
-  --line-strong: #232830;
-  --line-accent: #2a3f4a;
+  --line-hairline: #1a1f26;
+  --line: #20262e;
+  --line-strong: #2b333d;
+  --line-accent: #25494b;
   --accent-line: var(--line-accent);
 
   /* Text ----------------------------------------------------------------- */
-  --text-primary: #eef1f3;
-  --text-secondary: #9aa2aa;
-  --text-tertiary: #7b838c;
-  --text-disabled: #5b636b;
-  --text-on-accent: #061013;
-  --text-on-light: #0a0b0d;
-  --text-accent-button: #dde9ee;
+  --text-primary: #e8edf1;
+  --text-secondary: #a1abb6;
+  --text-tertiary: #7f8a96;
+  --text-disabled: #58626d;
+  --text-on-accent: #052220;
+  --text-on-light: #0c0f12;
+  --text-accent-button: #e2f5f3;
 
-  /* Accent --------------------------------------------------------------- */
-  --accent: #84a9b8;
-  --accent-bright: #9dc0cd;
-  --accent-deep: #5d8595;
-  --accent-wash: rgba(132, 169, 184, 0.12);
-  --accent-wash-strong: rgba(132, 169, 184, 0.2);
-  --focus-halo: rgba(132, 169, 184, 0.18);
+  /* Accent: muted ice-teal ------------------------------------------------ */
+  --accent: #62c7bf;
+  --accent-bright: #86dbd4;
+  --accent-deep: #3a958e;
+  --accent-wash: rgba(98, 199, 191, 0.12);
+  --accent-wash-strong: rgba(98, 199, 191, 0.2);
+  --focus-halo: rgba(98, 199, 191, 0.22);
   --accent-glow: var(--focus-halo);
 
   /* Status --------------------------------------------------------------- */
-  --green: #6fae90;
-  --green-wash: rgba(111, 174, 144, 0.13);
-  --red: #c98a84;
-  --red-wash: rgba(201, 138, 132, 0.14);
-  --amber: #cf9470;
-  --amber-wash: rgba(207, 148, 112, 0.14);
+  --green: #5cc98f;
+  --green-wash: rgba(92, 201, 143, 0.13);
+  --red: #e5848a;
+  --red-wash: rgba(229, 132, 138, 0.14);
+  --amber: #e0a96d;
+  --amber-wash: rgba(224, 169, 109, 0.14);
   --warn: var(--amber);
 
   --status-online: var(--green);
@@ -127,8 +128,9 @@
   --s-10: 32px;
 
   /* Shadows: floating layers only --------------------------------------- */
-  --shadow-card: none;
-  --shadow-panel: none;
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.025) inset;
+  --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.03) inset,
+    0 12px 28px -22px rgba(0, 0, 0, 0.8);
   --shadow-raised: 0 1px 0 rgba(255, 255, 255, 0.03) inset,
     0 10px 24px -20px rgba(0, 0, 0, 0.85);
   --shadow-dock: 0 24px 48px -24px rgba(0, 0, 0, 0.95),

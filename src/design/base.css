@@ -114,7 +114,7 @@ samp {
 }
 
 ::selection {
-  background: rgba(132, 169, 184, 0.35);
+  background: rgba(98, 199, 191, 0.32);
   color: var(--text-primary);
 }
 
@@ -132,7 +132,7 @@ samp {
 /* Scrollbars ------------------------------------------------------------- */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2a2f37 transparent;
+  scrollbar-color: #2b333d transparent;
 }
 
 *::-webkit-scrollbar {
@@ -145,12 +145,12 @@ samp {
 }
 
 *::-webkit-scrollbar-thumb {
-  background: #2a2f37;
+  background: #2b333d;
   border-radius: var(--r-pill);
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: #343b45;
+  background: #38424e;
 }
 
 *::-webkit-scrollbar-corner {
