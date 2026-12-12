@@ -226,3 +226,48 @@
     grid-template-columns: 190px minmax(0, 1fr);
   }
 }
+
+/* ---- Filter box and chat header actions -------------------------------- */
+
+.md-messages__filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 12px 4px;
+  padding: 0 10px;
+  height: 30px;
+  flex: none;
+  border-radius: var(--r-pill);
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+  color: var(--text-tertiary);
+  transition: border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.md-messages__filter:focus-within {
+  border-color: var(--line-accent);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+
+.md-messages__filter input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  outline: none;
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+}
+
+.md-messages__filter input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.md-messages__paneactions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}

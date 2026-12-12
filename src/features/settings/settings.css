@@ -846,3 +846,16 @@
     padding: 22px 22px 48px;
   }
 }
+
+.md-keycaps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.md-keycaps .md-kbd {
+  height: 22px;
+  min-width: 24px;
+  padding: 0 7px;
+  font-size: var(--fs-xs);
+}

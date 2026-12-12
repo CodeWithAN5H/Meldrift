@@ -1,5 +1,5 @@
-import { useEffect, useMemo } from 'react';
-import { LogIn, MessageSquare, Plus, UserPlus, Users } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { LogIn, MessageSquare, Plus, Search, UserPlus, Users } from 'lucide-react';
 import { Avatar, Button, EmptyState, IconButton } from '@/components/ui';
 import { ChatThread } from '@/features/chat/ChatThread';
 import { GroupAvatar, GroupView } from '@/features/groups/GroupView';
@@ -22,6 +22,8 @@ export function MessagesView({
   const loadMessages = useWorkspace((state) => state.loadMessages);
   const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
+  const setSearchOpen = useUi((state) => state.setSearchOpen);
+  const [query, setQuery] = useState('');
 
   const friendKey = friends.map((friend) => friend.id).join(',');
   const groupKey = groups.map((group) => group.id).join(',');
@@ -75,6 +77,21 @@ export function MessagesView({
       ? friends.find((friend) => friend.id === friendId) ?? conversations[0]?.friend ?? null
       : null;
 
+  // Instant filter over names and the last line, so long lists stay usable.
+  const needle = query.trim().toLowerCase();
+  const shownGroups = needle
+    ? groupRows.filter((row) => row.group.name.toLowerCase().includes(needle))
+    : groupRows;
+  const shownConversations = needle
+    ? conversations.filter(
+        (row) =>
+          row.friend.displayName.toLowerCase().includes(needle) ||
+          row.friend.handle.toLowerCase().includes(needle) ||
+          (row.latest ? row.latest.body.toLowerCase().includes(needle) : false),
+      )
+    : conversations;
+  const noMatches = needle.length > 0 && shownGroups.length + shownConversations.length === 0;
+
   return (
     <div className="md-messages">
       <aside className="md-messages__list" aria-label="Conversations">
@@ -95,18 +112,39 @@ export function MessagesView({
           </div>
         </header>
 
+        <label className="md-messages__filter">
+          <Search size={13} aria-hidden="true" />
+          <input
+            value={query}
+            placeholder="Filter conversations..."
+            aria-label="Filter conversations"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+
         <div className="md-messages__scroll">
+          {noMatches ? (
+            <div className="md-messages__empty-list">
+              <Search size={15} />
+              <p>No conversation matches “{query}”.</p>
+              <button type="button" onClick={() => setQuery('')}>
+                Clear filter
+              </button>
+            </div>
+          ) : null}
           <div className="md-messages__sectionhead">
             <p className="md-messages__label">Groups</p>
             <span className="md-messages__count">{groups.length}</span>
           </div>
-          {groupRows.length === 0 ? (
-            <div className="md-messages__empty-list md-messages__empty-list--tight">
-              <Users size={16} />
-              <p>No groups yet. Start one for a private circle.</p>
-            </div>
+          {shownGroups.length === 0 ? (
+            needle ? null : (
+              <div className="md-messages__empty-list md-messages__empty-list--tight">
+                <Users size={16} />
+                <p>No groups yet. Start one for a private circle.</p>
+              </div>
+            )
           ) : (
-            groupRows.map(({ group, latest }) => (
+            shownGroups.map(({ group, latest }) => (
               <GroupRow
                 key={group.id}
                 group={group}
@@ -123,13 +161,15 @@ export function MessagesView({
               <UserPlus size={14} />
             </IconButton>
           </div>
-          {conversations.length === 0 ? (
-            <div className="md-messages__empty-list md-messages__empty-list--tight">
-              <MessageSquare size={16} />
-              <p>No direct messages yet.</p>
-            </div>
+          {shownConversations.length === 0 ? (
+            needle ? null : (
+              <div className="md-messages__empty-list md-messages__empty-list--tight">
+                <MessageSquare size={16} />
+                <p>No direct messages yet.</p>
+              </div>
+            )
           ) : (
-            conversations.map(({ friend, latest }) => (
+            shownConversations.map(({ friend, latest }) => (
               <ConversationRow
                 key={friend.id}
                 friend={friend}
@@ -162,6 +202,23 @@ export function MessagesView({
                     <span className="md-messages__dot" aria-hidden="true" />
                     {selected.presence === 'online' ? 'Active now' : 'Offline'}
                   </p>
+                </div>
+                <div className="md-messages__paneactions">
+                  <Button
+                    size="sm"
+                    icon={<Search size={13} />}
+                    onClick={() => setSearchOpen(true)}
+                  >
+                    Search
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={<Plus size={13} />}
+                    onClick={() => openModal('create-room')}
+                  >
+                    New room
+                  </Button>
                 </div>
               </header>
               <ChatThread

@@ -996,3 +996,16 @@
 .md-server-side {
   background: var(--surface-panel);
 }
+
+/* Members panel: the channel this PC is in, named truthfully. */
+.md-server-members--voice .md-server-members__label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+}
+
+.md-server-members--voice .md-server-member {
+  background: var(--accent-wash);
+  border-radius: var(--r-md);
+}

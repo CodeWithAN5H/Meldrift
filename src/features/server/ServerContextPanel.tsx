@@ -1,5 +1,15 @@
-import { ChevronRight, Copy, Crown, Hash, Settings, UserPlus, Users } from 'lucide-react';
+import {
+  ChevronRight,
+  Copy,
+  Crown,
+  Hash,
+  Headphones,
+  Settings,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { useServer, useWorkspace } from '@/state/workspace';
+import { useVoiceRoom } from '@/state/voiceRoom';
 import { useUi } from '@/state/ui';
 import { Avatar, Button } from '@/components/ui';
 import { copyText } from '@/lib/clipboard';
@@ -29,10 +39,30 @@ export function ServerContextPanel({ serverId }: { serverId: string }) {
       }),
   });
 
+  // Only the voice channel this PC is connected to has a known roster. That is
+  // truthful, so no other channel claims people we cannot see.
+  const voiceChannelIds = (server?.channels ?? [])
+    .filter((channel) => channel.kind === 'voice')
+    .map((channel) => channel.id);
+  const voiceRoomId = useVoiceRoom((state) => state.roomId);
+  // The participants object is stable in the store; deriving a new array in
+  // the selector would make every render look like a change.
+  const voiceParticipants = useVoiceRoom((state) => state.participants);
+
   if (!server) return null;
 
-  const online = server.members.filter((member) => member.presence !== 'offline');
-  const offline = server.members.filter((member) => member.presence === 'offline');
+  const inVoiceIds = new Set(
+    voiceRoomId && voiceChannelIds.includes(voiceRoomId)
+      ? Object.values(voiceParticipants).map((person) => person.userId)
+      : [],
+  );
+  const inVoice = server.members.filter((member) => inVoiceIds.has(member.userId));
+  const online = server.members.filter(
+    (member) => member.presence !== 'offline' && !inVoiceIds.has(member.userId),
+  );
+  const offline = server.members.filter(
+    (member) => member.presence === 'offline' && !inVoiceIds.has(member.userId),
+  );
   const owner = server.members.find((member) => member.role === 'owner');
 
   const invite = async () => {
@@ -69,6 +99,16 @@ export function ServerContextPanel({ serverId }: { serverId: string }) {
       </section>
 
       <div className="md-server-context__scroll">
+        {inVoice.length > 0 ? (
+          <section className="md-server-members md-server-members--voice">
+            <p className="md-server-members__label">
+              <Headphones size={11} aria-hidden="true" /> In voice — {inVoice.length}
+            </p>
+            {inVoice.map((member) => (
+              <MemberRow key={member.userId} member={member} selfId={profile?.id} inVoice />
+            ))}
+          </section>
+        ) : null}
         <MemberGroup label="Online" members={online} selfId={profile?.id} />
         <MemberGroup label="Offline" members={offline} selfId={profile?.id} />
       </div>
@@ -114,6 +154,38 @@ export function ServerContextPanel({ serverId }: { serverId: string }) {
   );
 }
 
+function MemberRow({
+  member,
+  selfId,
+  inVoice,
+}: {
+  member: ServerMember;
+  selfId?: string;
+  inVoice?: boolean;
+}) {
+  return (
+    <div className="md-server-member" data-self={member.userId === selfId}>
+      <Avatar
+        name={member.displayName}
+        color={member.avatarColor}
+        size={26}
+        presence={member.presence}
+      />
+      <div className="md-server-member__body">
+        <span className="md-server-member__name">
+          {member.displayName}
+          {member.role === 'owner' ? <Crown size={11} aria-label="Server owner" /> : null}
+        </span>
+        <span className="md-server-member__status">
+          {member.role === 'owner' ? 'Owner' : 'Member'}
+          <Hash size={10} aria-hidden="true" />
+          {inVoice ? 'In voice' : member.presence === 'offline' ? 'Offline' : member.presence}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function MemberGroup({
   label,
   members,
@@ -130,27 +202,7 @@ function MemberGroup({
         {label} — {members.length}
       </p>
       {members.map((member) => (
-        <div key={member.userId} className="md-server-member" data-self={member.userId === selfId}>
-          <Avatar
-            name={member.displayName}
-            color={member.avatarColor}
-            size={26}
-            presence={member.presence}
-          />
-          <div className="md-server-member__body">
-            <span className="md-server-member__name">
-              {member.displayName}
-              {member.role === 'owner' ? (
-                <Crown size={11} aria-label="Server owner" />
-              ) : null}
-            </span>
-            <span className="md-server-member__status">
-              {member.role === 'owner' ? 'Owner' : 'Member'}
-              <Hash size={10} aria-hidden="true" />
-              {member.presence === 'offline' ? 'Offline' : member.presence}
-            </span>
-          </div>
-        </div>
+        <MemberRow key={member.userId} member={member} selfId={selfId} />
       ))}
     </section>
   );

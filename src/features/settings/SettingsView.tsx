@@ -20,7 +20,7 @@ import { useSignaling } from '@/state/signaling';
 import { useUi } from '@/state/ui';
 import { useVoice } from '@/state/voice';
 import { listAudioOutputs, voiceEngine } from '@/lib/voice';
-import { Avatar, Button, Field, Switch, Slider } from '@/components/ui';
+import { Avatar, Button, Field, Kbd, Switch, Slider } from '@/components/ui';
 import { AVATAR_COLORS, vars, type ServerMode } from '@/lib/model';
 import { DISPLAY_NAME_PLACEHOLDER, USERNAME_PLACEHOLDER } from '@/lib/profileText';
 import { resolutionLabel } from '@/lib/format';
@@ -978,6 +978,25 @@ function StreamingSection() {
         video connection to each viewer. Audio stays on its own connection, so
         streaming never interrupts voice.
       </div>
+
+      <Group title="Remote control safety">
+        <Row
+          title="Emergency stop"
+          hint="Stops all remote input at once, from any screen. The host and the controller both see it."
+        >
+          <span className="md-keycaps" aria-label="Control Alt F12">
+            <Kbd>Ctrl</Kbd>
+            <Kbd>Alt</Kbd>
+            <Kbd>F12</Kbd>
+          </span>
+        </Row>
+        <Row
+          title="Control is off by default"
+          hint="The host arms one window, approves every request and can revoke the grant at any time. Only one person controls at a time."
+        >
+          <span className="md-value">Host approval</span>
+        </Row>
+      </Group>
 
       <Group title="Streaming defaults">
         <Row title="Quality preset" hint="Auto adapts bitrate and resolution to the network.">
