@@ -226,23 +226,3 @@ export function CameraGrid({
     </div>
   );
 }
-
-export function SessionIdle({ name, joined }: { name: string; joined: boolean }) {
-  return (
-    <div className="md-sessionidle">
-      <span className="md-sessionidle__icon">
-        <Headphones size={22} />
-      </span>
-      <div>
-        <p className="md-sessionidle__title">
-          {joined ? `${name} is ready` : 'Voice is not connected'}
-        </p>
-        <p className="md-sessionidle__text">
-          {joined
-            ? 'Share a window or display from the session stage. Voice stays on while you move around Meldrift. Camera stays off until you turn it on.'
-            : 'Join voice to talk with everyone here. Nothing connects automatically, and your camera stays off.'}
-        </p>
-      </div>
-    </div>
-  );
-}

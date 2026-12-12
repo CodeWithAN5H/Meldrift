@@ -106,15 +106,24 @@
 
 .md-session__stage {
   min-height: 0;
+  animation: md-stage-in 220ms var(--ease-out) both;
+}
+
+/* A share appears rather than snapping the chat downward. */
+@keyframes md-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .md-session__stage .md-stage {
   height: clamp(208px, 34vh, 400px);
   border-radius: 0;
-}
-
-.md-session__stage .md-sessionidle {
-  height: clamp(160px, 25vh, 260px);
 }
 
 .md-session__stage[data-camera-mode="stage"] .md-stage {
@@ -483,42 +492,6 @@
   color: var(--accent-bright);
 }
 
-.md-sessionidle {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 140px;
-  padding: 18px 14px;
-  background: var(--surface-sunken);
-}
-
-.md-sessionidle__icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  flex: none;
-  border: 1px solid var(--line-accent);
-  border-radius: var(--r-lg);
-  color: var(--accent);
-  background: var(--accent-wash);
-}
-
-.md-sessionidle__title {
-  margin: 0;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.md-sessionidle__text {
-  max-width: 540px;
-  margin: 3px 0 0;
-  font-size: var(--fs-xs);
-  line-height: 1.5;
-  color: var(--text-tertiary);
-}
-
 /* ---- Full controls ------------------------------------------------------ */
 
 .md-sessionctl {
@@ -561,6 +534,18 @@
   color: var(--accent-bright);
   border-color: var(--line-accent);
   background: var(--accent-wash);
+}
+
+/* A live share is the one control that should read as active at a glance. */
+.md-sessionctl__round[data-live="true"] {
+  color: var(--status-live);
+  border-color: color-mix(in srgb, var(--status-live) 42%, transparent);
+  background: var(--status-live-wash);
+}
+
+.md-sessionctl__round[data-live="true"]:hover {
+  color: var(--status-live);
+  border-color: color-mix(in srgb, var(--status-live) 62%, transparent);
 }
 
 .md-sessionctl__round:disabled,

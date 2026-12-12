@@ -8,6 +8,8 @@ import {
   MicOff,
   PhoneOff,
   Play,
+  ScreenShare,
+  ScreenShareOff,
   ShieldCheck,
   Video,
   VideoOff,
@@ -18,6 +20,7 @@ import { useControlRoom } from '@/state/controlRoom';
 import { useNetwork } from '@/state/network';
 import { useStreamRoom } from '@/state/streamRoom';
 import { useVoiceRoom } from '@/state/voiceRoom';
+import { useUi } from '@/state/ui';
 import { useWorkspace } from '@/state/workspace';
 import type { SessionScope } from '@/lib/session/route';
 
@@ -32,13 +35,17 @@ export function SessionControlBar({
   scopeName,
   kind,
   online,
+  mayShare = true,
 }: {
   scopeId: string;
   scopeName: string;
   kind: SessionScope;
   online: boolean;
+  /** False for a room where this person is not the host. */
+  mayShare?: boolean;
 }) {
   const profile = useWorkspace((state) => state.profile);
+  const openModal = useUi((state) => state.openModal);
   const accountId = useNetwork((state) => state.user?.id);
   // Local rooms have no server account, but the local profile is still the
   // identity that started the stream. Without this fallback the host sees
@@ -71,6 +78,11 @@ export function SessionControlBar({
 
   const streamSession = useStreamRoom((state) => state.session);
   const streamRoomId = useStreamRoom((state) => state.roomId);
+  const sharingHere = useStreamRoom((state) => state.hosting && state.roomId === scopeId);
+  const shareStarting = useStreamRoom(
+    (state) => state.hostPhase === 'starting' && state.roomId === scopeId,
+  );
+  const stopHosting = useStreamRoom((state) => state.stopHosting);
   const controlSession = useControlRoom((state) => state.session);
   const controlLocal = useControlRoom((state) => state.local);
   const requestControl = useControlRoom((state) => state.request);
@@ -183,6 +195,41 @@ export function SessionControlBar({
           <Video size={15} />
         ) : (
           <VideoOff size={15} />
+        )}
+      </button>
+
+      <button
+        type="button"
+        className="md-sessionctl__round"
+        data-live={sharingHere}
+        aria-label={sharingHere ? 'Stop sharing your screen' : 'Share your screen'}
+        aria-pressed={sharingHere}
+        aria-busy={shareStarting}
+        disabled={!online || shareStarting || (!sharingHere && (Boolean(streamSession) || !mayShare))}
+        title={
+          sharingHere
+            ? 'Stop sharing your screen'
+            : shareStarting
+              ? 'Opening the Windows picker…'
+              : !mayShare
+                ? 'Only the room host can share a screen'
+                : streamSession
+                  ? 'Someone is already sharing in this room'
+                  : online
+                    ? 'Share a window or your entire screen'
+                    : 'Reconnect to your server to share'
+        }
+        onClick={() => {
+          if (sharingHere) stopHosting();
+          else openModal('stream', { roomId: scopeId, mode: 'window' });
+        }}
+      >
+        {shareStarting ? (
+          <Loader2 size={15} className="md-spin" />
+        ) : sharingHere ? (
+          <ScreenShareOff size={15} />
+        ) : (
+          <ScreenShare size={15} />
         )}
       </button>
 

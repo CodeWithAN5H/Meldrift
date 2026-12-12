@@ -46,14 +46,19 @@ Home screen, Messages or Settings.
 
 The surfaces use the existing Obsidian Quiet tokens: near-black panels, a single
 ice-blue accent, muted status colours, 1px rules, compact mono labels and no
-purple or neon. Room and Group use a stage-first card with the voice roster and a
-bottom action bar. Server Voice uses participant tiles and a channel detail rail
-without a stage. Controls meet a 30px compact target inside the session and a
-28px target in the floating dock; the full session is usable down to 940×620.
+purple or neon. Room and Group show the voice roster and a bottom action bar;
+the media stage exists only while someone is sharing (or a camera is on), so an
+idle room has no empty media box. Screen sharing starts from the round share
+button beside microphone, deafen and camera; that button opens the host setup,
+where a window or a whole display is chosen before the Windows picker opens.
+Server Voice uses participant tiles and a channel detail rail. Controls meet a
+30px compact target inside the session and a 28px target in the floating dock;
+the full session is usable down to 940×620.
 
 Camera is a distinct plane in the same visual language. Room and Group show a
-camera grid above the stage when nobody is sharing; with a live stream they show
-a compact camera strip below the stage so the screenshare keeps the large area.
+camera grid in the stage area when nobody is sharing (that grid is the only
+reason the area exists then); with a live stream they show a compact camera
+strip below the stage so the screenshare keeps the large area.
 Server Voice renders camera tiles in its participant grid. Tiles are labelled
 “Camera”, never “LIVE”, and the local camera starts off after every join or
 reconnect. Camera tiles use `object-fit: cover` and honest fallback text

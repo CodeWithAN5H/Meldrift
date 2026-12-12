@@ -70,12 +70,13 @@ export interface ChromeVisibilityInput {
 export const CHROME_IDLE_MS = 2600;
 
 /**
- * In fullscreen the chrome hides so it never permanently covers the game; it
- * returns on pointer movement or while something needs attention. Outside
- * fullscreen the chrome is always visible, because the stage is small anyway.
+ * The stage chrome is unobtrusive: it fades away once the pointer rests or
+ * leaves the stage, and comes back on movement. It stays while something needs
+ * attention (starting, reconnecting, errored), so a hidden label never hides a
+ * real problem. `fullscreen` no longer changes the rule; a windowed stage is
+ * just as quiet.
  */
 export function shouldShowChrome(input: ChromeVisibilityInput): boolean {
-  if (!input.fullscreen) return true;
   if (input.pinned) return true;
   if (!input.pointerInside) return false;
   return input.idleMs < CHROME_IDLE_MS;

@@ -76,9 +76,12 @@ describe('escape policy', () => {
 });
 
 describe('stage chrome visibility', () => {
-  it('always shows chrome outside fullscreen', () => {
+  it('hides chrome in a windowed stage too once the pointer rests', () => {
     expect(
-      shouldShowChrome({ fullscreen: false, pointerInside: false, idleMs: 60_000, pinned: false }),
+      shouldShowChrome({ fullscreen: false, pointerInside: true, idleMs: 60_000, pinned: false }),
+    ).toBe(false);
+    expect(
+      shouldShowChrome({ fullscreen: false, pointerInside: true, idleMs: 10, pinned: false }),
     ).toBe(true);
   });
 
@@ -102,6 +105,9 @@ describe('stage chrome visibility', () => {
     ).toBe(true);
     expect(
       shouldShowChrome({ fullscreen: true, pointerInside: false, idleMs: 0, pinned: false }),
+    ).toBe(false);
+    expect(
+      shouldShowChrome({ fullscreen: false, pointerInside: false, idleMs: 0, pinned: false }),
     ).toBe(false);
   });
 });

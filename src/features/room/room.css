@@ -1015,17 +1015,27 @@
   object-fit: contain;
 }
 
-/* Chrome never permanently covers the game while fullscreen. */
+/* Chrome never permanently covers the picture. It fades out when the pointer
+   rests or leaves, and each edge slides toward the side it sits on. */
 .md-stage__chrome,
-.md-stage__foot {
-  transition: opacity 180ms ease, transform 180ms ease;
+.md-stage__foot,
+.md-stream__overlay--top {
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 }
 
 .md-stage[data-chrome="hidden"] .md-stage__chrome,
-.md-stage[data-chrome="hidden"] .md-stage__foot {
+.md-stage[data-chrome="hidden"] .md-stage__foot,
+.md-stage[data-chrome="hidden"] .md-stream__overlay--top {
   opacity: 0;
   pointer-events: none;
-  transform: translateY(6px);
+}
+
+.md-stage[data-chrome="hidden"] .md-stage__chrome {
+  transform: translateY(-8px);
+}
+
+.md-stage[data-chrome="hidden"] .md-stage__foot {
+  transform: translateY(8px);
 }
 
 .md-stage[data-fullscreen="true"] .md-stage__foot,

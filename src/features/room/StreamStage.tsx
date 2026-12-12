@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Eye,
-  Gamepad2,
   Loader2,
   Maximize2,
   Minimize2,
@@ -10,7 +9,6 @@ import {
   MonitorUp,
   Radio,
   Square,
-  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -262,18 +260,15 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
 
-  // Chrome may cover the game only briefly in fullscreen. It returns on pointer
-  // movement and stays while something is starting or has failed.
+  // The stage chrome fades after a short idle period, in a window and in
+  // fullscreen alike, and returns on pointer movement. Pinning keeps it up
+  // while something is starting or has failed.
   useEffect(() => {
-    if (!fullscreen) {
-      setChromeIdleMs(0);
-      return;
-    }
     const timer = window.setInterval(() => {
       setChromeIdleMs(performance.now() - lastActivity.current);
     }, 400);
     return () => window.clearInterval(timer);
-  }, [fullscreen]);
+  }, []);
 
   const noteActivity = useCallback(() => {
     lastActivity.current = performance.now();
@@ -590,75 +585,41 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
     );
   }
 
-  const owner = scope.canHost;
+  // Nothing to show: no stream, no paused share. The surface itself is not
+  // rendered, so a room with nobody sharing has no empty media box at all.
   const sharePaused = Boolean(pausedShare && pausedShare.roomId === scope.id);
+  if (!sharePaused) return null;
+
   return (
-    <div className="md-stage">
-      {chrome}
+    <div className="md-stage" {...stageProps}>
+      <div className="md-stage__chrome">
+        <span className="md-stage__badge" data-live="false">
+          <span className="md-stage__badge-dot" />
+          Sharing paused
+        </span>
+      </div>
       <div className="md-stage__center">
         <span className="md-stage__icon">
-          <Gamepad2 size={24} />
+          <MonitorUp size={22} />
         </span>
-        <h2 className="md-stage__title">
-          {sharePaused
-            ? 'Screen sharing paused'
-            : owner
-              ? `Share your screen with ${scope.name}`
-              : 'No one is streaming yet'}
-        </h2>
+        <h2 className="md-stage__title">Screen sharing paused</h2>
         <p className="md-stage__text">
-          {sharePaused
-            ? 'Windows was locked, so capture and viewer connections stopped. Nothing restarts until you choose Resume sharing.'
-            : owner
-              ? 'Pick a game window or an entire display. Windows shows the real window list; nothing is captured until you choose a source.'
-              : 'When someone starts sharing, it appears here. You can watch without leaving voice.'}
+          Windows was locked, so capture and viewer connections stopped. Nothing restarts until you
+          choose Resume sharing.
         </p>
-        {sharePaused ? (
-          <div className="md-stream__startrow">
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<MonitorUp size={14} />}
-              disabled={!online}
-              title={online ? 'Start a fresh share' : 'Reconnect to your server first'}
-              onClick={() => void resumePausedShare()}
-            >
-              Resume sharing
-            </Button>
-          </div>
-        ) : null}
-        {owner && !sharePaused ? (
-          <div className="md-stream__startrow">
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<MonitorUp size={14} />}
-              disabled={!online}
-              title={online ? 'Share one window' : 'Sign in to share'}
-              onClick={() => openSetup('window')}
-            >
-              Share game window
-            </Button>
-            <Button
-              size="sm"
-              icon={<Monitor size={14} />}
-              disabled={!online}
-              title="Shares the whole display and can include the host's system audio"
-              onClick={() => openSetup('desktop')}
-            >
-              Share entire display
-            </Button>
-          </div>
-        ) : null}
+        <div className="md-stream__startrow">
+          <Button
+            variant="primary"
+            size="sm"
+            icon={<MonitorUp size={14} />}
+            disabled={!online}
+            title={online ? 'Start a fresh share' : 'Reconnect to your server first'}
+            onClick={() => void resumePausedShare()}
+          >
+            Resume sharing
+          </Button>
+        </div>
         {notice ? <p className="md-hint">{notice}</p> : null}
-        {error && !hosting && !watching ? (
-          <p className="md-note md-note--error">{error}</p>
-        ) : null}
-      </div>
-      <div className="md-stage__foot">
-        <span className="md-stage__hint">
-          <Users size={12} /> Up to {STREAM_VIEWER_LIMIT} viewers · P2P video per viewer
-        </span>
       </div>
     </div>
   );

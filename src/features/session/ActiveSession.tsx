@@ -2,13 +2,7 @@ import { Eye, Headphones, Loader2, MonitorUp, Radio, Video } from 'lucide-react'
 import { useStreamRoom } from '@/state/streamRoom';
 import { useVoiceRoom } from '@/state/voiceRoom';
 import { StreamStage } from '@/features/room/StreamStage';
-import {
-  CameraGrid,
-  SessionAvatarStack,
-  SessionIdle,
-  VoiceTile,
-  useSessionPeople,
-} from './SessionParts';
+import { CameraGrid, SessionAvatarStack, VoiceTile, useSessionPeople } from './SessionParts';
 import { SessionControlBar } from './SessionControls';
 import './session.css';
 
@@ -43,6 +37,10 @@ export function ActiveSession({
   const people = useSessionPeople(scope.id, scope.hostId);
   const cameras = people.filter((person) => person.camera);
   const canHost = kind === 'room' ? scope.canHost : inVoice;
+  const pausedHere = useStreamRoom((state) => state.pausedShare?.roomId === scope.id);
+  // No stage until there is something on it. An empty media box only pushed the
+  // chat down and told people nothing; the share button sits with the controls.
+  const showStage = live || pausedHere || cameras.length > 0;
 
   const stateLabel = live
     ? hosting
@@ -106,25 +104,26 @@ export function ActiveSession({
         </span>
       </header>
 
-      <div
-        className="md-session__stage"
-        data-camera-mode={cameras.length > 0 ? (live ? 'strip' : 'stage') : 'none'}
-      >
-        {cameras.length > 0 && !live ? <CameraGrid people={cameras} /> : null}
-        {inVoice || live ? (
-          <StreamStage
-            scope={{
-              id: scope.id,
-              name: scope.name,
-              inviteCode: scope.inviteCode,
-              canHost,
-            }}
-            online={online}
-          />
-        ) : (
-          <SessionIdle name={scope.name} joined={false} />
-        )}
-      </div>
+      {showStage ? (
+        <div
+          className="md-session__stage"
+          data-camera-mode={cameras.length > 0 ? (live ? 'strip' : 'stage') : 'none'}
+        >
+          {live || pausedHere ? (
+            <StreamStage
+              scope={{
+                id: scope.id,
+                name: scope.name,
+                inviteCode: scope.inviteCode,
+                canHost,
+              }}
+              online={online}
+            />
+          ) : (
+            <CameraGrid people={cameras} />
+          )}
+        </div>
+      ) : null}
 
       {live && cameras.length > 0 ? (
         <CameraGrid people={cameras} variant="strip" />
@@ -142,7 +141,7 @@ export function ActiveSession({
           ) : null}
           {canHost && !live ? (
             <span className="md-session__watchhint">
-              <MonitorUp size={12} /> Share a window from the stage above
+              <MonitorUp size={12} /> Share a window or display from the controls below
             </span>
           ) : null}
         </div>
@@ -153,6 +152,7 @@ export function ActiveSession({
         scopeName={scope.name}
         kind={kind}
         online={online}
+        mayShare={canHost}
       />
       {voiceStatus === 'reconnecting' ? (
         <p className="md-session__notice" role="status">

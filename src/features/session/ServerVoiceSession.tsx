@@ -37,6 +37,7 @@ export function ServerVoiceSession({
   const enterStreamRoom = useStreamRoom((state) => state.enterRoom);
   const enterControlRoom = useControlRoom((state) => state.enterRoom);
   const live = Boolean(streamSession);
+  const pausedHere = useStreamRoom((state) => state.pausedShare?.roomId === channelId);
 
   useEffect(() => {
     const stream = useStreamRoom.getState();
@@ -88,7 +89,7 @@ export function ServerVoiceSession({
 
       <div className="md-voice-session__body">
         <div className="md-voice-session__main">
-          {inVoice || live ? (
+          {live || pausedHere ? (
             <div className="md-voice-session__stage">
               <StreamStage
                 scope={{
@@ -165,6 +166,7 @@ export function ServerVoiceSession({
           scopeName={channelName}
           kind="server"
           online={online}
+          mayShare={inVoice}
         />
       </footer>
     </section>
