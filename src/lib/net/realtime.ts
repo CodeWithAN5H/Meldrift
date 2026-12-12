@@ -19,6 +19,8 @@ export interface RealtimeHandlers {
 const HEARTBEAT_MS = 25_000;
 const SILENCE_LIMIT_MS = 70_000;
 const ACK_TIMEOUT_MS = 15_000;
+/** How long a failed send keeps its clientId for a manual retry. */
+const RESEND_WINDOW_MS = 2 * 60_000;
 const BACKOFF_MS = [800, 1_600, 3_200, 6_400, 12_000, 20_000];
 
 interface PendingSend {
@@ -35,6 +37,8 @@ export class RealtimeConnection {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private lastSeen = 0;
   private pending = new Map<string, PendingSend>();
+  /** The last send the server never confirmed, reused when the same draft is retried. */
+  private unconfirmed: { key: string; clientId: string; at: number } | null = null;
 
   constructor(
     private readonly url: string,
@@ -82,16 +86,40 @@ export class RealtimeConnection {
    * the UI never shows an unconfirmed message as delivered.
    */
   sendMessage(scopeType: MessageScope, scopeId: string, body: string): Promise<MessageView> {
-    const clientId = crypto.randomUUID();
+    // Retrying the same draft after an unconfirmed send reuses its clientId, so
+    // a message the server stored before the acknowledgement was lost is not
+    // posted a second time.
+    const key = `${scopeType}\u0000${scopeId}\u0000${body}`;
+    const retry = this.unconfirmed?.key === key && Date.now() - this.unconfirmed.at < RESEND_WINDOW_MS;
+    const clientId = retry && this.unconfirmed ? this.unconfirmed.clientId : crypto.randomUUID();
+    const remember = () => {
+      this.unconfirmed = { key, clientId, at: Date.now() };
+    };
     const sent = this.send({ t: 'message.send', clientId, scopeType, scopeId, body });
-    if (!sent) return Promise.reject(new Error('Not connected to the server'));
+    if (!sent) {
+      // Never reached the server: a retry may safely use a fresh id, but
+      // keeping the old one is harmless and covers an earlier lost ack.
+      if (!retry) this.unconfirmed = null;
+      return Promise.reject(new Error('Not connected to the server'));
+    }
 
     return new Promise<MessageView>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(clientId);
+        remember();
         reject(new Error('The server did not confirm the message'));
       }, ACK_TIMEOUT_MS);
-      this.pending.set(clientId, { resolve, reject, timer });
+      this.pending.set(clientId, {
+        resolve: (view) => {
+          if (this.unconfirmed?.clientId === clientId) this.unconfirmed = null;
+          resolve(view);
+        },
+        reject: (error) => {
+          remember();
+          reject(error);
+        },
+        timer,
+      });
     });
   }
 

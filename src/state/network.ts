@@ -302,6 +302,11 @@ function stopSessionProbe(): void {
 }
 
 async function expireSession(): Promise<void> {
+  // Same teardown as signing out: live media and control must stop, and the
+  // server's rooms and friends must not stay on screen backed by the local DB.
+  useVoiceRoom.getState().leave();
+  useStreamRoom.getState().reset();
+  useControlRoom.getState().reset();
   stopSocket();
   clearInternal();
   useNotifications.getState().clear();
@@ -319,6 +324,7 @@ async function expireSession(): Promise<void> {
   } catch {
     // Nothing else to clear.
   }
+  await useWorkspace.getState().init();
 }
 
 function clearInternal(): void {
@@ -408,8 +414,29 @@ async function establish(serverUrl: string, authToken: string, hintUser?: Public
   }
 }
 
+let socketWasReady = false;
+let resyncing = false;
+
+async function resyncAfterReconnect(): Promise<void> {
+  if (resyncing || !token || !activeServer) return;
+  resyncing = true;
+  const server = activeServer;
+  const authToken = token;
+  try {
+    const data = await signalingApi.bootstrap(server, authToken);
+    // Signed out or switched server while the request was in flight.
+    if (token !== authToken || activeServer !== server) return;
+    applyBootstrap(data);
+  } catch {
+    // The next reconnect tries again; the session probe handles expiry.
+  } finally {
+    resyncing = false;
+  }
+}
+
 function connectSocket(serverUrl: string, authToken: string): void {
   stopSocket();
+  socketWasReady = false;
   socket = new RealtimeConnection(websocketUrl(serverUrl, authToken), {
     onStatus: (status: SocketStatus) => {
       const mapped: NetworkStatus =
@@ -439,13 +466,25 @@ function handleEvent(event: ServerEvent): void {
     case 'ready': {
       useNetwork.setState({ status: 'online', error: null, presence: event.presence });
       useWorkspace.getState().applyPresence(event.presence);
+      // The server only delivers live events to connected sockets. After a
+      // reconnect, reload everything so messages, requests, deletions and
+      // member changes from the gap appear (open chats reload too).
+      if (socketWasReady) void resyncAfterReconnect();
+      socketWasReady = true;
       return;
     }
     case 'message.new': {
       const isDm = event.message.scopeType === 'dm';
       const isChannel = event.message.scopeType === 'channel';
       const isGroup = event.message.scopeType === 'group';
-      const scopeId = isDm ? peersByConversation.get(event.message.scopeId) : event.message.scopeId;
+      let scopeId = isDm ? peersByConversation.get(event.message.scopeId) : event.message.scopeId;
+      if (!scopeId && isDm && event.message.authorId !== useNetwork.getState().user?.id) {
+        // The first message of a brand-new conversation: the author is the
+        // peer. Without this the very first DM was silently dropped.
+        scopeId = event.message.authorId;
+        conversations.set(scopeId, event.message.scopeId);
+        peersByConversation.set(event.message.scopeId, scopeId);
+      }
       if (!scopeId) return;
       useWorkspace.getState().appendRemoteMessage(toMessage(event.message, scopeId));
       if (isChannel) {
@@ -458,9 +497,18 @@ function handleEvent(event: ServerEvent): void {
       return;
     }
     case 'presence.update': {
-      useNetwork.setState((state) => ({
-        presence: { ...state.presence, [event.userId]: event.presence },
-      }));
+      useNetwork.setState((state) => {
+        // Room member lists carry their own presence; keep them live too.
+        let members = state.members;
+        for (const [roomId, list] of Object.entries(state.members)) {
+          if (!list.some((member) => member.userId === event.userId)) continue;
+          if (members === state.members) members = { ...state.members };
+          members[roomId] = list.map((member) =>
+            member.userId === event.userId ? { ...member, presence: event.presence } : member,
+          );
+        }
+        return { presence: { ...state.presence, [event.userId]: event.presence }, members };
+      });
       useWorkspace.getState().applyPresence({ [event.userId]: event.presence });
       return;
     }
@@ -535,9 +583,17 @@ function handleEvent(event: ServerEvent): void {
       return;
     }
     case 'server.deleted': {
+      // Only a call in one of this server's channels ends; a call in an
+      // unrelated room or server must keep going.
+      const channelIds = new Set(
+        useWorkspace
+          .getState()
+          .servers.find((server) => server.id === event.serverId)
+          ?.channels.map((channel) => channel.id) ?? [],
+      );
       useWorkspace.getState().removeRemoteServer(event.serverId);
       const voice = useVoiceRoom.getState();
-      if (voice.roomId) voice.leave('The server was deleted.');
+      if (voice.roomId && channelIds.has(voice.roomId)) voice.leave('The server was deleted.');
       const view = useUi.getState().view;
       if (view.kind === 'server' && view.serverId === event.serverId) {
         useUi.getState().navigate({ kind: 'home' });
@@ -601,6 +657,17 @@ function handleEvent(event: ServerEvent): void {
       useNetwork.setState((state) => ({
         requests: state.requests.filter((request) => request.userId !== event.friend.userId),
         presence: { ...state.presence, [event.friend.userId]: event.friend.presence },
+      }));
+      return;
+    }
+    case 'friend.removed': {
+      const conversationId = conversations.get(event.userId);
+      if (conversationId) peersByConversation.delete(conversationId);
+      conversations.delete(event.userId);
+      useWorkspace.getState().removeRemoteFriend(event.userId);
+      useNotifications.getState().removeRequest(event.userId);
+      useNetwork.setState((state) => ({
+        requests: state.requests.filter((request) => request.userId !== event.userId),
       }));
       return;
     }

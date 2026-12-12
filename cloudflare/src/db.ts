@@ -720,7 +720,12 @@ export async function presenceAudience(db: D1Database, userId: string): Promise<
     .prepare(
       `SELECT DISTINCT id FROM (
          SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS id
-           FROM friend_links WHERE user_a = ?1 OR user_b = ?1
+           FROM friend_links WHERE (user_a = ?1 OR user_b = ?1) AND status = 'accepted'
+         UNION
+         SELECT other.user_id AS id
+           FROM group_members mine
+           JOIN group_members other ON other.group_id = mine.group_id
+           WHERE mine.user_id = ?1
          UNION
          SELECT other.user_id AS id
            FROM room_members mine

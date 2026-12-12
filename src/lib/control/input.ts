@@ -19,6 +19,9 @@ export const INPUT_MAX_MOVES = 8;
 export const INPUT_MAX_BUTTONS = 12;
 export const INPUT_MAX_DELTA = 4_000;
 export const INPUT_MAX_WHEEL = 6_000;
+/** Absolute pointer positions run 0..INPUT_MAX_POSITION on each axis. */
+export const INPUT_MAX_POSITION = 65_535;
+export const INPUT_MAX_NOTICE = 240;
 export const INPUT_MAX_MESSAGE_BYTES = 4_096;
 export const INPUT_MAX_BUFFERED_BYTES = 64_000;
 export const INPUT_FRAMES_PER_SECOND = 600;
@@ -52,12 +55,20 @@ export interface InputFrame {
   moves: Array<{ dx: number; dy: number }>;
   buttons: WireButton[];
   wheel: number;
+  /**
+   * Absolute pointer position on the shared picture (0..65535 per axis),
+   * applied before buttons. Used for entire-screen control and whenever the
+   * mouse is not captured; a captured game mouse sends relative `moves`.
+   */
+  to?: { x: number; y: number };
 }
 
 export type InputMessage =
   | { t: 'hello'; grantId: string; token: string }
   | InputFrame
-  | { t: 'ack'; seq: number };
+  | { t: 'ack'; seq: number }
+  /** Host → controller: why input is not reaching the host's PC. */
+  | { t: 'notice'; text: string };
 
 function isInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value);
@@ -90,6 +101,12 @@ export function parseInputMessage(raw: unknown): InputMessage | null {
   if (message.t === 'ack') {
     if (!isInt(message.seq) || message.seq < 0) return null;
     return { t: 'ack', seq: message.seq };
+  }
+
+  if (message.t === 'notice') {
+    if (typeof message.text !== 'string') return null;
+    const text = message.text.trim().slice(0, INPUT_MAX_NOTICE);
+    return text ? { t: 'notice', text } : null;
   }
 
   if (message.t !== 'input') return null;
@@ -133,7 +150,20 @@ export function parseInputMessage(raw: unknown): InputMessage | null {
   const wheel = message.wheel ?? 0;
   if (!isInt(wheel) || Math.abs(wheel) > INPUT_MAX_WHEEL) return null;
 
-  return { t: 'input', seq: message.seq, sentAt: message.sentAt, keys, moves, buttons, wheel };
+  let to: { x: number; y: number } | undefined;
+  if (message.to !== undefined && message.to !== null) {
+    if (typeof message.to !== 'object') return null;
+    const point = message.to as Record<string, unknown>;
+    if (!isInt(point.x) || !isInt(point.y)) return null;
+    if (point.x < 0 || point.y < 0 || point.x > INPUT_MAX_POSITION || point.y > INPUT_MAX_POSITION) {
+      return null;
+    }
+    to = { x: point.x, y: point.y };
+  }
+
+  const frame: InputFrame = { t: 'input', seq: message.seq, sentAt: message.sentAt, keys, moves, buttons, wheel };
+  if (to) frame.to = to;
+  return frame;
 }
 
 export function encodeInputMessage(message: InputMessage): string {
@@ -158,7 +188,18 @@ export class InputBatcher {
   private movesDy = 0;
   private hasMove = false;
   private wheel = 0;
+  private to: { x: number; y: number } | null = null;
   private seq = 0;
+
+  /**
+   * Absolute pointer position, 0..1 on each axis of the shared picture. The
+   * newest position wins; there is nothing to sum.
+   */
+  setPointer(x: number, y: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const scale = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * INPUT_MAX_POSITION);
+    this.to = { x: scale(x), y: scale(y) };
+  }
 
   addKey(stroke: { scan: number; vk: number; extended: boolean }, down: boolean): void {
     if (this.keys.length >= INPUT_MAX_KEYS) return;
@@ -198,7 +239,8 @@ export class InputBatcher {
       this.keys.length > 0 ||
       this.buttons.length > 0 ||
       this.hasMove ||
-      this.wheel !== 0
+      this.wheel !== 0 ||
+      this.to !== null
     );
   }
 
@@ -215,10 +257,12 @@ export class InputBatcher {
       buttons: this.buttons.splice(0, INPUT_MAX_BUTTONS),
       wheel: this.wheel,
     };
+    if (this.to) frame.to = this.to;
     this.movesDx = 0;
     this.movesDy = 0;
     this.hasMove = false;
     this.wheel = 0;
+    this.to = null;
     return frame;
   }
 
@@ -229,6 +273,7 @@ export class InputBatcher {
     this.movesDy = 0;
     this.hasMove = false;
     this.wheel = 0;
+    this.to = null;
     this.seq = 0;
   }
 }
@@ -392,8 +437,10 @@ function mergeMouseFrames(earlier: InputFrame, later: InputFrame): InputFrame {
   const dy = earlier.moves.reduce((sum, move) => sum + move.dy, 0) +
     later.moves.reduce((sum, move) => sum + move.dy, 0);
   const wheel = clamp(earlier.wheel + later.wheel, INPUT_MAX_WHEEL);
+  const to = later.to ?? earlier.to;
   return {
     ...later,
+    ...(to ? { to } : {}),
     // The newest sequence number wins: an ack for the folded frame covers the
     // movement it absorbed, and the host's monotonic check still advances.
     moves: dx === 0 && dy === 0 ? [] : [{ dx: clamp(dx, INPUT_MAX_DELTA), dy: clamp(dy, INPUT_MAX_DELTA) }],
@@ -476,10 +523,17 @@ export class InjectionPump {
           await this.inject(item.frame);
           item.resolve();
         } catch (error) {
-          this.onError(error instanceof Error ? error.message : 'Remote input failed.');
+          // Tauri rejects with the Rust error string, not an Error.
+          this.onError(
+            error instanceof Error
+              ? error.message
+              : typeof error === 'string' && error
+                ? error
+                : 'Remote input failed.',
+          );
           item.reject(error);
-          for (const pending of this.queue) pending.resolve();
-          this.queue = [];
+          // The frames behind this one are still attempted: dropping them
+          // would lose key-ups and leave a key held down on the host.
         }
       }
     } finally {

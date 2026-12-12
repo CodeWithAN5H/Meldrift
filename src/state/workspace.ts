@@ -112,6 +112,7 @@ interface WorkspaceState {
   appendRemoteMessage: (message: Message) => void;
   warmSearchIndex: () => Promise<void>;
   applyPresence: (presence: Record<string, Presence>) => void;
+  removeRemoteFriend: (id: string) => void;
   upsertFriend: (friend: Friend) => void;
   completeOnboarding: (name: string, color: string) => Promise<void>;
   saveProfile: (patch: Partial<Pick<Profile, 'displayName' | 'handle' | 'bio' | 'avatarColor'>>) => Promise<void>;
@@ -691,6 +692,25 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           presence[member.userId] ? { ...member, presence: presence[member.userId] } : member,
         ),
       })),
+      // Group panels show presence too; without this a member who signed out
+      // stayed "Online" until a restart.
+      groups: state.groups.map((group) => ({
+        ...group,
+        members: group.members.map((member) =>
+          presence[member.userId] ? { ...member, presence: presence[member.userId] } : member,
+        ),
+      })),
+    }));
+  },
+
+  /** The other side ended the friendship (or declined the request). */
+  removeRemoteFriend: (id: string) => {
+    messageSearch.removeScope('dm', id);
+    set((state) => ({
+      friends: state.friends.filter((friend) => friend.id !== id),
+      messages: Object.fromEntries(
+        Object.entries(state.messages).filter(([key]) => key !== scopeKey('dm', id)),
+      ),
     }));
   },
 

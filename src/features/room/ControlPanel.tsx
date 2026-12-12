@@ -17,6 +17,7 @@ import {
 import type { ControlParticipantView, ControlSessionView } from '@shared/protocol';
 import { Avatar, Button, Spinner } from '@/components/ui';
 import { useControlRoom } from '@/state/controlRoom';
+import { isDesktopLabel, isDesktopTarget } from '@/lib/control/desktop';
 import { useNetwork } from '@/state/network';
 import { useStreamRoom } from '@/state/streamRoom';
 import { useUi } from '@/state/ui';
@@ -145,34 +146,64 @@ function HostControl() {
   const emergencyStop = useControlRoom((state) => state.emergencyStop);
   const refreshTargets = useControlRoom((state) => state.refreshTargets);
   const setTargetId = useControlRoom((state) => state.setTargetId);
+  const systemKeys = useControlRoom((state) => state.systemKeys);
+  const setSystemKeys = useControlRoom((state) => state.setSystemKeys);
   const pushToast = useUi((state) => state.pushToast);
+
+  const screens = targets.filter((target) => isDesktopTarget(target));
+  const windows = targets.filter((target) => !isDesktopTarget(target));
+  const screenChosen = isDesktopTarget(targets.find((target) => target.id === targetId));
+  const armedScreen = armed ? isDesktopTarget(armed) : isDesktopLabel(session?.targetLabel);
 
   if (!session?.enabled) {
     return (
       <div className="md-control">
         <p className="md-control__note">
-          <ShieldCheck size={13} /> Off by default. Pick the window you are sharing, then enable
-          control. No key or mouse event reaches this PC until you approve a player.
+          <ShieldCheck size={13} /> Off by default. Choose your entire screen (works like a remote
+          desktop) or one window (for a single game), then enable control. No key or mouse event
+          reaches this PC until you approve a player.
         </p>
         <div className="md-control__targetrow">
           <select
             className="md-select md-select--sm"
-            aria-label="Window to control"
+            aria-label="Screen or window to control"
             value={targetId}
             onChange={(event) => setTargetId(event.target.value)}
           >
-            <option value="">Choose a window…</option>
-            {targets.map((target) => (
-              <option key={target.id} value={target.id}>
-                {target.title} — {target.process}
-                {target.minimized ? ' (minimised)' : ''}
-              </option>
-            ))}
+            <option value="">Choose a screen or window…</option>
+            {screens.length > 0 ? (
+              <optgroup label="Entire screen">
+                {screens.map((target) => (
+                  <option key={target.id} value={target.id}>
+                    {target.title}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+            <optgroup label="One window">
+              {windows.map((target) => (
+                <option key={target.id} value={target.id}>
+                  {target.title} — {target.process}
+                  {target.minimized ? ' (minimised)' : ''}
+                </option>
+              ))}
+            </optgroup>
           </select>
           <Button size="sm" icon={<RefreshCw size={12} />} onClick={() => void refreshTargets()}>
             Refresh
           </Button>
         </div>
+        {screenChosen ? (
+          <label className="md-control__option">
+            <input
+              type="checkbox"
+              checked={systemKeys}
+              onChange={(event) => setSystemKeys(event.target.checked)}
+            />
+            Allow system shortcuts (Alt+Tab, Windows key, Win+D). Meldrift's own window always
+            stays protected, and Ctrl+Alt+F12 stops control at any time.
+          </label>
+        ) : null}
         <div className="md-control__actions">
           <Button
             size="sm"
@@ -198,8 +229,20 @@ function HostControl() {
     <div className="md-control">
       <p className="md-control__note">
         <ShieldCheck size={13} /> On for <strong>{session.targetLabel}</strong>. You stay the host;
-        approving focuses that window and arms it.
+        {armedScreen
+          ? ' the approved player can use your whole screen except Meldrift itself.'
+          : ' approving focuses that window and arms it.'}
       </p>
+      {armedScreen && !session.controller ? (
+        <label className="md-control__option">
+          <input
+            type="checkbox"
+            checked={systemKeys}
+            onChange={(event) => setSystemKeys(event.target.checked)}
+          />
+          Allow system shortcuts (Alt+Tab, Windows key, Win+D) for the next player you approve.
+        </label>
+      ) : null}
 
       <ControlQueue />
 
@@ -235,9 +278,9 @@ function HostControl() {
 
       {armed?.paused ? (
         <p className="md-note md-note--warn">
-          The game lost focus, so Meldrift released every held key, freed the cursor and stopped
-          injecting. Resume brings the game back and continues the same grant. While paused no
-          remote movement or click can reach another application.
+          The game lost focus, so Meldrift released every held key and freed the cursor. The
+          player's next input brings the game back to the front by itself, or press Resume. Input
+          never reaches another application.
         </p>
       ) : null}
       {armed ? (
@@ -286,10 +329,9 @@ function SpectatorControl() {
           {latency !== null ? ` · ${latency} ms input round trip` : ''}
         </p>
         <p className="md-control__note">
-          Esc frees the mouse and Esc again releases control; fullscreen Escape only leaves
-          fullscreen. This number is the input round trip, not the whole picture latency — see
-          Settings → Diagnostics. If the host switches windows, input pauses and your held keys
-          are released.
+          Your mouse and keyboard go to the host; Escape is sent too. Use Release to stop. This
+          number is the input round trip, not the whole picture latency — see Settings →
+          Diagnostics.
         </p>
         <Button size="sm" variant="danger" onClick={() => release()}>
           Release control
@@ -306,8 +348,8 @@ function SpectatorControl() {
           <Hand size={14} /> The host granted you control
         </p>
         <p className="md-control__note">
-          Start controlling when you are ready. Meldrift captures your mouse on click; Esc frees
-          the mouse and Esc again releases control. Nothing is sent until you press Start.
+          Start controlling when you are ready: the stage fills your screen and your mouse and
+          keyboard go to the host. Release stops it. Nothing is sent until you press Start.
         </p>
         <div className="md-control__actions">
           <Button
@@ -355,6 +397,9 @@ function SpectatorControl() {
 
       {local === 'revoked' || local === 'error' ? (
         <p className="md-note md-note--warn">{notice ?? error ?? 'Control ended.'}</p>
+      ) : local === 'idle' && notice ? (
+        // For example: the host did not accept the last request.
+        <p className="md-note md-note--warn">{notice}</p>
       ) : null}
 
       {local !== 'requesting' && !queued ? (

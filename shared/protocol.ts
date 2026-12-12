@@ -235,6 +235,8 @@ export type ServerEvent =
   | { t: 'group.deleted'; groupId: string; name: string; actorId: string }
   | { t: 'friend.update'; friend: FriendView }
   | { t: 'friend.request'; request: FriendRequestView }
+  /** The friendship (or a pending request) with `userId` no longer exists. */
+  | { t: 'friend.removed'; userId: string }
   | { t: 'pong'; ts: number }
   | { t: 'error'; message: string }
   | { t: 'voice.joined'; roomId: string; selfId: string; participants: VoiceParticipantView[] }

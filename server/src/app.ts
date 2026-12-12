@@ -161,6 +161,8 @@ interface AuthedSocket extends ServerWebSocket<SocketData> {}
 
 const MESSAGE_BURST = 12;
 const MESSAGE_WINDOW_MS = 5_000;
+/** How long a clientId is remembered so a resend is not posted twice. */
+const SEND_DEDUPE_MS = 2 * 60_000;
 
 /** Hashed once so a missing user costs the same as a wrong password. */
 const DUMMY_HASH = Bun.password.hash('meldrift-dummy-password', {
@@ -237,6 +239,8 @@ export class SignalingService {
   private readonly allowedOrigins: string[];
   private readonly sessionTtlMs: number;
   private nextSocketId = 1;
+  /** Recently acknowledged sends keyed by `${userId}:${clientId}`, oldest first. */
+  private recentSends = new Map<string, { view: MessageView; at: number }>();
 
   constructor(
     readonly dbPath: string,
@@ -843,14 +847,15 @@ export class SignalingService {
                   WHERE messages.scope_type = 'channel' AND messages.scope_id = channels.id) AS last_message_at,
                 (SELECT COUNT(*) FROM messages
                   WHERE messages.scope_type = 'channel' AND messages.scope_id = channels.id
-                    AND messages.created_at > COALESCE(channel_reads.last_read_at, 0)) AS unread_count
+                    AND messages.created_at > COALESCE(channel_reads.last_read_at, 0)
+                    AND messages.author_id != ?) AS unread_count
          FROM channels
          LEFT JOIN channel_reads
            ON channel_reads.channel_id = channels.id AND channel_reads.user_id = ?
          WHERE channels.server_id = ?
          ORDER BY CASE channels.kind WHEN 'text' THEN 0 ELSE 1 END, channels.position, channels.created_at`,
       )
-      .all(userId, serverId) as Array<
+      .all(userId, userId, serverId) as Array<
       ChannelRow & { last_message_at: number | null; unread_count: number }
     >;
     return rows.map((row) => ({
@@ -1722,7 +1727,11 @@ export class SignalingService {
     const link = this.db.query('SELECT * FROM friend_links WHERE user_a = ? AND user_b = ?').get(a, b) as
       | { status: string; requested_by: string }
       | null;
-    if (!link || link.status !== 'pending') return this.fail('No pending request from that player', 404, origin);
+    // Only the person who received the request may accept it; otherwise a
+    // requester could make anyone their friend without consent.
+    if (!link || link.status !== 'pending' || link.requested_by === user.id) {
+      return this.fail('No pending request from that player', 404, origin);
+    }
 
     this.acceptPair(a, b, requesterId, user.id);
     return this.json({ friend: this.friendViewFor(user.id, requesterId) }, 200, origin);
@@ -1730,7 +1739,12 @@ export class SignalingService {
 
   private removeFriend(friendId: string, user: PublicUser, origin: string | null): Response {
     const [a, b] = orderedPair(user.id, friendId);
-    this.db.query('DELETE FROM friend_links WHERE user_a = ? AND user_b = ?').run(a, b);
+    const removed = this.db.query('DELETE FROM friend_links WHERE user_a = ? AND user_b = ?').run(a, b);
+    if (removed.changes > 0) {
+      // Both sides drop the friend (or the pending request) immediately.
+      this.sendTo(friendId, { t: 'friend.removed', userId: user.id });
+      this.sendTo(user.id, { t: 'friend.removed', userId: friendId });
+    }
     return this.json({ ok: true }, 200, origin);
   }
 
@@ -2942,9 +2956,10 @@ export class SignalingService {
     const friends = this.db
       .query(
         `SELECT CASE WHEN user_a = ? THEN user_b ELSE user_a END AS id
-         FROM friend_links WHERE user_a = ? OR user_b = ?`,
+         FROM friend_links WHERE (user_a = ? OR user_b = ?) AND status = 'accepted'`,
       )
       .all(userId, userId, userId) as Array<{ id: string }>;
+    // A pending request does not reveal presence: only accepted friends do.
     for (const row of friends) ids.add(row.id);
 
     const mates = this.db
@@ -3180,6 +3195,19 @@ export class SignalingService {
       return;
     }
 
+    // A resend after a lost acknowledgement carries the same clientId. Answer
+    // with the stored message instead of posting it a second time.
+    const dedupeKey = `${socket.data.userId}:${String(event.clientId ?? '')}`;
+    for (const [key, entry] of this.recentSends) {
+      if (now - entry.at > SEND_DEDUPE_MS) this.recentSends.delete(key);
+      else break;
+    }
+    const previous = event.clientId ? this.recentSends.get(dedupeKey) : undefined;
+    if (previous) {
+      this.send(socket, { t: 'message.ack', clientId: event.clientId, message: previous.view });
+      return;
+    }
+
     const author = this.db.query('SELECT * FROM users WHERE id = ?').get(socket.data.userId) as UserRow;
     const message: MessageRow = {
       id: crypto.randomUUID(),
@@ -3212,6 +3240,7 @@ export class SignalingService {
     };
 
     this.send(socket, { t: 'message.ack', clientId: event.clientId, message: view });
+    if (event.clientId) this.recentSends.set(dedupeKey, { view, at: now });
 
     const audience =
       event.scopeType === 'room'

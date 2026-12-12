@@ -73,6 +73,18 @@ pub struct ButtonInput {
     pub down: bool,
 }
 
+/// An absolute pointer position on the shared picture, 0..=65535 on each
+/// axis. The host maps it onto the armed monitor (or window client area), so
+/// the controller's pointer lands exactly where they see it on the stream.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbsoluteInput {
+    #[serde(default)]
+    pub x: u32,
+    #[serde(default)]
+    pub y: u32,
+}
+
 /// A small, bounded batch. The controller coalesces mouse movement before it
 /// gets here; the limits stop a malicious client from making one huge call.
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -86,7 +98,18 @@ pub struct InputBatch {
     pub buttons: Vec<ButtonInput>,
     #[serde(default)]
     pub wheel: i32,
+    /// Absolute pointer position, applied before buttons and keys.
+    #[serde(default)]
+    pub to: Option<AbsoluteInput>,
 }
+
+/// Targets with this id prefix are whole monitors ("Entire screen"), not one
+/// window. The suffix is the monitor index from `control_targets`.
+pub const DESKTOP_PREFIX: &str = "desktop:";
+
+/// The process name reported for monitor targets. Real windows always carry
+/// an executable name (`*.exe`), so this can never collide with one.
+pub const DESKTOP_PROCESS: &str = "Desktop";
 
 pub const MAX_KEYS_PER_BATCH: usize = 24;
 pub const MAX_MOVES_PER_BATCH: usize = 64;
@@ -194,8 +217,22 @@ pub fn blocked_chord(
     None
 }
 
+/// Keys refused unless the host allowed system shortcuts for an entire-screen
+/// grant. Window grants never allow them: they would leave the approved window.
+pub fn blocked_key(batch: &InputBatch, system_keys: bool) -> Option<&'static str> {
+    if system_keys {
+        return None;
+    }
+    batch
+        .keys
+        .iter()
+        .any(|key| key.down && BLOCKED_VK.contains(&key.vk))
+        .then_some("That key is blocked for remote control")
+}
+
 /// Pure validation shared by Windows and the non-Windows stub, so the protocol
-/// rules are testable everywhere.
+/// rules are testable everywhere. Which keys are allowed depends on the armed
+/// target, so `blocked_key` and `blocked_chord` are checked where it is known.
 pub fn validate_batch(batch: &InputBatch) -> Result<(), String> {
     if batch.keys.len() > MAX_KEYS_PER_BATCH {
         return Err("Too many key events in one input batch".into());
@@ -215,8 +252,10 @@ pub fn validate_batch(batch: &InputBatch) -> Result<(), String> {
         if key.vk == 0 || key.vk > 0xFF {
             return Err("Unknown virtual key".into());
         }
-        if BLOCKED_VK.contains(&key.vk) {
-            return Err("That key is blocked for remote control".into());
+    }
+    if let Some(to) = batch.to {
+        if to.x > 0xFFFF || to.y > 0xFFFF {
+            return Err("Pointer position is out of range".into());
         }
     }
     for movement in &batch.moves {
@@ -283,15 +322,21 @@ pub fn control_targets() -> Result<Vec<ControlTarget>, String> {
     platform::targets()
 }
 
+/// `system_keys` only matters for an entire-screen target: it lets the
+/// controller use Alt+Tab, the Windows key and similar shortcuts.
 #[tauri::command]
-pub fn control_arm(app: tauri::AppHandle, id: String) -> Result<ArmedTarget, String> {
+pub fn control_arm(
+    app: tauri::AppHandle,
+    id: String,
+    system_keys: Option<bool>,
+) -> Result<ArmedTarget, String> {
     if !crate::session::supported() {
         return Err("Windows session lock detection is unavailable, so remote control cannot be armed.".into());
     }
     if crate::session::is_locked() {
         return Err("Windows is locked. Remote control can be granted after you unlock.".into());
     }
-    platform::arm(&app, &id)
+    platform::arm(&app, &id, system_keys.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -353,6 +398,15 @@ mod platform {
     const MOUSEEVENTF_MIDDLEDOWN: u32 = 0x0020;
     const MOUSEEVENTF_MIDDLEUP: u32 = 0x0040;
     const MOUSEEVENTF_WHEEL: u32 = 0x0800;
+    const MOUSEEVENTF_VIRTUALDESK: u32 = 0x4000;
+    const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
+
+    const SM_XVIRTUALSCREEN: i32 = 76;
+    const SM_YVIRTUALSCREEN: i32 = 77;
+    const SM_CXVIRTUALSCREEN: i32 = 78;
+    const SM_CYVIRTUALSCREEN: i32 = 79;
+    const MONITORINFOF_PRIMARY: u32 = 1;
+    const GA_ROOT: u32 = 2;
 
     const SW_RESTORE: i32 = 9;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -372,6 +426,15 @@ mod platform {
     struct Point {
         x: i32,
         y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct MonitorInfo {
+        size: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
     }
 
     const MOD_ALT: u32 = 0x0001;
@@ -460,10 +523,25 @@ mod platform {
         fn PeekMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32, remove: u32) -> i32;
         fn TranslateMessage(msg: *const Msg) -> i32;
         fn DispatchMessageW(msg: *const Msg) -> isize;
+        fn EnumDisplayMonitors(
+            hdc: isize,
+            clip: *const Rect,
+            callback: Option<unsafe extern "system" fn(isize, isize, *mut Rect, isize) -> i32>,
+            param: isize,
+        ) -> i32;
+        fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
+        fn GetSystemMetrics(index: i32) -> i32;
+        fn GetCursorPos(point: *mut Point) -> i32;
+        fn WindowFromPoint(point: Point) -> Hwnd;
+        fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;
+        fn BringWindowToTop(hwnd: Hwnd) -> i32;
+        fn AttachThreadInput(attach: u32, attach_to: u32, on: i32) -> i32;
     }
 
     #[link(name = "kernel32")]
     extern "system" {
+        fn GetCurrentProcessId() -> u32;
+        fn GetCurrentThreadId() -> u32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         fn QueryFullProcessImageNameW(
             process: isize,
@@ -486,11 +564,28 @@ mod platform {
 
     #[derive(Debug)]
     struct Armed {
+        /// The approved window; 0 for an entire-screen grant.
         hwnd: Hwnd,
         title: String,
         process: String,
         generation: u64,
         paused: bool,
+        /// Set for an entire-screen grant: the monitor's rectangle in virtual
+        /// desktop pixels. Input then follows the host's foreground window,
+        /// like a remote-desktop tool, instead of being tied to one window.
+        desktop: Option<(String, RectBox)>,
+        /// Entire-screen grants only: Alt+Tab, the Windows key and similar
+        /// shortcuts are allowed.
+        system_keys: bool,
+    }
+
+    /// `Rect` without `Debug` noise in `Armed`'s derive.
+    #[derive(Clone, Copy, Debug, Default)]
+    struct RectBox {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
     }
 
     #[derive(Default, Clone)]
@@ -714,13 +809,198 @@ mod platform {
         1
     }
 
+    unsafe extern "system" fn collect_monitor(
+        monitor: isize,
+        _hdc: isize,
+        _rect: *mut Rect,
+        param: isize,
+    ) -> i32 {
+        let list = &mut *(param as *mut Vec<(RectBox, bool)>);
+        let mut info = MonitorInfo {
+            size: std::mem::size_of::<MonitorInfo>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let rect = info.monitor;
+            list.push((
+                RectBox {
+                    left: rect.left,
+                    top: rect.top,
+                    right: rect.right,
+                    bottom: rect.bottom,
+                },
+                info.flags & MONITORINFOF_PRIMARY != 0,
+            ));
+        }
+        1
+    }
+
+    /// Every monitor, primary first. The index is the target id suffix.
+    fn monitors() -> Vec<(RectBox, bool)> {
+        let mut list: Vec<(RectBox, bool)> = Vec::new();
+        unsafe {
+            EnumDisplayMonitors(
+                0,
+                std::ptr::null(),
+                Some(collect_monitor),
+                &mut list as *mut Vec<(RectBox, bool)> as isize,
+            );
+        }
+        // Stable order: primary first, then left to right, top to bottom.
+        list.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then(a.0.left.cmp(&b.0.left))
+                .then(a.0.top.cmp(&b.0.top))
+        });
+        list
+    }
+
+    fn monitor_title(index: usize, rect: &RectBox, primary: bool) -> String {
+        format!(
+            "Entire screen {}{} ({}×{})",
+            index + 1,
+            if primary { ", main display" } else { "" },
+            rect.right - rect.left,
+            rect.bottom - rect.top
+        )
+    }
+
     pub fn targets() -> Result<Vec<ControlTarget>, String> {
         let mut list: Vec<ControlTarget> = Vec::new();
         unsafe {
             EnumWindows(Some(collect), &mut list as *mut Vec<ControlTarget> as isize);
         }
         list.sort_by(|a, b| a.process.to_lowercase().cmp(&b.process.to_lowercase()).then(a.title.cmp(&b.title)));
-        Ok(list)
+        // Whole monitors come first: like a remote-desktop tool, they let the
+        // controller use every application, not just one window.
+        let mut screens: Vec<ControlTarget> = monitors()
+            .iter()
+            .enumerate()
+            .map(|(index, (rect, primary))| ControlTarget {
+                id: format!("{}{}", super::DESKTOP_PREFIX, index),
+                title: monitor_title(index, rect, *primary),
+                process: super::DESKTOP_PROCESS.to_string(),
+                minimized: false,
+            })
+            .collect();
+        screens.append(&mut list);
+        Ok(screens)
+    }
+
+    /// The top-level window under a screen point belongs to Meldrift itself.
+    /// A controller must never operate the host's Meldrift: it could approve
+    /// other players, change settings or read private messages.
+    fn own_window_at(point: Point) -> bool {
+        unsafe {
+            let hit = WindowFromPoint(point);
+            if hit == 0 {
+                return false;
+            }
+            let root = GetAncestor(hit, GA_ROOT);
+            is_own_window(if root == 0 { hit } else { root })
+        }
+    }
+
+    fn is_own_window(hwnd: Hwnd) -> bool {
+        unsafe {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            pid != 0 && pid == GetCurrentProcessId()
+        }
+    }
+
+    /// Maps a 0..=65535 position on the shared picture to screen pixels.
+    fn to_screen(rect: &RectBox, x: u32, y: u32) -> Point {
+        let width = (rect.right - rect.left).max(1) as i64;
+        let height = (rect.bottom - rect.top).max(1) as i64;
+        Point {
+            x: rect.left + ((x.min(0xFFFF) as i64 * (width - 1)) / 0xFFFF) as i32,
+            y: rect.top + ((y.min(0xFFFF) as i64 * (height - 1)) / 0xFFFF) as i32,
+        }
+    }
+
+    /// An absolute `SendInput` move to a screen pixel, normalised over the
+    /// whole virtual desktop so every monitor is reachable.
+    fn absolute_move(point: Point) -> Input {
+        let (vx, vy, vw, vh) = unsafe {
+            (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN).max(2),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN).max(2),
+            )
+        };
+        let nx = (((point.x - vx) as i64 * 0xFFFF) / (vw as i64 - 1)).clamp(0, 0xFFFF) as i32;
+        let ny = (((point.y - vy) as i64 * 0xFFFF) / (vh as i64 - 1)).clamp(0, 0xFFFF) as i32;
+        mouse_input(
+            nx,
+            ny,
+            0,
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+        )
+    }
+
+    /// The client area of a window in screen pixels.
+    fn client_rect(hwnd: Hwnd) -> Option<RectBox> {
+        unsafe {
+            let mut client = Rect::default();
+            if GetClientRect(hwnd, &mut client) == 0 {
+                return None;
+            }
+            let mut top_left = Point { x: client.left, y: client.top };
+            let mut bottom_right = Point { x: client.right, y: client.bottom };
+            if ClientToScreen(hwnd, &mut top_left) == 0 || ClientToScreen(hwnd, &mut bottom_right) == 0 {
+                return None;
+            }
+            if bottom_right.x <= top_left.x || bottom_right.y <= top_left.y {
+                return None;
+            }
+            Some(RectBox {
+                left: top_left.x,
+                top: top_left.y,
+                right: bottom_right.x,
+                bottom: bottom_right.y,
+            })
+        }
+    }
+
+    /// Brings the approved window to the front. Windows refuses a plain
+    /// `SetForegroundWindow` from a background process, so the call is made
+    /// while attached to the current foreground thread's input queue, the
+    /// documented way an application hands focus to a window it owns a grant
+    /// for. Returns true once the window really is in front.
+    fn bring_to_front(hwnd: Hwnd) -> bool {
+        if foreground_is(hwnd) {
+            return true;
+        }
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            let foreground = GetForegroundWindow();
+            let mut pid = 0u32;
+            let their_thread = if foreground != 0 {
+                GetWindowThreadProcessId(foreground, &mut pid)
+            } else {
+                0
+            };
+            let our_thread = GetCurrentThreadId();
+            let attached = their_thread != 0
+                && their_thread != our_thread
+                && AttachThreadInput(our_thread, their_thread, 1) != 0;
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            if attached {
+                AttachThreadInput(our_thread, their_thread, 0);
+            }
+        }
+        for _ in 0..8 {
+            if foreground_is(hwnd) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        foreground_is(hwnd)
     }
 
     fn foreground_is(hwnd: Hwnd) -> bool {
@@ -805,7 +1085,10 @@ mod platform {
         Ok(())
     }
 
-    pub fn arm(app: &tauri::AppHandle, id: &str) -> Result<ArmedTarget, String> {
+    pub fn arm(app: &tauri::AppHandle, id: &str, system_keys: bool) -> Result<ArmedTarget, String> {
+        if let Some(index) = id.trim().strip_prefix(super::DESKTOP_PREFIX) {
+            return arm_desktop(index, system_keys, true);
+        }
         let target = arm_window(id, true)?;
         let hwnd: Hwnd = target
             .id
@@ -820,6 +1103,53 @@ mod platform {
         };
         watch(app.clone(), hwnd, generation);
         Ok(target)
+    }
+
+    /// Arms a whole monitor. Nothing is focused and the cursor is not
+    /// confined: the controller works the host's desktop like a remote-desktop
+    /// tool. Meldrift's own windows stay protected (see `inject`), Windows lock
+    /// still revokes, and Ctrl+Alt+F12 still stops everything.
+    fn arm_desktop(index: &str, system_keys: bool, require_session: bool) -> Result<ArmedTarget, String> {
+        let index: usize = index
+            .parse()
+            .map_err(|_| "That screen is not available.".to_string())?;
+        let list = monitors();
+        let (rect, primary) = list
+            .get(index)
+            .copied()
+            .ok_or_else(|| "That screen is no longer connected.".to_string())?;
+        let id = format!("{}{}", super::DESKTOP_PREFIX, index);
+        let title = monitor_title(index, &rect, primary);
+        let mut guard = match state().lock() {
+            Ok(guard) => guard,
+            Err(poison) => poison.into_inner(),
+        };
+        if require_session && (!crate::session::supported() || crate::session::is_locked()) {
+            release_all(&mut guard);
+            return Err("Windows is locked. Remote control can be granted after you unlock.".into());
+        }
+        release_all(&mut guard);
+        retry_stuck(&mut guard);
+        guard.generation += 1;
+        guard.armed = Some(Armed {
+            hwnd: 0,
+            title: title.clone(),
+            process: super::DESKTOP_PROCESS.to_string(),
+            generation: guard.generation,
+            paused: false,
+            desktop: Some((id.clone(), rect)),
+            system_keys,
+        });
+        guard.last_inject = Some(Instant::now());
+        drop(guard);
+        // A window grant may have confined the cursor; a screen grant never does.
+        unclip_cursor();
+        Ok(ArmedTarget {
+            id,
+            title,
+            process: super::DESKTOP_PROCESS.to_string(),
+            paused: false,
+        })
     }
 
     /// Arms without the Tauri watchdog; used by the native verification test.
@@ -838,14 +1168,7 @@ mod platform {
             if title.trim().is_empty() || is_cloaked(hwnd) {
                 return Err("That window cannot be focused. Pick another window.".into());
             }
-            if IsIconic(hwnd) != 0 {
-                ShowWindow(hwnd, SW_RESTORE);
-            }
-            if !foreground_is(hwnd) {
-                SetForegroundWindow(hwnd);
-                std::thread::sleep(Duration::from_millis(150));
-            }
-            if !foreground_is(hwnd) {
+            if !bring_to_front(hwnd) {
                 return Err(
                     "Windows did not let Meldrift focus that window. Click the game first, then arm it again."
                         .into(),
@@ -882,6 +1205,8 @@ mod platform {
                     process: process.clone(),
                     generation: guard.generation,
                     paused: false,
+                    desktop: None,
+                    system_keys: false,
                 });
                 // Arming itself is activity: the idle unclip timer starts here,
                 // not before, so the cursor is not freed between arm and the
@@ -905,11 +1230,18 @@ mod platform {
             Err(poison) => poison.into_inner(),
         };
         guard.armed.as_ref().map(|armed| ArmedTarget {
-            id: armed.hwnd.to_string(),
+            id: armed_id(armed),
             title: armed.title.clone(),
             process: armed.process.clone(),
             paused: armed.paused,
         })
+    }
+
+    fn armed_id(armed: &Armed) -> String {
+        match &armed.desktop {
+            Some((id, _)) => id.clone(),
+            None => armed.hwnd.to_string(),
+        }
     }
 
     /// Losing focus pauses injection and releases held keys. Closing or
@@ -1025,11 +1357,21 @@ mod platform {
 
     pub fn resume() -> Result<ArmedTarget, String> {
         let hwnd = {
-            let guard = match state().lock() {
+            let mut guard = match state().lock() {
                 Ok(guard) => guard,
                 Err(poison) => poison.into_inner(),
             };
-            match &guard.armed {
+            match guard.armed.as_mut() {
+                // A screen grant has no window to bring back; it never pauses.
+                Some(armed) if armed.desktop.is_some() => {
+                    armed.paused = false;
+                    return Ok(ArmedTarget {
+                        id: armed_id(armed),
+                        title: armed.title.clone(),
+                        process: armed.process.clone(),
+                        paused: false,
+                    });
+                }
                 Some(armed) => armed.hwnd,
                 None => return Err("No control target is armed.".into()),
             }
@@ -1037,13 +1379,7 @@ mod platform {
         if unsafe { IsWindow(hwnd) == 0 || IsIconic(hwnd) != 0 } {
             return Err("The game window is no longer available.".into());
         }
-        if !foreground_is(hwnd) {
-            unsafe {
-                SetForegroundWindow(hwnd);
-            }
-            std::thread::sleep(Duration::from_millis(150));
-        }
-        if !foreground_is(hwnd) {
+        if !bring_to_front(hwnd) {
             return Err(
                 "Windows did not let Meldrift focus the game. Click the game, then resume."
                     .into(),
@@ -1223,23 +1559,87 @@ mod platform {
         guard.generation += 1;
     }
 
-    pub fn inject(batch: &InputBatch) -> Result<(), String> {
-        if !foreground_is_armed() {
-            // Checked before locking so a focus change in the tiny window
-            // between check and SendInput is still caught by the watchdog.
-            return Err("The game window is not focused, so input was not sent.".into());
+    /// Emitted when a window grant comes back to the front by itself, so the
+    /// host's UI and the room stop showing "paused".
+    fn emit_resumed() {
+        if let Ok(slot) = app_handle().lock() {
+            if let Some(app) = slot.as_ref() {
+                emit(app, "control://resumed", "The game is back in front; input resumed.");
+            }
         }
+    }
+
+    /// A window grant whose window lost focus is brought back to the front by
+    /// the controller's next input, instead of staying paused until the host
+    /// clicks Resume. Input still only ever goes to the approved window: if
+    /// Windows will not hand it focus, nothing is sent.
+    fn refocus_window_grant() -> Result<(), String> {
+        let (hwnd, generation, paused) = {
+            let guard = match state().lock() {
+                Ok(guard) => guard,
+                Err(poison) => poison.into_inner(),
+            };
+            match &guard.armed {
+                Some(armed) if armed.desktop.is_none() => (armed.hwnd, armed.generation, armed.paused),
+                _ => return Ok(()),
+            }
+        };
+        if !paused && foreground_is(hwnd) {
+            return Ok(());
+        }
+        if unsafe { IsWindow(hwnd) == 0 } {
+            return Err("The game window closed.".into());
+        }
+        if !bring_to_front(hwnd) {
+            return Err(
+                "The shared window is behind another window on the host's PC and Windows would not bring it forward. The host needs to click it once."
+                    .into(),
+            );
+        }
+        let resumed = {
+            let mut guard = match state().lock() {
+                Ok(guard) => guard,
+                Err(poison) => poison.into_inner(),
+            };
+            match guard.armed.as_mut() {
+                Some(armed) if armed.generation == generation => {
+                    let was_paused = armed.paused;
+                    armed.paused = false;
+                    was_paused
+                }
+                _ => return Err("No control target is armed.".into()),
+            }
+        };
+        clip_cursor_to(hwnd);
+        if resumed {
+            emit_resumed();
+        }
+        Ok(())
+    }
+
+    pub fn inject(batch: &InputBatch) -> Result<(), String> {
+        refocus_window_grant()?;
 
         let mut guard = match state().lock() {
             Ok(guard) => guard,
             Err(poison) => poison.into_inner(),
         };
-        let hwnd = match &guard.armed {
-            Some(armed) if !armed.paused => armed.hwnd,
+        let (hwnd, desktop, system_keys) = match &guard.armed {
+            Some(armed) if armed.desktop.is_some() => (
+                0,
+                armed.desktop.as_ref().map(|(_, rect)| *rect),
+                armed.system_keys,
+            ),
+            Some(armed) if !armed.paused => (armed.hwnd, None, false),
             Some(_) => return Err("Remote input is paused until the host resumes.".into()),
             None => return Err("No control target is armed.".into()),
         };
-        check_target(hwnd)?;
+        if let Some(reason) = super::blocked_key(batch, system_keys) {
+            return Err(reason.to_string());
+        }
+        if desktop.is_none() {
+            check_target(hwnd)?;
+        }
         // Chord checks are stateful: Alt may have gone down in an earlier batch.
         let alt_held = guard
             .held
@@ -1256,12 +1656,16 @@ mod platform {
             .keys
             .values()
             .any(|(vk, _)| matches!(*vk, 0x10 | 0xA0 | 0xA1));
-        if let Some(reason) = super::blocked_chord(batch, alt_held, ctrl_held, shift_held) {
-            return Err(reason.to_string());
+        // Entire-screen grants may use system shortcuts when the host allowed
+        // them; window grants never may, since they would leave the window.
+        if !system_keys {
+            if let Some(reason) = super::blocked_chord(batch, alt_held, ctrl_held, shift_held) {
+                return Err(reason.to_string());
+            }
         }
-        // Another application can clear the clip at any time; re-asserting it is
-        // cheap and keeps remote movement inside the approved window.
-        if !cursor_is_clipped() {
+        if desktop.is_none() && !cursor_is_clipped() {
+            // Another application can clear the clip at any time; re-asserting
+            // it is cheap and keeps remote movement inside the approved window.
             clip_cursor_to(hwnd);
         }
 
@@ -1274,7 +1678,21 @@ mod platform {
         let mut released_keys: Vec<u16> = Vec::new();
         let mut pressed_buttons: Vec<u8> = Vec::new();
         let mut released_buttons: Vec<u8> = Vec::new();
+        let mut protected = false;
 
+        // Where the pointer will be once this batch's movement is applied.
+        let mut pointer: Option<Point> = None;
+        if let Some(to) = batch.to {
+            let area = match desktop {
+                Some(rect) => Some(rect),
+                None => client_rect(hwnd),
+            };
+            if let Some(area) = area {
+                let point = to_screen(&area, to.x, to.y);
+                inputs.push(absolute_move(point));
+                pointer = Some(point);
+            }
+        }
         for movement in &batch.moves {
             if movement.dx != 0 || movement.dy != 0 {
                 inputs.push(mouse_input(
@@ -1283,9 +1701,26 @@ mod platform {
                     0,
                     MOUSEEVENTF_MOVE,
                 ));
+                pointer = None;
             }
         }
+        // On an entire-screen grant the controller may click anywhere except
+        // the host's own Meldrift window.
+        let presses_blocked = desktop.is_some()
+            && batch.buttons.iter().any(|button| button.down)
+            && {
+                let point = pointer.unwrap_or_else(|| {
+                    let mut current = Point::default();
+                    unsafe { GetCursorPos(&mut current) };
+                    current
+                });
+                own_window_at(point)
+            };
         for button in &batch.buttons {
+            if button.down && presses_blocked {
+                protected = true;
+                continue;
+            }
             let flags = match (button.button, button.down) {
                 (1, true) => MOUSEEVENTF_LEFTDOWN,
                 (1, false) => MOUSEEVENTF_LEFTUP,
@@ -1310,7 +1745,16 @@ mod platform {
                 MOUSEEVENTF_WHEEL,
             ));
         }
+        // Typing goes to the foreground window; on a screen grant that must
+        // not be the host's Meldrift. Releases always go through.
+        let keys_blocked = desktop.is_some()
+            && batch.keys.iter().any(|key| key.down)
+            && is_own_window(unsafe { GetForegroundWindow() });
         for key in &batch.keys {
+            if key.down && keys_blocked {
+                protected = true;
+                continue;
+            }
             inputs.push(key_input(
                 key.scan as u16,
                 key.vk as u16,
@@ -1338,19 +1782,14 @@ mod platform {
             guard.held.buttons.remove(&button);
         }
         guard.last_inject = Some(Instant::now());
+        if protected {
+            return Err(PROTECTED_WINDOW.into());
+        }
         Ok(())
     }
 
-    fn foreground_is_armed() -> bool {
-        let guard = match state().lock() {
-            Ok(guard) => guard,
-            Err(poison) => poison.into_inner(),
-        };
-        match &guard.armed {
-            Some(armed) => foreground_is(armed.hwnd),
-            None => false,
-        }
-    }
+    const PROTECTED_WINDOW: &str =
+        "The host's Meldrift window is protected: remote clicks and typing cannot reach it.";
 
     #[cfg(test)]
     mod tests {
@@ -1433,6 +1872,8 @@ mod platform {
                 process: "game.exe".into(),
                 generation: 1,
                 paused: false,
+                desktop: None,
+                system_keys: false,
             });
             state.generation = 1;
             state.held.keys.insert(0x11, (0x57, false));
@@ -1692,7 +2133,7 @@ Add-Content -Path $LogPath -Value "ready layout=$([System.Windows.Forms.InputLan
 
 #[cfg(test)]
 mod rule_tests {
-    use super::{blocked_chord, validate_batch, InputBatch, KeyInput};
+    use super::{blocked_chord, blocked_key, validate_batch, InputBatch, KeyInput};
 
     /// The blocklist lives here, not in the renderer, so these rules hold even
     /// when the client is modified. They run on every platform.
@@ -1705,14 +2146,36 @@ mod rule_tests {
             down,
         };
 
-        // Windows-key shortcuts, F11/F12 and PrintScreen never reach SendInput.
+        // On a window grant, Windows-key shortcuts, F11/F12 and PrintScreen
+        // never reach SendInput. An entire-screen grant with system shortcuts
+        // allowed lets them through, like a remote-desktop tool. A key-up is
+        // never blocked, so nothing can stay held.
         for vk in [0x5Bu32, 0x5C, 0x7A, 0x7B, 0x2C] {
             let batch = InputBatch {
                 keys: vec![key(vk, true)],
                 ..Default::default()
             };
-            assert!(validate_batch(&batch).is_err(), "vk {vk:#x} must be blocked");
+            assert!(validate_batch(&batch).is_ok());
+            assert!(blocked_key(&batch, false).is_some(), "vk {vk:#x} must be blocked");
+            assert!(blocked_key(&batch, true).is_none(), "vk {vk:#x} allowed with system keys");
+            let release = InputBatch {
+                keys: vec![key(vk, false)],
+                ..Default::default()
+            };
+            assert!(blocked_key(&release, false).is_none());
         }
+
+        // Absolute pointer positions are bounded.
+        let outside = InputBatch {
+            to: Some(super::AbsoluteInput { x: 70_000, y: 10 }),
+            ..Default::default()
+        };
+        assert!(validate_batch(&outside).is_err());
+        let inside = InputBatch {
+            to: Some(super::AbsoluteInput { x: 65_535, y: 0 }),
+            ..Default::default()
+        };
+        assert!(validate_batch(&inside).is_ok());
 
         // One batch: Alt down then Tab down.
         let alt_tab = InputBatch {
@@ -1778,7 +2241,7 @@ mod platform {
         Err("Remote control is Windows-only in this build.".into())
     }
 
-    pub fn arm(_app: &tauri::AppHandle, _id: &str) -> Result<ArmedTarget, String> {
+    pub fn arm(_app: &tauri::AppHandle, _id: &str, _system_keys: bool) -> Result<ArmedTarget, String> {
         Err("Remote control is Windows-only in this build.".into())
     }
 

@@ -60,7 +60,6 @@ const MESSAGE_BURST = 12;
 const MESSAGE_WINDOW_MS = 5_000;
 
 export class SessionHub implements DurableObject {
-  private socketSeq = 1;
   private recent = {
     message: new Map<number, number[]>(),
     voice: new Map<number, number[]>(),
@@ -121,7 +120,11 @@ export class SessionHub implements DurableObject {
       userId: user.id,
       displayName: user.displayName,
       avatarColor: user.avatarColor,
-      socketId: this.socketSeq++,
+      // Random, not a counter: this object hibernates between pings and a
+      // counter restarts at 1, handing a new socket the id of one still
+      // attached. The room keys voice, stream and control by (userId,
+      // socketId), so the old socket's close tore down the new session.
+      socketId: randomSocketId(),
       presence: 'online',
     };
     server.serializeAttachment(attachment);
@@ -511,4 +514,10 @@ export class SessionHub implements DurableObject {
       // A socket that died mid-send is cleaned up by the close handler.
     }
   }
+}
+
+/** A socket id that stays unique across hibernation (safe-integer range). */
+function randomSocketId(): number {
+  const words = crypto.getRandomValues(new Uint32Array(2));
+  return (words[0] & 0x1fffff) * 0x100000000 + words[1] + 1;
 }

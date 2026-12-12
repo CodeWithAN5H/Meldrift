@@ -130,6 +130,12 @@ export const CONTROL_KEY_MAP: Readonly<Record<string, KeyStroke>> = {
   Insert: key(0x52, 0x2d, true),
   Delete: key(0x53, 0x2e, true),
   ContextMenu: key(0x5d, 0x5d, true),
+  // The Windows keys only reach the host on an entire-screen grant whose host
+  // allowed system shortcuts; the host PC refuses them otherwise.
+  MetaLeft: key(0x5b, 0x5b, true),
+  MetaRight: key(0x5c, 0x5c, true),
+  OSLeft: key(0x5b, 0x5b, true),
+  OSRight: key(0x5c, 0x5c, true),
 };
 
 /** Keys that would escape the game or reach the host's shell. */

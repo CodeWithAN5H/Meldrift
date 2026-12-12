@@ -25,12 +25,32 @@ export interface ArmedTarget {
   paused: boolean;
 }
 
+/** Native ids of whole-monitor targets ("Entire screen"). */
+export const DESKTOP_TARGET_PREFIX = 'desktop:';
+/** The process name the native layer reports for whole-monitor targets. */
+export const DESKTOP_TARGET_PROCESS = 'Desktop';
+
+export function isDesktopTarget(target: Pick<ControlTarget, 'id'> | null | undefined): boolean {
+  return Boolean(target?.id.startsWith(DESKTOP_TARGET_PREFIX));
+}
+
+/**
+ * Whether a grant's label names a whole monitor. Labels are "title · process";
+ * real windows always carry an executable name, so the "Desktop" process can
+ * only be a monitor target.
+ */
+export function isDesktopLabel(label: string | null | undefined): boolean {
+  return Boolean(label?.endsWith(` · ${DESKTOP_TARGET_PROCESS}`));
+}
+
 export const controlDesktop = {
   available: (): boolean => isTauri(),
 
   targets: (): Promise<ControlTarget[]> => invoke<ControlTarget[]>('control_targets'),
 
-  arm: (id: string): Promise<ArmedTarget> => invoke<ArmedTarget>('control_arm', { id }),
+  /** `systemKeys` lets an entire-screen controller use Alt+Tab and the Windows key. */
+  arm: (id: string, systemKeys = false): Promise<ArmedTarget> =>
+    invoke<ArmedTarget>('control_arm', { id, systemKeys }),
 
   resume: (): Promise<ArmedTarget> => invoke<ArmedTarget>('control_resume'),
 
@@ -45,11 +65,15 @@ export const controlDesktop = {
         moves: frame.moves,
         buttons: frame.buttons,
         wheel: frame.wheel,
+        to: frame.to ?? null,
       },
     }),
 
   onPaused: (handler: (reason: string) => void): Promise<UnlistenFn> =>
     listen<string>('control://paused', (event) => handler(event.payload)),
+
+  onResumed: (handler: (reason: string) => void): Promise<UnlistenFn> =>
+    listen<string>('control://resumed', (event) => handler(event.payload)),
 
   onInvalidated: (handler: (reason: string) => void): Promise<UnlistenFn> =>
     listen<string>('control://invalidated', (event) => handler(event.payload)),

@@ -1138,7 +1138,8 @@ async function acceptFriendRoute(
 
   const [a, b] = orderedPair(user.id, requesterId);
   const link = await friendship(env.DB, a, b);
-  if (!link || link.status !== 'pending') {
+  // Only the person who received the request may accept it.
+  if (!link || link.status !== 'pending' || link.requested_by === user.id) {
     return fail('No pending request from that player', 404, origin, 'not_found');
   }
   await acceptFriendPair(env.DB, a, b);
@@ -1158,6 +1159,10 @@ async function removeFriendRoute(
   if (!friendId) return fail('Missing user', 400, origin, 'invalid_input');
   const [a, b] = orderedPair(user.id, friendId);
   await removeFriend(env.DB, a, b);
+  // Both sides drop the friend (or pending request) at once. A failed
+  // notification must not turn a completed removal into an error.
+  await notify(env, friendId, { t: 'friend.removed', userId: user.id }).catch(() => undefined);
+  await notify(env, user.id, { t: 'friend.removed', userId: friendId }).catch(() => undefined);
   return json({ ok: true }, 200, origin);
 }
 

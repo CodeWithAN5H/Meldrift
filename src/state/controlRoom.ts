@@ -20,7 +20,13 @@ import {
 import { diagnostics } from '@/lib/diagnostics';
 import { useStreamRoom } from '@/state/streamRoom';
 import { ControlControllerSession, ControlHostSession } from '@/lib/control/session';
-import { controlDesktop, type ArmedTarget, type ControlTarget } from '@/lib/control/desktop';
+import {
+  controlDesktop,
+  isDesktopLabel,
+  isDesktopTarget,
+  type ArmedTarget,
+  type ControlTarget,
+} from '@/lib/control/desktop';
 import { chooseTargetId } from '@/lib/control/targets';
 import { isBlockedCombination, keyStrokeFor } from '@/lib/control/keys';
 
@@ -56,6 +62,12 @@ export interface ControlRoomState {
   armed: ArmedTarget | null;
   targets: ControlTarget[];
   targetId: string;
+  /** The target control was enabled for. Compared by id, not by title, so
+   *  a window whose title changes (browser tab, game level) still matches. */
+  enabledTargetId: string | null;
+  /** Host option for entire-screen grants: allow Alt+Tab, Win, Win+D… */
+  systemKeys: boolean;
+  setSystemKeys: (allowed: boolean) => void;
   error: string | null;
   notice: string | null;
   latencyMs: number | null;
@@ -97,7 +109,9 @@ export interface ControlRoomState {
   }) => boolean;
   releaseKey: (code: string) => void;
   moveMouse: (dx: number, dy: number) => void;
-  pressMouse: (button: 0 | 1 | 2, down: boolean) => void;
+  /** Absolute pointer position, 0..1 on each axis of the shared picture. */
+  pointTo: (x: number, y: number) => void;
+  pressMouse: (button: 0 | 1 | 2, down: boolean, at?: { x: number; y: number }) => void;
   scroll: (delta: number) => void;
   handleEvent: (event: ServerEvent) => void;
   onConnection: (status: 'connecting' | 'online' | 'reconnecting' | 'offline') => void;
@@ -123,6 +137,23 @@ function send(event: ClientEvent): boolean {
 
 function targetLabel(target: ControlTarget): string {
   return `${target.title} · ${target.process}`.slice(0, 120);
+}
+
+/**
+ * Whether `target` is what control was enabled for. Ids are compared first: a
+ * window title can change at any time (a browser tab, a game's level name), and
+ * comparing the full label made approval fail for those. After a reload the id
+ * is unknown, so the label's process part is compared instead.
+ */
+function sameEnabledTarget(
+  state: Pick<ControlRoomState, 'enabledTargetId' | 'session'>,
+  target: ControlTarget,
+): boolean {
+  if (state.enabledTargetId) return state.enabledTargetId === target.id;
+  const label = state.session?.targetLabel;
+  if (!label) return true;
+  if (label === targetLabel(target)) return true;
+  return label.endsWith(` · ${target.process}`) && !isDesktopTarget(target);
 }
 
 function iceServers(): RTCIceServer[] {
@@ -158,6 +189,15 @@ function installDesktopListeners(): void {
         });
       }
       useUi.getState().pushToast(reason, 'info');
+    })
+    .then((off) => listeners.push(off));
+  void controlDesktop
+    .onResumed((reason) => {
+      // The controller's input brought the window back to the front.
+      const state = useControlRoom.getState();
+      if (!state.armed) return;
+      useControlRoom.setState({ armed: { ...state.armed, paused: false }, notice: reason });
+      if (state.roomId && state.grant) sendActive(state.roomId, state.grant.grantId, true);
     })
     .then((off) => listeners.push(off));
   void controlDesktop
@@ -198,6 +238,9 @@ function scheduleFlush(): void {
  *  previous controller just before granting the next one; that revoke must not
  *  disarm the window this approval just armed. */
 let approvingFor: string | null = null;
+
+/** When this player last asked for control (see the control.state handler). */
+let requestSentAt = 0;
 
 let lastHostError = '';
 let lastHostErrorAt = 0;
@@ -249,6 +292,8 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   armed: null,
   targets: [],
   targetId: '',
+  enabledTargetId: null,
+  systemKeys: true,
   error: null,
   notice: null,
   latencyMs: null,
@@ -256,6 +301,8 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   inputPaused: false,
   lockSuspended: false,
   busy: false,
+
+  setSystemKeys: (allowed) => set({ systemKeys: allowed }),
 
   suspendForLock: (reason) => {
     const state = get();
@@ -334,6 +381,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       armed: null,
       targets: [],
       targetId: '',
+      enabledTargetId: null,
       error: null,
       notice: null,
       latencyMs: null,
@@ -407,7 +455,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
     }
     const target = state.targets.find((item) => item.id === state.targetId);
     if (!target) {
-      set({ error: 'Choose the window you are granting control of.' });
+      set({ error: 'Choose the screen or window you are granting control of.' });
       return false;
     }
     const roomId = state.roomId;
@@ -423,6 +471,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       set({ error: 'The server connection dropped.' });
       return false;
     }
+    set({ enabledTargetId: target.id });
     return true;
   },
 
@@ -431,7 +480,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
     if (state.roomId) send({ t: 'control.enable', roomId: state.roomId, enabled: false });
     closeHostSession();
     if (state.armed) void controlDesktop.end().catch(() => undefined);
-    set({ armed: null, grant: null, local: 'idle', heldCount: 0, notice: null });
+    set({ armed: null, grant: null, local: 'idle', heldCount: 0, notice: null, enabledTargetId: null });
   },
 
   request: () => {
@@ -440,6 +489,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
     // A new request is fresh consent: it is allowed only after the host has
     // explicitly re-enabled control following an unlock.
     if (!send({ t: 'control.request', roomId: state.roomId })) return;
+    requestSentAt = Date.now();
     set({ local: 'requesting', error: null, notice: null, lockSuspended: false });
   },
 
@@ -460,20 +510,23 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
     }
     const target = state.targets.find((item) => item.id === state.targetId);
     if (!target) {
-      set({ error: 'Choose the window you are granting control of.' });
+      set({ error: 'Choose the screen or window you are granting control of.' });
       return;
     }
-    if (state.session.targetLabel && state.session.targetLabel !== targetLabel(target)) {
+    if (!sameEnabledTarget(state, target)) {
       set({
-        error: 'This window is not the one you enabled control for. Enable control for it first.',
+        error: 'This is not the screen or window you enabled control for. Enable control for it first.',
       });
       return;
     }
     set({ busy: true, error: null });
     try {
-      // Arming focuses the game and verifies it; it happens before approval so
+      // Arming verifies the target (and focuses a window) before approval, so
       // no grant ever exists without a valid Windows target.
-      const armed = await controlDesktop.arm(target.id);
+      const armed = await controlDesktop.arm(
+        target.id,
+        isDesktopTarget(target) && state.systemKeys,
+      );
       if (useSessionLock.getState().blocked) {
         void controlDesktop.end().catch(() => undefined);
         set({ busy: false, armed: null });
@@ -567,6 +620,13 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         set({ error: message, local: 'error', grant: null, latencyMs: null });
         useUi.getState().pushToast(message, 'error');
       },
+      onNotice: (text) => {
+        // The host's PC refused input: say why instead of clicks silently
+        // doing nothing.
+        const changed = get().notice !== text;
+        set({ notice: text });
+        if (changed) useUi.getState().pushToast(text, 'info');
+      },
     });
     await controllerSession.start(state.grant);
   },
@@ -626,7 +686,9 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
 
   pressKey: (input) => {
     if (get().local !== 'active' || get().inputPaused) return false;
-    if (isBlockedCombination(input)) return false;
+    // On an entire-screen grant system shortcuts are the host's call: the host
+    // PC refuses them unless the host allowed them, and says so.
+    if (!isDesktopLabel(get().grant?.targetLabel) && isBlockedCombination(input)) return false;
     const stroke = keyStrokeFor(input.code);
     if (!stroke) return false;
     if (!held.pressKey(input.code, stroke)) return false;
@@ -650,7 +712,13 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
     scheduleFlush();
   },
 
-  pressMouse: (button, down) => {
+  pointTo: (x, y) => {
+    if (get().local !== 'active' || get().inputPaused) return;
+    batcher.setPointer(x, y);
+    scheduleFlush();
+  },
+
+  pressMouse: (button, down, at) => {
     const mapped = button === 0 ? 1 : button === 1 ? 3 : 2;
     if (down) {
       if (get().local !== 'active' || get().inputPaused) return;
@@ -658,6 +726,9 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
     } else if (!held.releaseButton(mapped)) {
       return;
     }
+    // The position travels in the same frame as the click; the host moves
+    // the pointer there before pressing, so the click lands where it was seen.
+    if (at) batcher.setPointer(at.x, at.y);
     batcher.addButton(mapped, down);
     flush();
     set({ heldCount: held.keyCount + held.buttonCount });
@@ -689,6 +760,21 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
           });
         } else if (!isController && state.local === 'granted') {
           set({ local: 'idle', grant: null });
+        } else if (
+          !isController &&
+          state.local === 'requesting' &&
+          !view.queue.some((entry) => entry.userId === self) &&
+          // A state broadcast already in flight when we asked does not list us yet.
+          Date.now() - requestSentAt > 2_000
+        ) {
+          // The host skipped or declined the request, or turned control off.
+          // Without this the button stayed on "Requesting…" forever.
+          set({
+            local: 'idle',
+            notice: view.enabled
+              ? 'The host did not accept your request. You can ask again.'
+              : 'The host turned remote control off.',
+          });
         }
         if (!view.enabled) {
           closeHostSession();

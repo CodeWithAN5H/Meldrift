@@ -705,6 +705,21 @@
   min-width: 0;
 }
 
+.md-control__option {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.md-control__option input {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
 .md-control__actions {
   display: flex;
   flex-wrap: wrap;

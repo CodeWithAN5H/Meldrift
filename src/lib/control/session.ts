@@ -42,6 +42,8 @@ export interface ControllerDeps {
   onClosed: (reason: string) => void;
   onLatency: (ms: number) => void;
   onError: (message: string) => void;
+  /** The host explained why input did not reach its PC. */
+  onNotice?: (text: string) => void;
   createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
 }
 
@@ -137,6 +139,10 @@ export class ControlControllerSession {
     };
     channel.onmessage = (event) => {
       const message = parseInputMessage(event.data);
+      if (message?.t === 'notice') {
+        this.deps.onNotice?.(message.text);
+        return;
+      }
       if (!message || message.t !== 'ack') return;
       const sentAt = this.sent.get(message.seq);
       if (sentAt === undefined) return;
@@ -372,9 +378,15 @@ export class ControlHostSession {
     try {
       await this.deps.onInput(message);
     } catch (error) {
-      this.deps.onError(
-        error instanceof Error ? error.message : 'The host could not apply remote input.',
-      );
+      const text =
+        error instanceof Error
+          ? error.message
+          : typeof error === 'string' && error
+            ? error
+            : 'The host could not apply remote input.';
+      this.deps.onError(text);
+      // The controller would otherwise just see clicks doing nothing.
+      this.notifyController(text);
       return;
     }
     const channel = this.channel;
@@ -384,6 +396,24 @@ export class ControlHostSession {
       } catch {
         // Ack loss only affects the latency display.
       }
+    }
+  }
+
+  private lastNotice = '';
+  private lastNoticeAt = 0;
+
+  /** Tells the controller why input was refused, at most once every 3 s per text. */
+  private notifyController(text: string): void {
+    const now = Date.now();
+    if (text === this.lastNotice && now - this.lastNoticeAt < 3_000) return;
+    const channel = this.channel;
+    if (!channel || channel.readyState !== 'open') return;
+    this.lastNotice = text;
+    this.lastNoticeAt = now;
+    try {
+      channel.send(encodeInputMessage({ t: 'notice', text }));
+    } catch {
+      // A lost notice only affects the controller's explanation.
     }
   }
 

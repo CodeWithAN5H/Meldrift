@@ -1098,11 +1098,9 @@ export class RoomHub implements DurableObject {
     const label = String(event.targetLabel ?? '').trim().slice(0, CONTROL_MAX_TARGET_LABEL) || null;
 
     if (!enabled) {
-      if (live.control) {
-        live.control.enabled = false;
-        await this.dropGrant(live.control, 'The host turned remote control off.');
-        await this.broadcastControl(live.control);
-      }
+      // Ending the session also clears the request queue, so turning control
+      // back on never revives requests made before it was switched off.
+      await this.endControl('The host turned remote control off.');
       await this.persist();
       return;
     }

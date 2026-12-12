@@ -36,6 +36,7 @@ export function RoomView({ roomId }: { roomId: string }) {
   const toggleContext = useUi((state) => state.toggleContext);
   const contextOpen = useUi((state) => state.contextOpen);
   const online = useNetwork((state) => state.status === 'online');
+  const signedIn = useNetwork((state) => state.status !== 'signed-out');
   const serverMembers = useNetwork((state) => state.members[roomId]);
   const messageCount = useWorkspace(
     (state) => state.messages[scopeKey('room', roomId)]?.length ?? 0,
@@ -205,7 +206,9 @@ export function RoomView({ roomId }: { roomId: string }) {
               emptyText={
                 online
                   ? 'Say hello. Messages are delivered to everyone in this room through your server.'
-                  : 'Say hello. Messages are saved on this PC until you sign in.'
+                  : signedIn
+                    ? 'Reconnecting to your server. Messages send once it is back.'
+                    : 'Say hello. Messages are saved on this PC until you sign in.'
               }
             />
           ) : null}
