@@ -1,21 +1,24 @@
-/* Search — anchored under the titlebar, matching the Stage 6 floating panel. */
+/* Search — opens directly under the search field, centred on the window, so the
+   panel never drifts to a corner that has nothing to do with the button. */
 
 .md-searchoverlay__scrim {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  padding: calc(var(--titlebar-h) + 12px) 20px 24px;
   background: var(--surface-scrim);
   animation: md-fade-in var(--dur-fast) var(--ease-out) both;
 }
 
 .md-searchoverlay {
-  position: absolute;
-  top: calc(var(--titlebar-h) + 56px);
-  right: 56px;
+  position: relative;
   display: flex;
   flex-direction: column;
-  width: min(556px, calc(100vw - 44px));
-  max-height: min(600px, calc(100vh - var(--titlebar-h) - 36px));
+  width: min(560px, 100%);
+  max-height: min(600px, calc(100vh - var(--titlebar-h) - 60px));
   border-radius: var(--r-xl);
   background: var(--surface-float);
   border: 1px solid var(--line-strong);
