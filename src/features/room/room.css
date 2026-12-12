@@ -1081,3 +1081,114 @@
 .md-stream__soundgate:hover {
   border-color: var(--line-strong, var(--line));
 }
+
+/* ==========================================================================
+   Obsidian Pulse pass: shareable room chrome
+   ========================================================================== */
+
+.md-room__head {
+  position: relative;
+  padding: 12px 18px;
+  background: linear-gradient(180deg, rgba(46, 230, 197, 0.04), transparent);
+}
+
+.md-room__tile {
+  border-radius: var(--r-lg);
+  box-shadow: var(--inset-top);
+}
+
+.md-room__title {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+}
+
+.md-room__livedot[data-live="true"] {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+.md-room__actions {
+  gap: 6px;
+}
+
+.md-room__code {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: var(--r-xs);
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.09em;
+  color: var(--text-secondary);
+  transition: border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.md-room__code:hover {
+  border-color: var(--line-accent);
+  color: var(--accent-bright);
+}
+
+.md-room__control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  color: var(--accent-secondary-bright);
+  background: var(--accent-secondary-wash);
+  border: 1px solid var(--line-secondary);
+}
+
+.md-room__control[data-tone="active"] {
+  color: var(--accent-bright);
+  background: var(--accent-wash);
+  border-color: var(--line-accent);
+  box-shadow: var(--glow-accent);
+}
+
+.md-room__control[data-tone="waiting"] {
+  color: var(--amber);
+  background: var(--amber-wash);
+  border-color: color-mix(in srgb, var(--amber) 38%, transparent);
+}
+
+/* ---- Stage ------------------------------------------------------------- */
+
+.md-stage {
+  margin: 12px 14px 0;
+  border-radius: var(--r-2xl);
+  border: 1px solid var(--line);
+  box-shadow: var(--inset-top), 0 26px 60px -46px rgba(0, 0, 0, 0.95);
+}
+
+.md-stage__badge {
+  border-radius: var(--r-pill);
+  backdrop-filter: blur(10px);
+  background: var(--overlay-chip);
+}
+
+/* ---- Tabs + panel ------------------------------------------------------ */
+
+.md-room__panel {
+  border-top: 1px solid var(--line-hairline);
+}
+
+.md-room__tabs {
+  padding: 0 18px;
+}
+
+.md-room__tabbody {
+  padding: 0;
+}

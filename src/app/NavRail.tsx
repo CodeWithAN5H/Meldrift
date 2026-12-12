@@ -9,8 +9,8 @@ import {
   Users,
 } from 'lucide-react';
 import { Avatar } from '@/components/ui';
-import { MeldriftMark } from '@/icons/MeldriftMark';
 import { useWorkspace } from '@/state/workspace';
+import { playUiSound } from '@/lib/audio/uiSounds';
 import { useNotifications } from '@/state/notifications';
 import { useUi, type View } from '@/state/ui';
 
@@ -76,10 +76,6 @@ export function NavRail() {
 
   return (
     <div className="md-rail-col">
-      <div className="md-brand">
-        <MeldriftMark size={27} />
-      </div>
-
       <nav className="md-nav" aria-label="Primary navigation">
         {ENTRIES.map((entry) => {
           const active = entry.match.includes(view.kind);
@@ -93,7 +89,10 @@ export function NavRail() {
               aria-label={entry.label}
               aria-current={active ? 'page' : undefined}
               title={entry.label}
-              onClick={() => navigate(entry.view)}
+              onClick={() => {
+                playUiSound('nav');
+                navigate(entry.view);
+              }}
             >
               <span className="md-nav__glyph">
                 <Icon size={18} strokeWidth={1.7} />
@@ -116,7 +115,10 @@ export function NavRail() {
           aria-label="Settings"
           aria-current={settingsActive ? 'page' : undefined}
           title="Settings"
-          onClick={() => navigate({ kind: 'settings' })}
+          onClick={() => {
+            playUiSound('nav');
+            navigate({ kind: 'settings' });
+          }}
         >
           <span className="md-nav__glyph">
             <SettingsIcon size={18} strokeWidth={1.7} />

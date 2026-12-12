@@ -1,17 +1,21 @@
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Minus, Search, Square, Copy, X } from 'lucide-react';
+import { ChevronRight, Minus, Search, Square, Copy, X } from 'lucide-react';
 import { isTauri } from '@/lib/ipc';
-import { useUi } from '@/state/ui';
+import { useUi, type View } from '@/state/ui';
+import { useWorkspace } from '@/state/workspace';
 import { Kbd } from '@/components/ui';
+import { MeldriftMark } from '@/icons/MeldriftMark';
 
 /* Windows chrome: our own drag strip, our own caption buttons. The native
    frame is disabled in tauri.conf.json so the app keeps one continuous
-   graphite surface, matching the permanent design. */
+   obsidian surface, with the mark at the left, a command search in the middle
+   and the caption controls at the right. */
 
 export function TitleBar() {
   const [maximized, setMaximized] = useState(false);
   const setSearchOpen = useUi((state) => state.setSearchOpen);
+  const view = useUi((state) => state.view);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -37,7 +41,11 @@ export function TitleBar() {
 
   return (
     <header className="md-titlebar" data-tauri-drag-region>
-      <div className="md-titlebar__spacer" data-tauri-drag-region />
+      <div className="md-titlebar__left" data-tauri-drag-region>
+        <MeldriftMark size={22} />
+        <span className="md-titlebar__word">Meldrift</span>
+        <Breadcrumb view={view} />
+      </div>
 
       <button
         type="button"
@@ -84,4 +92,44 @@ export function TitleBar() {
       </div>
     </header>
   );
+}
+
+/* A short trail, only inside a live room or a server channel. */
+function Breadcrumb({ view }: { view: View }) {
+  const room = useWorkspace((state) =>
+    view.kind === 'room' ? state.rooms.find((item) => item.id === view.roomId) ?? null : null,
+  );
+  const server = useWorkspace((state) =>
+    view.kind === 'server'
+      ? state.servers.find((item) => item.id === view.serverId) ?? null
+      : null,
+  );
+
+  if (view.kind === 'room' && room) {
+    return (
+      <span className="md-crumb">
+        <ChevronRight size={12} aria-hidden="true" />
+        <span className="md-crumb__leaf">{room.name}</span>
+      </span>
+    );
+  }
+  if (view.kind === 'server' && server) {
+    const channel = server.channels.find((item) => item.id === view.channelId);
+    return (
+      <span className="md-crumb">
+        <ChevronRight size={12} aria-hidden="true" />
+        <span>{server.name}</span>
+        {channel ? (
+          <>
+            <ChevronRight size={12} aria-hidden="true" />
+            <span className="md-crumb__leaf">
+              {channel.kind === 'text' ? '#' : ''}
+              {channel.name}
+            </span>
+          </>
+        ) : null}
+      </span>
+    );
+  }
+  return null;
 }

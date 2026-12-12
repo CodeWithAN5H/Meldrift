@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Copy,
   Gamepad2,
+  Hash,
   PanelRight,
   PanelRightClose,
   ShieldCheck,
@@ -13,7 +14,8 @@ import { scopeKey, useRoom, useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useVoiceRoom } from '@/state/voiceRoom';
 import { useStreamRoom } from '@/state/streamRoom';
-import { useControlRoom } from '@/state/controlRoom';
+import { useControlRoom, type ControlLocal } from '@/state/controlRoom';
+import type { ControlSessionView } from '@shared/protocol';
 import { useUi } from '@/state/ui';
 import { Button, EmptyState, IconButton, Pill } from '@/components/ui';
 import { Menu } from '@/components/Menu';
@@ -49,6 +51,9 @@ export function RoomView({ roomId }: { roomId: string }) {
   const enterControlRoom = useControlRoom((state) => state.enterRoom);
   const controlSession = useControlRoom((state) =>
     state.roomId === roomId ? state.session : null,
+  );
+  const controlLocal = useControlRoom((state) =>
+    state.roomId === roomId ? state.local : 'idle',
   );
   const hostId =
     serverMembers?.find((member) => member.role === 'host')?.userId ??
@@ -135,14 +140,31 @@ export function RoomView({ roomId }: { roomId: string }) {
         </div>
 
         <div className="md-room__actions">
+          <button
+            type="button"
+            className="md-room__code"
+            title="Copy invite code"
+            onClick={() => void copyInvite()}
+          >
+            <Hash size={11} />
+            {room.inviteCode}
+          </button>
+          <ControlBadge
+            session={controlSession}
+            local={controlLocal}
+            selfId={profile?.id ?? null}
+          />
           <IconButton
             label={contextOpen ? 'Hide room details' : 'Show room details'}
             onClick={toggleContext}
           >
             {contextOpen ? <PanelRightClose size={16} /> : <PanelRight size={16} />}
           </IconButton>
-          <Button variant="primary" size="sm" icon={<UserPlus size={14} />} onClick={() => void copyInvite()}>
+          <Button size="sm" icon={<UserPlus size={14} />} onClick={() => void copyInvite()}>
             Invite
+          </Button>
+          <Button size="sm" onClick={() => navigate({ kind: 'rooms' })}>
+            Leave room
           </Button>
           <Menu
             items={[
@@ -220,6 +242,44 @@ export function RoomView({ roomId }: { roomId: string }) {
       </section>
     </div>
   );
+}
+
+/* Truthful handoff badge: it names a real queue state, never a guess. */
+function ControlBadge({
+  session,
+  local,
+  selfId,
+}: {
+  session: ControlSessionView | null;
+  local: ControlLocal;
+  selfId: string | null;
+}) {
+  if (local === 'requesting') {
+    return (
+      <span className="md-room__control" data-tone="waiting">
+        Waiting for host approval
+      </span>
+    );
+  }
+  const controller = session?.controller ?? null;
+  if (controller) {
+    const mine = selfId !== null && controller.userId === selfId;
+    return (
+      <span className="md-room__control" data-tone={session?.controllerActive ? 'active' : 'queued'}>
+        <ShieldCheck size={11} />
+        {mine ? 'You are controlling' : `${controller.displayName} is controlling`}
+      </span>
+    );
+  }
+  if (session?.enabled) {
+    const next = session.queue[0];
+    return (
+      <span className="md-room__control" data-tone="queued">
+        Control ready{next ? ` · next ${next.displayName}` : ''}
+      </span>
+    );
+  }
+  return null;
 }
 
 function RoomInfoTab({ roomId }: { roomId: string }) {

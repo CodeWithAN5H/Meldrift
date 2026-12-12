@@ -142,6 +142,10 @@ export interface Settings {
   voiceTurnCredential: string;
   reduceMotion: boolean;
   compactDensity: boolean;
+  /** Subtle synthesised UI cues; never routed through voice or stream audio. */
+  uiSounds: boolean;
+  /** 0.0 - 1.0. Stored as a percentage integer so it survives sanitising. */
+  uiSoundVolume: number;
   desktopNotifications: boolean;
   /** Pauses in-app toasts; the inbox still records events. */
   dnd: boolean;
@@ -182,14 +186,14 @@ export interface AppInfo {
 export const MAX_MESSAGE_LENGTH = 2000;
 
 export const AVATAR_COLORS = [
-  '#62c7bf',
-  '#e0607e',
-  '#5cc98f',
+  '#2ee6c5',
+  '#7b61ff',
+  '#ff7a96',
+  '#34d399',
   '#5b9bd5',
-  '#e0a96d',
-  '#8fa3b8',
+  '#f5b759',
+  '#9a86ff',
   '#4fb3d9',
-  '#c9486b',
 ] as const;
 
 export function newId(): string {
@@ -239,6 +243,8 @@ export function defaultSettings(): Settings {
     voiceTurnCredential: '',
     reduceMotion: false,
     compactDensity: false,
+    uiSounds: true,
+    uiSoundVolume: 35,
     desktopNotifications: true,
     dnd: false,
     sidebarCollapsed: false,
@@ -294,6 +300,8 @@ export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Set
     voiceTurnCredential: text(raw.voiceTurnCredential, 256, base.voiceTurnCredential),
     reduceMotion: bool(raw.reduceMotion, base.reduceMotion),
     compactDensity: bool(raw.compactDensity, base.compactDensity),
+    uiSounds: bool(raw.uiSounds, base.uiSounds),
+    uiSoundVolume: num(raw.uiSoundVolume, 0, 100, base.uiSoundVolume),
     desktopNotifications: bool(raw.desktopNotifications, base.desktopNotifications),
     dnd: bool(raw.dnd, base.dnd),
     sidebarCollapsed: bool(raw.sidebarCollapsed, base.sidebarCollapsed),

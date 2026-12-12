@@ -1,16 +1,21 @@
 import { useMemo } from 'react';
 import {
   ChevronRight,
+  Gamepad2,
   Hash,
   MessageSquare,
   Phone,
   Plus,
+  Radio,
   UserPlus,
+  Users,
+  Play,
 } from 'lucide-react';
 import { useWorkspace, scopeKey } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useUi } from '@/state/ui';
 import { Avatar, Button, EmptyState } from '@/components/ui';
+import { playUiSound } from '@/lib/audio/uiSounds';
 import { relativeTime } from '@/lib/format';
 import type { Friend, Message, Room } from '@/lib/model';
 import './home.css';
@@ -21,24 +26,45 @@ export function HomeView() {
   const groups = useWorkspace((state) => state.groups);
   const servers = useWorkspace((state) => state.servers);
   const messages = useWorkspace((state) => state.messages);
+  const profile = useWorkspace((state) => state.profile);
   const online = useNetwork((state) => state.status === 'online');
+  const members = useNetwork((state) => state.members);
   const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
   const pushToast = useUi((state) => state.pushToast);
 
-  const visibleFriends = useMemo(
-    () =>
-      friends
-        .filter((friend) => friend.presence === 'online')
-        .sort((a, b) => a.displayName.localeCompare(b.displayName))
-        .slice(0, 4),
+  const onlineFriends = useMemo(
+    () => friends.filter((friend) => friend.presence === 'online'),
     [friends],
   );
 
+  const visibleFriends = useMemo(
+    () =>
+      [...onlineFriends]
+        .sort((a, b) => a.displayName.localeCompare(b.displayName))
+        .slice(0, 4),
+    [onlineFriends],
+  );
+
   const recentRooms = useMemo(
-    () => [...rooms].sort((a, b) => b.lastActiveAt - a.lastActiveAt).slice(0, 4),
+    () => [...rooms].sort((a, b) => b.lastActiveAt - a.lastActiveAt).slice(0, 3),
     [rooms],
   );
+
+  /* The spotlight is a real room: the one with the most people in it right
+     now, else your most recently used room. Nothing live, no LIVE badge. */
+  const spotlight = useMemo(() => {
+    const ranked = [...rooms]
+      .map((room) => ({
+        room,
+        people: online ? members[room.id]?.length ?? 0 : 0,
+      }))
+      .sort(
+        (a, b) =>
+          b.people - a.people || b.room.lastActiveAt - a.room.lastActiveAt,
+      );
+    return ranked[0] ?? null;
+  }, [members, online, rooms]);
 
   const conversations = useMemo(() => {
     return friends
@@ -48,7 +74,7 @@ export function HomeView() {
       })
       .filter((entry): entry is { friend: Friend; latest: Message } => Boolean(entry.latest))
       .sort((a, b) => b.latest.createdAt - a.latest.createdAt)
-      .slice(0, 4);
+      .slice(0, 3);
   }, [friends, messages]);
 
   const activity = useMemo(() => {
@@ -86,266 +112,278 @@ export function HomeView() {
         key,
         name,
         scope: isDm
-          ? 'private message'
+          ? 'Direct message'
           : isGroup
-            ? 'group message'
+            ? 'Group'
             : isChannel
-              ? 'server message'
-              : 'room message',
+              ? 'Channel'
+              : 'Room',
         body: latest.body,
         at: latest.createdAt,
       });
     }
 
-    return entries.sort((a, b) => b.at - a.at).slice(0, 4);
+    return entries.sort((a, b) => b.at - a.at).slice(0, 3);
   }, [friends, groups, messages, rooms, servers]);
+
+  const greeting = profile ? `Welcome back, ${profile.displayName}` : 'Welcome back';
+  const summary = online
+    ? `${onlineFriends.length} ${onlineFriends.length === 1 ? 'friend is' : 'friends are'} online`
+    : 'Local workspace - your data stays on this PC';
+
+  const quick = (event: () => void) => () => {
+    playUiSound('click');
+    event();
+  };
 
   return (
     <div className="md-home">
+      <div className="md-home__ambient" aria-hidden="true" />
+
       <header className="md-home__head">
-        <div>
-          <h1 className="md-home__hi">Welcome back</h1>
-          <p className="md-home__sub">Your gaming space, at a glance.</p>
+        <div className="md-home__intro">
+          <h1 className="md-home__hi">{greeting}</h1>
+          <p className="md-home__sub">{summary}</p>
         </div>
-        <div className="md-home__status" data-online={online}>
+        <span className="md-home__status" data-online={online}>
           <span className="md-home__statusdot" aria-hidden="true" />
           {online ? 'Connected' : 'Local workspace'}
-        </div>
+        </span>
       </header>
 
       <div className="md-home__quick">
-        <QuickButton
-          icon={<UserPlus size={16} />}
-          label="Add friend"
-          onClick={() => openModal('add-friend')}
-        />
-        <QuickButton
-          icon={<Plus size={16} />}
-          label="Create room"
-          onClick={() => openModal('create-room')}
-        />
-        <QuickButton
-          icon={<Hash size={16} />}
-          label="Join room"
-          onClick={() => openModal('join-room')}
-        />
-        <QuickButton
-          icon={<Phone size={16} />}
-          label="Start a call"
-          onClick={() => {
+        <button
+          type="button"
+          className="md-quick md-quick--primary"
+          onClick={quick(() => openModal('create-room'))}
+        >
+          <Plus size={15} />
+          Create room
+        </button>
+        <button type="button" className="md-quick" onClick={quick(() => openModal('join-room'))}>
+          <Hash size={15} />
+          Join with code
+        </button>
+        <button
+          type="button"
+          className="md-quick"
+          onClick={quick(() => {
             navigate({ kind: 'rooms' });
             pushToast('Choose a room to start voice.', 'info');
-          }}
-        />
+          })}
+        >
+          <Phone size={15} />
+          Start voice
+        </button>
+        <button type="button" className="md-quick" onClick={quick(() => openModal('add-friend'))}>
+          <UserPlus size={15} />
+          Add friend
+        </button>
       </div>
 
+      <Spotlight
+        room={spotlight?.room ?? null}
+        people={spotlight?.people ?? 0}
+        onOpen={(room) => {
+          playUiSound('click');
+          navigate({ kind: 'room', roomId: room.id });
+        }}
+        onCreate={() => openModal('create-room')}
+      />
+
       <div className="md-home__grid">
-        <HomeCard
-          title="Friends online"
-          action="See all"
-          onAction={() => navigate({ kind: 'friends' })}
-        >
-          {visibleFriends.length === 0 ? (
-            <HomeEmpty
-              icon={<UserPlus size={19} />}
-              title="No friends yet"
-              actionLabel="Add friend"
-              onAction={() => openModal('add-friend')}
-            />
-          ) : (
-            visibleFriends.map((friend) => (
-              <button
-                key={friend.id}
-                type="button"
-                className="md-homerow"
-                onClick={() => navigate({ kind: 'friends', friendId: friend.id })}
-              >
-                <Avatar name={friend.displayName} size={30} presence={friend.presence} />
-                <span className="md-homerow__body">
-                  <span className="md-homerow__name">{friend.displayName}</span>
-                  <span className="md-homerow__meta md-homerow__meta--truncate">
-                    {friend.note || 'Online'}
-                  </span>
-                </span>
-                {friend.presence === 'online' ? (
-                  <span className="md-homerow__dot" aria-hidden="true" />
-                ) : null}
-              </button>
-            ))
-          )}
-        </HomeCard>
-
-        <HomeCard
-          title="Your rooms"
-          action="All rooms"
-          onAction={() => navigate({ kind: 'rooms' })}
-        >
-          {recentRooms.length === 0 ? (
-            <HomeEmpty
-              icon={<Plus size={19} />}
-              title="No rooms yet"
-              actionLabel="Create"
-              onAction={() => openModal('create-room')}
-            />
-          ) : (
-            recentRooms.map((room) => (
-              <RoomRow
-                key={room.id}
-                room={room}
-                onOpen={() => navigate({ kind: 'room', roomId: room.id })}
+        <section className="md-homecard">
+          <header className="md-homecard__head">
+            <h2 className="md-homecard__title">Friends online</h2>
+            <span className="md-homecard__count">{onlineFriends.length}</span>
+            <button
+              type="button"
+              className="md-homecard__link"
+              onClick={() => navigate({ kind: 'friends' })}
+            >
+              See all <ChevronRight size={12} />
+            </button>
+          </header>
+          <div className="md-homecard__body">
+            {visibleFriends.length === 0 ? (
+              <EmptyState
+                icon={<UserPlus size={19} />}
+                title="No friends online"
+                text={friends.length ? 'Everyone is away right now.' : 'Add a friend to start playing together.'}
+                compact
+                action={
+                  <Button size="sm" onClick={() => openModal('add-friend')}>
+                    Add friend
+                  </Button>
+                }
               />
-            ))
-          )}
-        </HomeCard>
+            ) : (
+              visibleFriends.map((friend) => (
+                <button
+                  key={friend.id}
+                  type="button"
+                  className="md-friendrow"
+                  onClick={() => navigate({ kind: 'friends', friendId: friend.id })}
+                >
+                  <Avatar name={friend.displayName} size={32} presence={friend.presence} />
+                  <span className="md-friendrow__body">
+                    <span className="md-friendrow__name">{friend.displayName}</span>
+                    <span className="md-friendrow__meta md-truncate">
+                      {friend.note || 'Online'}
+                    </span>
+                  </span>
+                  <span className="md-friendrow__actions">
+                    <span className="md-friendrow__icon" aria-hidden="true">
+                      <MessageSquare size={14} />
+                    </span>
+                    <span className="md-friendrow__icon" aria-hidden="true">
+                      <Phone size={14} />
+                    </span>
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </section>
 
-        <HomeCard
-          title="Recent conversations"
-          action="Messages"
-          onAction={() => navigate({ kind: 'messages' })}
-        >
-          {conversations.length === 0 ? (
-            <HomeEmpty
-              icon={<MessageSquare size={19} />}
-              title="No direct messages yet"
-              actionLabel="Open friends"
-              onAction={() => navigate({ kind: 'friends' })}
-            />
-          ) : (
-            conversations.map(({ friend, latest }) => (
-              <button
-                key={friend.id}
-                type="button"
-                className="md-homerow"
-                onClick={() => navigate({ kind: 'messages', friendId: friend.id })}
-              >
-                <Avatar name={friend.displayName} size={30} presence={friend.presence} />
-                <span className="md-homerow__body">
-                  <span className="md-homerow__name">{friend.displayName}</span>
-                  <span className="md-homerow__meta md-homerow__meta--truncate">
-                    {latest.body}
-                  </span>
-                </span>
-                <span className="md-homerow__time">{relativeTime(latest.createdAt)}</span>
-              </button>
-            ))
-          )}
-        </HomeCard>
+        <section className="md-homecard">
+          <header className="md-homecard__head">
+            <h2 className="md-homecard__title">Recent activity</h2>
+            <button
+              type="button"
+              className="md-homecard__link"
+              onClick={() => navigate({ kind: 'rooms' })}
+            >
+              Rooms <ChevronRight size={12} />
+            </button>
+          </header>
+          <div className="md-homecard__body">
+            <p className="md-group-label">Recent rooms</p>
+            {recentRooms.length === 0 ? (
+              <p className="md-homecard__blank">No rooms yet.</p>
+            ) : (
+              recentRooms.map((room) => {
+                const roster = online ? members[room.id] ?? [] : [];
+                return (
+                  <button
+                    key={room.id}
+                    type="button"
+                    className="md-activityrow"
+                    onClick={() => navigate({ kind: 'room', roomId: room.id })}
+                  >
+                    <span className="md-activityrow__body">
+                      <span className="md-activityrow__name">{room.name}</span>
+                      <span className="md-activityrow__meta md-truncate">
+                        {room.gameTitle ?? 'Voice room'} · {relativeTime(room.lastActiveAt)}
+                      </span>
+                    </span>
+                    <span className="md-stack">
+                      {roster.slice(0, 3).map((member) => (
+                        <Avatar
+                          key={member.userId}
+                          name={member.displayName}
+                          color={member.avatarColor}
+                          size={20}
+                        />
+                      ))}
+                      {roster.length === 0 ? (
+                        <span className="md-activityrow__idle">
+                          {room.kind === 'game' ? <Gamepad2 size={13} /> : <Users size={13} />}
+                        </span>
+                      ) : null}
+                    </span>
+                    <ChevronRight size={13} className="md-activityrow__chev" />
+                  </button>
+                );
+              })
+            )}
 
-        <HomeCard
-          title="Recent activity"
-          action="Rooms"
-          onAction={() => navigate({ kind: 'rooms' })}
-        >
-          {activity.length === 0 ? (
-            <HomeEmpty
-              icon={<Hash size={19} />}
-              title="No recent activity"
-              actionLabel="Open rooms"
-              onAction={() => navigate({ kind: 'rooms' })}
-            />
-          ) : (
-            activity.map((entry) => (
-              <div key={entry.key} className="md-homeactivity">
-                <span className="md-homeactivity__mark" aria-hidden="true">
-                  {entry.name.slice(0, 1).toUpperCase()}
-                </span>
-                <span className="md-homeactivity__body">
-                  <span className="md-homeactivity__line">
-                    <strong>{entry.name}</strong> · {entry.scope}
+            <p className="md-group-label">Recent messages</p>
+            {conversations.length === 0 ? (
+              <p className="md-homecard__blank">No direct messages yet.</p>
+            ) : (
+              conversations.map(({ friend, latest }) => (
+                <button
+                  key={friend.id}
+                  type="button"
+                  className="md-activityrow"
+                  onClick={() => navigate({ kind: 'messages', friendId: friend.id })}
+                >
+                  <Avatar name={friend.displayName} size={26} presence={friend.presence} />
+                  <span className="md-activityrow__body">
+                    <span className="md-activityrow__name">{friend.displayName}</span>
+                    <span className="md-activityrow__meta md-truncate">{latest.body}</span>
                   </span>
-                  <span className="md-homeactivity__meta md-homerow__meta--truncate">
-                    {entry.body}
-                  </span>
-                </span>
-                <span className="md-homerow__time">{relativeTime(entry.at)}</span>
-              </div>
-            ))
-          )}
-        </HomeCard>
+                  <span className="md-activityrow__time">{relativeTime(latest.createdAt)}</span>
+                </button>
+              ))
+            )}
+
+            {activity.length > 0 ? (
+              <p className="md-homecard__caption">
+                Last: <strong>{activity[0].name}</strong> · {activity[0].scope}
+              </p>
+            ) : null}
+          </div>
+        </section>
       </div>
     </div>
   );
 }
 
-function QuickButton({
-  icon,
-  label,
-  onClick,
+function Spotlight({
+  room,
+  people,
+  onOpen,
+  onCreate,
 }: {
-  icon: React.ReactNode;
-  label: string;
-  onClick: () => void;
+  room: Room | null;
+  people: number;
+  onOpen: (room: Room) => void;
+  onCreate: () => void;
 }) {
-  return (
-    <button type="button" className="md-quick" onClick={onClick}>
-      <span className="md-quick__icon">{icon}</span>
-      {label}
-    </button>
-  );
-}
-
-function HomeCard({
-  title,
-  action,
-  onAction,
-  children,
-}: {
-  title: string;
-  action: string;
-  onAction: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="md-homecard">
-      <header className="md-homecard__head">
-        <h2 className="md-homecard__title">{title}</h2>
-        <button type="button" className="md-homecard__link" onClick={onAction}>
-          {action} <ChevronRight size={12} />
-        </button>
-      </header>
-      <div className="md-homecard__body">{children}</div>
-    </section>
-  );
-}
-
-function HomeEmpty({
-  icon,
-  title,
-  actionLabel,
-  onAction,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  actionLabel: string;
-  onAction: () => void;
-}) {
-  return (
-    <EmptyState
-      icon={icon}
-      title={title}
-      compact
-      action={
-        <Button size="sm" onClick={onAction}>
-          {actionLabel}
-        </Button>
-      }
-    />
-  );
-}
-
-function RoomRow({ room, onOpen }: { room: Room; onOpen: () => void }) {
-  return (
-    <button type="button" className="md-homerow" onClick={onOpen}>
-      <span className="md-homerow__square" aria-hidden="true">
-        {room.name.slice(0, 1).toUpperCase()}
-      </span>
-      <span className="md-homerow__body">
-        <span className="md-homerow__name">{room.name}</span>
-        <span className="md-homerow__meta md-homerow__meta--truncate">
-          {room.gameTitle ?? 'Voice room'} · {relativeTime(room.lastActiveAt)}
+  if (!room) {
+    return (
+      <section className="md-spotlight md-spotlight--idle">
+        <span className="md-spotlight__glyph" aria-hidden="true">
+          <Radio size={22} />
         </span>
+        <div className="md-spotlight__copy">
+          <p className="md-spotlight__eyebrow">Get started</p>
+          <h2 className="md-spotlight__title">Start a co-op session</h2>
+          <p className="md-spotlight__meta">
+            One room, three players, voice and turn-based control.
+          </p>
+        </div>
+        <Button variant="primary" icon={<Plus size={15} />} onClick={onCreate}>
+          Create room
+        </Button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="md-spotlight">
+      <span className="md-spotlight__art" aria-hidden="true">
+        {room.kind === 'game' ? <Gamepad2 size={30} /> : <Radio size={30} />}
       </span>
-      <ChevronRight size={13} className="md-homerow__chev" />
-    </button>
+      <div className="md-spotlight__copy">
+        <span className="md-spotlight__tag">
+          <span className="md-spotlight__dot" aria-hidden="true" />
+          {people > 0 ? 'Active now' : 'Your room'}
+        </span>
+        <h2 className="md-spotlight__title">
+          {room.name}
+          {room.gameTitle ? <span className="md-spotlight__game"> — {room.gameTitle}</span> : null}
+        </h2>
+        <p className="md-spotlight__meta">
+          {people > 0 ? `${people}/3 players · ` : ''}
+          {room.kind === 'game' ? 'Voice + control' : 'Voice room'} · code {room.inviteCode}
+        </p>
+      </div>
+      <Button variant="primary" icon={<Play size={14} />} onClick={() => onOpen(room)}>
+        Jump in
+      </Button>
+    </section>
   );
 }

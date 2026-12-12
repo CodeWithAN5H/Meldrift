@@ -3,7 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useSignaling } from '@/state/signaling';
-import { useUi, type View } from '@/state/ui';
+import { useUi, viewKey, type View } from '@/state/ui';
 import { useSessionLock } from '@/state/sessionLock';
 import { useVoice } from '@/state/voice';
 import { useVoiceRoom } from '@/state/voiceRoom';
@@ -13,6 +13,7 @@ import { Spinner } from '@/components/ui';
 import { TitleBar } from './TitleBar';
 import { SessionLockBanner } from './SessionLockBanner';
 import { useSessionLockBridge } from './useSessionLockBridge';
+import { useUiSoundBridge } from './useUiSoundBridge';
 import { ToastHost } from './ToastHost';
 import { NavRail } from './NavRail';
 import { RoomSidebar } from '@/features/sidebar/RoomSidebar';
@@ -66,6 +67,7 @@ export function App() {
   useGlobalShortcuts();
   usePushToTalk();
   useSessionLockBridge();
+  useUiSoundBridge();
 
   if (!ready) return <Splash />;
   if (bootError) return <BootError message={bootError} onRetry={() => void init()} />;
@@ -159,7 +161,11 @@ function Shell() {
           <RoomSidebar compact={compact} />
         ) : null}
         <main className="md-workspace" aria-label="Workspace">
-          <WorkspaceView view={view} />
+          {/* Keyed wrapper: screens crossfade and rise without remounting
+              the persistent media sessions that live outside this grid. */}
+          <div className="md-view" key={viewKey(view)}>
+            <WorkspaceView view={view} />
+          </div>
         </main>
         {view.kind === 'room' && contextOpen ? <ContextPanel roomId={view.roomId} /> : null}
         {serverView && showContext ? (

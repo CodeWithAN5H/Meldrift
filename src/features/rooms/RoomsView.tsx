@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import {
+  ChevronRight,
   Copy,
   Gamepad2,
+  Hash,
   LogIn,
   Mic,
   Plus,
@@ -12,21 +14,25 @@ import {
 import { useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useUi } from '@/state/ui';
-import { Avatar, Button, EmptyState, IconButton, Pill } from '@/components/ui';
+import { Avatar, Button, EmptyState } from '@/components/ui';
 import { Menu } from '@/components/Menu';
-import { colorFor, vars } from '@/lib/model';
+import { colorFor, normalizeInviteCode, vars } from '@/lib/model';
 import { copyText } from '@/lib/clipboard';
+import { playUiSound } from '@/lib/audio/uiSounds';
 import { relativeTime } from '@/lib/format';
 import './rooms.css';
 
-type RoomFilter = 'all' | 'voice' | 'game' | 'hosted';
+type RoomFilter = 'all' | 'active' | 'voice' | 'hosted';
 
 const FILTERS: Array<{ id: RoomFilter; label: string; icon?: typeof Mic }> = [
-  { id: 'all', label: 'All' },
-  { id: 'voice', label: 'Voice', icon: Mic },
-  { id: 'game', label: 'Games', icon: Gamepad2 },
-  { id: 'hosted', label: 'Hosted' },
+  { id: 'all', label: 'All', icon: Hash },
+  { id: 'active', label: 'Active now', icon: Mic },
+  { id: 'voice', label: 'Voice only', icon: Mic },
+  { id: 'hosted', label: 'Hosted by you', icon: Users },
 ];
+
+/** A room holds three players: host plus two. */
+const ROOM_CAPACITY = 3;
 
 export function RoomsView() {
   const rooms = useWorkspace((state) => state.rooms);
@@ -38,15 +44,18 @@ export function RoomsView() {
   const pushToast = useUi((state) => state.pushToast);
   const [filter, setFilter] = useState<RoomFilter>('all');
   const [query, setQuery] = useState('');
+  const [code, setCode] = useState('');
+
+  const rosterOf = (roomId: string) => (online ? members[roomId] ?? [] : []);
 
   const counts = useMemo(
     () => ({
       all: rooms.length,
+      active: rooms.filter((room) => (members[room.id]?.length ?? 0) > 0).length,
       voice: rooms.filter((room) => room.kind === 'voice').length,
-      game: rooms.filter((room) => room.kind === 'game').length,
       hosted: rooms.filter((room) => room.isOwned).length,
     }),
-    [rooms],
+    [members, rooms],
   );
 
   const visible = useMemo(() => {
@@ -54,8 +63,8 @@ export function RoomsView() {
     return rooms
       .filter((room) => {
         if (filter === 'voice' && room.kind !== 'voice') return false;
-        if (filter === 'game' && room.kind !== 'game') return false;
         if (filter === 'hosted' && !room.isOwned) return false;
+        if (filter === 'active' && (members[room.id]?.length ?? 0) === 0) return false;
         if (!needle) return true;
         return (
           room.name.toLowerCase().includes(needle) ||
@@ -64,230 +73,175 @@ export function RoomsView() {
         );
       })
       .sort((a, b) => b.lastActiveAt - a.lastActiveAt);
-  }, [filter, query, rooms]);
+  }, [filter, members, query, rooms]);
 
-  const copy = async (code: string) => {
-    const ok = await copyText(code);
+  const copy = async (value: string) => {
+    const ok = await copyText(value);
     pushToast(ok ? 'Invite code copied' : 'Could not copy invite code', ok ? 'success' : 'error');
   };
 
+  const joinWithCode = (event: FormEvent) => {
+    event.preventDefault();
+    const next = normalizeInviteCode(code);
+    if (!next) return;
+    playUiSound('click');
+    openModal('join-room', { code: next });
+    setCode('');
+  };
+
   return (
-    <div className="md-rooms">
-      <aside className="md-rooms__nav" aria-label="Room filters">
-        <header className="md-rooms__navhead">
-          <span className="md-rooms__mark" aria-hidden="true">
-            <Gamepad2 size={17} />
-          </span>
-          <div>
-            <h1 className="md-rooms__navtitle">Rooms</h1>
-            <p className="md-rooms__navmeta">
-              {counts.all} {counts.all === 1 ? 'room' : 'rooms'}
-            </p>
-          </div>
-          <IconButton
-            label="Create room"
-            className="md-rooms__navadd"
+    <section className="md-rooms" aria-label="Rooms">
+      <header className="md-rooms__head">
+        <div>
+          <h1 className="md-rooms__title">Rooms</h1>
+          <p className="md-rooms__sub">
+            Temporary 3-player spaces for voice, live streams and turn handoff.
+          </p>
+        </div>
+        <div className="md-rooms__head-actions">
+          <form className="md-rooms__join" onSubmit={joinWithCode}>
+            <Hash size={14} aria-hidden="true" />
+            <input
+              value={code}
+              placeholder="Enter invite code..."
+              aria-label="Invite code"
+              maxLength={12}
+              onChange={(event) => setCode(event.target.value)}
+            />
+            <button type="submit" className="md-rooms__join-btn" disabled={!code.trim()}>
+              Join
+            </button>
+          </form>
+          <Button
+            variant="primary"
+            icon={<Plus size={15} />}
             onClick={() => openModal('create-room')}
           >
-            <Plus size={15} />
-          </IconButton>
-        </header>
-
-        <nav className="md-rooms__navbody">
-          <p className="md-rooms__navlabel">Browse</p>
-          <button
-            type="button"
-            className="md-rooms__navrow"
-            data-active={filter === 'all'}
-            onClick={() => setFilter('all')}
-          >
-            <Gamepad2 size={15} />
-            <span>All rooms</span>
-            <span className="md-rooms__navcount">{counts.all}</span>
-          </button>
-          <button
-            type="button"
-            className="md-rooms__navrow"
-            data-active={filter === 'voice'}
-            onClick={() => setFilter('voice')}
-          >
-            <Mic size={15} />
-            <span>Voice rooms</span>
-            <span className="md-rooms__navcount">{counts.voice}</span>
-          </button>
-          <button
-            type="button"
-            className="md-rooms__navrow"
-            data-active={filter === 'game'}
-            onClick={() => setFilter('game')}
-          >
-            <Gamepad2 size={15} />
-            <span>Game rooms</span>
-            <span className="md-rooms__navcount">{counts.game}</span>
-          </button>
-
-          <p className="md-rooms__navlabel">Yours</p>
-          <button
-            type="button"
-            className="md-rooms__navrow"
-            data-active={filter === 'hosted'}
-            onClick={() => setFilter('hosted')}
-          >
-            <Users size={15} />
-            <span>Hosted by you</span>
-            <span className="md-rooms__navcount">{counts.hosted}</span>
-          </button>
-          <button
-            type="button"
-            className="md-rooms__navrow md-rooms__navrow--quiet"
-            onClick={() => openModal('join-room')}
-          >
-            <LogIn size={15} />
-            <span>Join with code</span>
-          </button>
-        </nav>
-
-        <footer className="md-rooms__navfoot">
-          <span className="md-rooms__livedot" data-live={online} aria-hidden="true" />
-          <div>
-            <p>{counts.all} {counts.all === 1 ? 'room' : 'rooms'} open</p>
-            <p className="md-rooms__navhint">
-              {online ? 'Joining is always explicit' : 'Stored on this PC until you sign in'}
-            </p>
-          </div>
-        </footer>
-      </aside>
-
-      <section className="md-rooms__main" aria-label="Rooms">
-        <header className="md-rooms__top">
-          <div className="md-rooms__heading">
-            <h2>Rooms</h2>
-            <p>No auto-join · capacity is measured</p>
-          </div>
-          <div className="md-rooms__topactions">
-            <label className="md-rooms__search">
-              <Search size={14} aria-hidden="true" />
-              <input
-                value={query}
-                placeholder="Search rooms"
-                aria-label="Search rooms"
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              {query ? (
-                <button type="button" aria-label="Clear search" onClick={() => setQuery('')}>
-                  Clear
-                </button>
-              ) : null}
-            </label>
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<Plus size={14} />}
-              onClick={() => openModal('create-room')}
-            >
-              Create room
-            </Button>
-          </div>
-        </header>
-
-        <div className="md-rooms__filters" role="tablist" aria-label="Filter rooms">
-          {FILTERS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={filter === item.id}
-                className="md-rooms__chip"
-                data-active={filter === item.id}
-                onClick={() => setFilter(item.id)}
-              >
-                {Icon ? <Icon size={12} /> : null}
-                {item.label}
-                <span>{counts[item.id]}</span>
-              </button>
-            );
-          })}
+            Create room
+          </Button>
         </div>
+      </header>
 
-        <div className="md-rooms__scroll">
-          {rooms.length === 0 ? (
-            <div className="md-card">
-              <EmptyState
-                icon={<Gamepad2 size={20} />}
-                title="No rooms yet"
-                text="Create a room for a game you are playing, or a voice room for a group call."
-                action={
-                  <Button
-                    variant="primary"
-                    icon={<Plus size={14} />}
-                    onClick={() => openModal('create-room')}
-                  >
-                    Create your first room
-                  </Button>
-                }
-              />
-            </div>
-          ) : visible.length === 0 ? (
-            <div className="md-rooms__empty">
-              <Search size={15} aria-hidden="true" />
-              <p>
-                No rooms match “{query || FILTERS.find((item) => item.id === filter)?.label}”.
-                {' '}Try a name, a game or a friend.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setFilter('all');
-                }}
-              >
-                Clear search
-              </button>
-            </div>
-          ) : (
-            <div className="md-rooms__grid">
-              {visible.map((room) => {
-                const roster = online ? members[room.id] ?? [] : [];
-                const host = roster.find((member) => member.role === 'host');
-                const hostName =
-                  host?.displayName ??
-                  (room.isOwned ? profile?.displayName ?? 'You' : 'Hosted by a friend');
-                const people = roster.length
-                  ? roster.slice(0, 5).map((member) => ({
-                      id: member.userId,
-                      name: member.displayName,
-                      color: member.avatarColor,
-                    }))
-                  : profile && room.isOwned
-                    ? [{ id: profile.id, name: profile.displayName, color: profile.avatarColor }]
-                    : [];
-                const memberCount = roster.length || 1;
+      <div className="md-rooms__toolbar">
+        <div className="md-rooms__filters" role="tablist" aria-label="Filter rooms">
+          {FILTERS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={filter === item.id}
+              className="md-rooms__chip"
+              data-active={filter === item.id}
+              onClick={() => setFilter(item.id)}
+            >
+              {item.label}
+              <span>({counts[item.id]})</span>
+            </button>
+          ))}
+        </div>
+        <label className="md-rooms__search">
+          <Search size={14} aria-hidden="true" />
+          <input
+            value={query}
+            placeholder="Filter rooms..."
+            aria-label="Filter rooms"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+      </div>
 
-                return (
-                  <article
-                    key={room.id}
-                    className="md-roombrowser"
-                    aria-label={`${room.name} room`}
-                  >
-                    <header className="md-roombrowser__head">
-                      <span
-                        className="md-roombrowser__tile"
-                        style={vars({ '--tile-a': colorFor(room.id) })}
-                        aria-hidden="true"
-                      >
-                        {room.kind === 'game' ? <Gamepad2 size={16} /> : <Mic size={16} />}
+      <div className="md-rooms__scroll">
+        {rooms.length === 0 ? (
+          <div className="md-rooms__emptybox">
+            <EmptyState
+              icon={<Gamepad2 size={20} />}
+              title="No rooms yet"
+              text="Create a room for the game you are playing, or a voice room for a group call."
+              action={
+                <Button
+                  variant="primary"
+                  icon={<Plus size={14} />}
+                  onClick={() => openModal('create-room')}
+                >
+                  Create your first room
+                </Button>
+              }
+            />
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="md-rooms__empty">
+            <Search size={15} aria-hidden="true" />
+            <p>No rooms match this filter. Try a name, a game or an invite code.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setFilter('all');
+              }}
+            >
+              Clear filter
+            </button>
+          </div>
+        ) : (
+          <div className="md-rooms__grid md-stagger">
+            {visible.map((room, index) => {
+              const roster = rosterOf(room.id);
+              const people = roster.length
+                ? roster.slice(0, ROOM_CAPACITY).map((member) => ({
+                    id: member.userId,
+                    name: member.displayName,
+                    color: member.avatarColor,
+                  }))
+                : profile && room.isOwned
+                  ? [{ id: profile.id, name: profile.displayName, color: profile.avatarColor }]
+                  : [];
+              const taken = roster.length || (room.isOwned ? 1 : 0);
+              const open = Math.max(0, ROOM_CAPACITY - taken);
+              const active = roster.length > 0;
+
+              return (
+                <article
+                  key={room.id}
+                  className="md-roomcard"
+                  style={vars({ '--stagger-i': index, '--tile-a': colorFor(room.id) })}
+                  aria-label={`${room.name} room`}
+                >
+                  <div className="md-roomcard__banner" aria-hidden="true">
+                    <span className="md-roomcard__art">
+                      {room.kind === 'game' ? (
+                        room.gameTitle ? (
+                          <span className="md-roomcard__game">
+                            {room.gameTitle.slice(0, 22)}
+                          </span>
+                        ) : (
+                          <Gamepad2 size={26} />
+                        )
+                      ) : (
+                        <Mic size={26} />
+                      )}
+                    </span>
+                    {active ? (
+                      <span className="md-roomcard__live">
+                        <span className="md-roomcard__livedot" />
+                        {roster.length}/3 in voice
                       </span>
-                      <div className="md-roombrowser__title">
-                        <h3>{room.name}</h3>
-                        <p>
-                          {hostName} · {relativeTime(room.lastActiveAt)}
+                    ) : (
+                      <span className="md-roomcard__state">
+                        {room.kind === 'game' ? 'Game room' : 'Voice room'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="md-roomcard__body">
+                    <header className="md-roomcard__head">
+                      <div className="md-roomcard__titles">
+                        <h2 className="md-roomcard__name">{room.name}</h2>
+                        <p className="md-roomcard__meta md-truncate">
+                          {room.gameTitle ?? (room.kind === 'game' ? 'Game room' : 'Voice room')} ·{' '}
+                          {room.isOwned ? 'Hosted by you' : 'Shared with you'} ·{' '}
+                          {relativeTime(room.lastActiveAt)}
                         </p>
                       </div>
-                      <Pill className="md-roombrowser__tag">
-                        {room.kind === 'game' ? 'Game' : 'Voice'}
-                      </Pill>
                       <Menu
                         items={[
                           {
@@ -303,8 +257,7 @@ export function RoomsView() {
                                   label: 'Delete room',
                                   icon: <Trash2 size={14} />,
                                   danger: true,
-                                  onSelect: () =>
-                                    openModal('delete-room', { roomId: room.id }),
+                                  onSelect: () => openModal('delete-room', { roomId: room.id }),
                                 },
                               ]
                             : []),
@@ -312,47 +265,60 @@ export function RoomsView() {
                       />
                     </header>
 
-                    <p className="md-roombrowser__detail">
-                      {room.gameTitle ?? (room.kind === 'game' ? 'Game room' : 'Voice room')}
-                      <span aria-hidden="true">·</span>
-                      {room.inviteCode}
-                    </p>
-
-                    <div className="md-roombrowser__people">
-                      <div className="md-roombrowser__avatars">
-                        {people.map((person) => (
-                          <Avatar
-                            key={person.id}
-                            name={person.name}
-                            color={person.color}
-                            size={22}
-                          />
-                        ))}
-                      </div>
-                      <span>
-                        {memberCount} {memberCount === 1 ? 'member' : 'members'}
+                    <div className="md-roomcard__people">
+                      {people.map((person) => (
+                        <Avatar
+                          key={person.id}
+                          name={person.name}
+                          color={person.color}
+                          size={24}
+                        />
+                      ))}
+                      {Array.from({ length: open }).map((_, slot) => (
+                        <span key={`open-${slot}`} className="md-roomcard__slot" aria-hidden="true" />
+                      ))}
+                      <span className="md-roomcard__count">
+                        {taken}/{ROOM_CAPACITY}
+                        {open > 0 ? ' · Open' : ' · Full'}
                       </span>
                     </div>
 
-                    <footer className="md-roombrowser__foot">
+                    <footer className="md-roomcard__foot">
+                      <button
+                        type="button"
+                        className="md-roomcard__code"
+                        title="Copy invite code"
+                        onClick={() => void copy(room.inviteCode)}
+                      >
+                        <Hash size={12} />
+                        <span>{room.inviteCode}</span>
+                      </button>
                       <Button
                         size="sm"
-                        variant="primary"
-                        onClick={() => navigate({ kind: 'room', roomId: room.id })}
+                        variant={room.isOwned ? 'default' : 'primary'}
+                        onClick={() => {
+                          playUiSound('click');
+                          navigate({ kind: 'room', roomId: room.id });
+                        }}
                       >
-                        Open room
-                      </Button>
-                      <Button size="sm" onClick={() => void copy(room.inviteCode)}>
-                        Copy invite
+                        {room.isOwned ? 'Open' : 'Join'}
+                        <ChevronRight size={13} />
                       </Button>
                     </footer>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </section>
-    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {online ? null : (
+        <p className="md-rooms__note">
+          <LogIn size={12} aria-hidden="true" />
+          Local workspace: rooms are stored on this PC until you sign in.
+        </p>
+      )}
+    </section>
   );
 }

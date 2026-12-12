@@ -96,6 +96,25 @@
   padding-top: 1px;
 }
 
+/* Obsidian Pulse: messages read as soft blocks, not a flat list. */
+.md-msg__avatar {
+  width: 34px;
+}
+
+.md-msg__body {
+  color: #b9c2d0;
+}
+
+.md-msg:hover .md-msg__body {
+  color: var(--text-primary);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.md-msg__author {
+  font-weight: 700;
+  letter-spacing: -0.005em;
+}
+
 .md-msg__avatar {
   width: 32px;
   flex: none;
@@ -144,10 +163,11 @@
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 7px 8px 7px 13px;
-  border-radius: var(--r-xl);
+  padding: 8px 9px 8px 15px;
+  border-radius: var(--r-2xl);
   background: var(--surface-input);
   border: 1px solid var(--line);
+  box-shadow: var(--inset-top);
   transition: border-color var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out);
 }
@@ -206,21 +226,24 @@
 .md-composer__send {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--r-md);
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-pill);
   color: var(--text-accent-button);
-  background: var(--accent-wash);
-  border: 1px solid var(--line-accent);
+  background: linear-gradient(180deg, var(--accent-bright), var(--accent));
+  border: 1px solid color-mix(in srgb, var(--accent-bright) 55%, transparent);
+  box-shadow: var(--glow-accent), inset 0 1px 0 rgba(255, 255, 255, 0.3);
   transition: background var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
 .md-composer__send:hover:not(:disabled) {
-  color: var(--text-primary);
-  background: var(--accent-wash-strong);
-  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: linear-gradient(180deg, #7bf7e1, var(--accent-bright));
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 28px -6px rgba(46, 230, 197, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .md-composer__send:active:not(:disabled) {

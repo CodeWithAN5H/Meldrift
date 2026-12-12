@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Server,
   UserRound,
+  Volume2,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '@/state/workspace';
@@ -30,6 +31,7 @@ import { APP_VERSION, versionLabel } from '@/lib/version';
 import { METRIC_LABELS, diagnostics, type MetricName } from '@/lib/diagnostics';
 import { copyText } from '@/lib/clipboard';
 import { MicLevel } from '@/features/voice/MicLevel';
+import { playUiSound, unlockUiSounds } from '@/lib/audio/uiSounds';
 import { UpdatePanel } from './UpdatePanel';
 import './settings.css';
 
@@ -1097,6 +1099,41 @@ function AppearanceSection() {
             checked={settings.compactDensity}
             onChange={(next) => void updateSettings({ compactDensity: next })}
           />
+        </Row>
+      </Group>
+
+      <Group title="UI sound effects">
+        <Row
+          title="Sound effects"
+          hint="Subtle cues for voice, control handoff and interface actions. Never mixed into call or stream audio."
+        >
+          <Switch
+            label="UI sound effects"
+            checked={settings.uiSounds}
+            onChange={(next) => void updateSettings({ uiSounds: next })}
+          />
+        </Row>
+        <Row title="Sound volume" hint="Preview plays at the saved volume.">
+          <div className="md-inline-control">
+            <Slider
+              aria-label="UI sound volume"
+              value={settings.uiSoundVolume}
+              min={0}
+              max={100}
+              onValueChange={(value) => void updateSettings({ uiSoundVolume: value })}
+            />
+            <span className="md-value md-value--mono">{settings.uiSoundVolume}%</span>
+            <Button
+              size="sm"
+              icon={<Volume2 size={13} />}
+              onClick={() => {
+                unlockUiSounds();
+                playUiSound('messageReceived');
+              }}
+            >
+              Preview
+            </Button>
+          </div>
         </Row>
       </Group>
 

@@ -967,3 +967,32 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ==========================================================================
+   Obsidian Pulse pass: server rails and channel panels
+   ========================================================================== */
+
+.md-serverrail {
+  align-items: center;
+  gap: 9px;
+  padding: 12px 0;
+  background: var(--bg-void);
+}
+
+.md-serverrail__home,
+.md-serverrail__tile,
+.md-serverrail__add {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-lg);
+  box-shadow: var(--inset-top);
+}
+
+.md-serverrail__tile[data-active="true"] {
+  border-color: var(--line-accent);
+  box-shadow: inset 3px 0 0 var(--accent), var(--glow-accent);
+}
+
+.md-server-side {
+  background: var(--surface-panel);
+}
