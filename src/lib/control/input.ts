@@ -1,8 +1,10 @@
 /* --------------------------------------------------------------------------
    Input wire format and safety guards.
 
-   Input travels over the WebRTC data channel of the control connection — never
-   through the signaling server. It is a reliable, ordered channel:
+   Input travels over the WebRTC data channels of the control connection —
+   never through the signaling server. Keys, buttons and wheel ticks use a
+   reliable, ordered channel; pointer movement uses an unreliable, unordered
+   one, where a lost message cannot hold up the ones behind it:
 
    - key/button transitions keep their order and are never dropped;
    - mouse movement is coalesced into one relative delta per frame to avoid

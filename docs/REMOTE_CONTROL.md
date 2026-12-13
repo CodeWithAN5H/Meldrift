@@ -80,9 +80,10 @@ same server action, so two controllers never overlap.
 ```
 controller WebView2                         host WebView2                     host Rust
 keyboard/mouse ── InputBatcher ──▶ RTCPeerConnection (controller offerer)
-                                     └─ data channel "meldrift-input"
-                                        ordered, reliable, maxRetransmits=0
-                                        hello{grantId,token} → input{seq,...}
+                                     ├─ "meldrift-input"  ordered, reliable
+                                     │  hello{grantId,token} → input{seq,keys,...}
+                                     └─ "meldrift-move"   unordered, no retransmits
+                                        hello{grantId,token} → input{seq,moves/to}
                                                                      │
                                                      InputReceiver ──┴──▶ InjectionPump
                                                                               │ invoke
@@ -94,9 +95,17 @@ keyboard/mouse ── InputBatcher ──▶ RTCPeerConnection (controller offer
 
 - One dedicated peer connection per grant, separate from the M4 video peers and
   the M3 voice peers. SDP for input never modifies video or voice SDP.
-- The controller creates the offer and the data channel with
-  `ordered: true`. Input is therefore reliable and ordered; lost packets are
-  retransmitted by SCTP instead of being replayed out of order.
+- The controller creates the offer and two data channels:
+  - `meldrift-input`, `ordered: true`, carries keys, mouse buttons and wheel
+    ticks. Lost packets are retransmitted by SCTP; a lost key-up would leave a
+    key held down in the game, so these must arrive.
+  - `meldrift-move`, `ordered: false` with `maxRetransmits: 0`, carries pointer
+    movement only. A lost move is never resent, so it cannot hold up the moves
+    behind it, and a newer move makes the lost one useless anyway. If the move
+    channel is not open yet, movement falls back to the reliable channel.
+- Each channel has its own `hello` handshake and its own sequence space, so the
+  host's monotonic check still works on both. The token check is identical.
+  Losing the move channel costs movement, never control.
 - Sequence numbers start at 1 and must strictly increase. The host ignores
   duplicate or older frames, so a replayed frame cannot execute twice.
 - Mouse movement is accumulated between animation frames and sent as one
@@ -105,9 +114,9 @@ keyboard/mouse ── InputBatcher ──▶ RTCPeerConnection (controller offer
 - At most 24 key transitions, 8 move entries and 8 button transitions are
   carried in one frame (well above a human's simultaneous input). Frames are
   capped at 4096 bytes.
-- The controller drops mouse-only frames when the data channel has more than
-  64 KB buffered, but still sends frames containing key or button transitions,
-  so a key-up is never lost to back-pressure.
+- The controller drops mouse-only frames when the channel has more than 64 KB
+  buffered, but still sends frames containing key or button transitions, so a
+  key-up is never lost to back-pressure.
 - The host injects frames through one serialised pump and acknowledges a frame
   only after `SendInput` returns. An unacknowledged frame is not retried, which
   avoids duplicate key events; a new frame carries the current held state.

@@ -442,6 +442,50 @@ describe('controller input connection', () => {
     expect(FakePeerConnection.instances[0].addedCandidates).toHaveLength(1);
     session.stop();
   });
+
+  it('sends pointer movement on the unreliable channel and keys on the ordered one', async () => {
+    const { session } = makeController();
+    await session.start(grant);
+    const pc = FakePeerConnection.instances[0];
+    const input = pc.channels.find((item) => item.label === 'meldrift-input')!;
+    const moves = pc.channels.find((item) => item.label === 'meldrift-move')!;
+    expect(pc.createDataChannel).toHaveBeenCalledWith('meldrift-move', {
+      ordered: false,
+      maxRetransmits: 0,
+    });
+    input.open();
+    moves.open();
+    expect(JSON.parse(moves.sent[0])).toEqual({
+      t: 'hello',
+      grantId: 'grant-1',
+      token: 'secret-token',
+    });
+
+    // A mouse-only frame is never resent, so a lost one cannot hold up the next.
+    expect(session.send(frame(1))).toBe(true);
+    expect(moves.sent).toHaveLength(2);
+    expect(JSON.parse(moves.sent[1]).t).toBe('input');
+    expect(JSON.parse(moves.sent[1]).seq).toBe(1);
+    expect(input.sent).toHaveLength(1);
+
+    // An absolute pointer position is movement too.
+    expect(session.send(frame(2, { moves: [], to: { x: 100, y: 200 } }))).toBe(true);
+    expect(moves.sent).toHaveLength(3);
+
+    // A key press must keep its order, so it stays on the reliable channel.
+    expect(
+      session.send(
+        frame(3, { keys: [{ scan: 0x11, vk: 0x57, extended: false, down: true }] }),
+      ),
+    ).toBe(true);
+    expect(input.sent).toHaveLength(2);
+    expect(moves.sent).toHaveLength(3);
+
+    // A wheel tick is a click-like event and stays reliable as well.
+    expect(session.send(frame(4, { moves: [], wheel: 1 }))).toBe(true);
+    expect(input.sent).toHaveLength(3);
+    session.stop();
+  });
 });
 
 describe('host input connection', () => {
@@ -531,6 +575,41 @@ describe('host input connection', () => {
     channel.onclose?.();
     expect(onClosed).toHaveBeenCalled();
     expect(session.isActive).toBe(false);
+  });
+
+  it('applies pointer movement from the unreliable channel only after the handshake', async () => {
+    const onInput = vi.fn(async () => undefined);
+    const { session } = makeHost(onInput);
+    await session.handleOffer('grant-1', 'input-offer');
+    const pc = FakePeerConnection.instances[0];
+    const input = new FakeChannel('meldrift-input');
+    pc.ondatachannel?.({ channel: input });
+    input.open();
+    const moves = new FakeChannel('meldrift-move');
+    pc.ondatachannel?.({ channel: moves });
+    moves.open();
+
+    // Before the reliable channel proves the grant, nothing is injected.
+    moves.receive(encodeInputMessage(frame(1)));
+    await Promise.resolve();
+    expect(onInput).not.toHaveBeenCalled();
+
+    input.receive(JSON.stringify({ t: 'hello', grantId: 'grant-1', token: 'secret-token' }));
+    moves.receive(JSON.stringify({ t: 'hello', grantId: 'grant-1', token: 'secret-token' }));
+    moves.receive(encodeInputMessage(frame(2)));
+    await Promise.resolve();
+    expect(onInput).toHaveBeenCalledTimes(1);
+    expect(onInput).toHaveBeenCalledWith(expect.objectContaining({ seq: 2 }));
+
+    // A lost move is fine; a stale one is refused.
+    moves.receive(encodeInputMessage(frame(2)));
+    await Promise.resolve();
+    expect(onInput).toHaveBeenCalledTimes(1);
+
+    // Losing the move channel costs movement, never control itself.
+    moves.onclose?.();
+    expect(session.isActive).toBe(true);
+    session.close();
   });
 
   it('ignores messages on other channel labels', async () => {

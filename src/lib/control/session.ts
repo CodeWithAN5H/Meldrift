@@ -11,8 +11,10 @@ import {
 /* --------------------------------------------------------------------------
    Control transport.
 
-   Input uses its own RTCPeerConnection with one reliable, ordered data
-   channel. It is deliberately separate from video and voice:
+   Input uses its own RTCPeerConnection with two data channels: one reliable
+   and ordered for keys, buttons and wheel ticks, and one unreliable and
+   unordered for pointer movement. It is deliberately separate from video and
+   voice:
 
    - a voice negotiation can never affect input, and vice versa;
    - the controller is the offerer (the host always offers video), so a person
@@ -72,6 +74,8 @@ function mapState(state: RTCPeerConnectionState): string | null {
 export class ControlControllerSession {
   private pc: RTCPeerConnection | null = null;
   private channel: RTCDataChannel | null = null;
+  /** Unreliable, unordered channel for pointer movement only. */
+  private moveChannel: RTCDataChannel | null = null;
   private grant: ControlGrantView | null = null;
   private pendingIce: RTCIceCandidateInit[] = [];
   private remoteSet = false;
@@ -158,6 +162,26 @@ export class ControlControllerSession {
       this.deps.onLatency(Math.max(0, Math.round(performance.now() - sentAt)));
     };
 
+    // Pointer movement gets its own unreliable channel. A lost move is useless
+    // by the time it could be resent, and resending it holds up every move
+    // behind it. Keys, buttons and the wheel stay on the ordered channel above,
+    // where a lost release could leave a key held down in the game.
+    const moves = pc.createDataChannel('meldrift-move', {
+      ordered: false,
+      maxRetransmits: 0,
+    });
+    this.moveChannel = moves;
+    moves.onopen = () => {
+      if (!this.grant) return;
+      moves.send(
+        encodeInputMessage({
+          t: 'hello',
+          grantId: this.grant.grantId,
+          token: this.grant.token,
+        }),
+      );
+    };
+
     try {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -206,20 +230,42 @@ export class ControlControllerSession {
 
   /** Sends one frame. Returns false when the channel is not usable. */
   send(frame: InputFrame): boolean {
+    if (!this.open) return false;
+    const pointerOnly =
+      frame.keys.length === 0 &&
+      frame.buttons.length === 0 &&
+      frame.wheel === 0 &&
+      (frame.moves.length > 0 || Boolean(frame.to));
+    const moves = this.moveChannel;
+    if (pointerOnly && moves && moves.readyState === 'open') {
+      if (moves.bufferedAmount > INPUT_MAX_BUFFERED_BYTES) return false;
+      try {
+        moves.send(encodeInputMessage(frame));
+        this.trackSent(frame.seq);
+        return true;
+      } catch {
+        // Fall back to the reliable channel rather than lose the movement.
+      }
+    }
     const channel = this.channel;
-    if (!this.open || !channel || channel.readyState !== 'open') return false;
+    if (!channel || channel.readyState !== 'open') return false;
     const transitional = frame.keys.length > 0 || frame.buttons.length > 0;
     if (!transitional && channel.bufferedAmount > INPUT_MAX_BUFFERED_BYTES) return false;
     try {
       channel.send(encodeInputMessage(frame));
-      this.sent.set(frame.seq, performance.now());
-      if (this.sent.size > 120) {
-        const oldest = this.sent.keys().next().value;
-        if (oldest !== undefined) this.sent.delete(oldest);
-      }
+      this.trackSent(frame.seq);
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /** Remembers when a frame was sent, so an ack can measure the round trip. */
+  private trackSent(seq: number): void {
+    this.sent.set(seq, performance.now());
+    if (this.sent.size > 120) {
+      const oldest = this.sent.keys().next().value;
+      if (oldest !== undefined) this.sent.delete(oldest);
     }
   }
 
@@ -252,6 +298,16 @@ export class ControlControllerSession {
         // Already closed.
       }
     }
+    const moves = this.moveChannel;
+    this.moveChannel = null;
+    if (moves) {
+      moves.onopen = null;
+      try {
+        moves.close();
+      } catch {
+        // Already closed.
+      }
+    }
     const pc = this.pc;
     this.pc = null;
     if (pc) {
@@ -270,9 +326,12 @@ export class ControlControllerSession {
 export class ControlHostSession {
   private pc: RTCPeerConnection | null = null;
   private channel: RTCDataChannel | null = null;
+  /** Unreliable, unordered channel for pointer movement only. */
+  private moveChannel: RTCDataChannel | null = null;
   private pendingIce: RTCIceCandidateInit[] = [];
   private remoteSet = false;
   private readonly receiver: InputReceiver;
+  private readonly moveReceiver: InputReceiver;
   private closedByUs = false;
   private active = false;
   /** Acks are sent at most four times a second (see receive). */
@@ -282,6 +341,14 @@ export class ControlHostSession {
     // The deadline is enforced on every frame, not only while signalling:
     // an open channel sends no server message, so nothing else would stop it.
     this.receiver = new InputReceiver(
+      deps.grant.grantId,
+      deps.grant.token,
+      undefined,
+      deps.grant.expiresAt ?? null,
+    );
+    // Movement has its own sequence space and its own frame budget, because it
+    // arrives on its own channel.
+    this.moveReceiver = new InputReceiver(
       deps.grant.grantId,
       deps.grant.token,
       undefined,
@@ -365,6 +432,18 @@ export class ControlHostSession {
   }
 
   private attach(channel: RTCDataChannel): void {
+    if (channel.label === 'meldrift-move') {
+      // Movement only: losing a message costs a few pixels of cursor travel,
+      // never a held key. A closed move channel therefore does not end control.
+      this.moveChannel = channel;
+      channel.onmessage = (event) => {
+        void this.receiveMove(event.data);
+      };
+      channel.onclose = () => {
+        if (this.moveChannel === channel) this.moveChannel = null;
+      };
+      return;
+    }
     if (channel.label !== 'meldrift-input') {
       channel.close();
       return;
@@ -400,8 +479,17 @@ export class ControlHostSession {
       return;
     }
     if (verdict !== 'accepted') return;
+    await this.apply(message);
+  }
+
+  /**
+   * Injects one accepted frame and acknowledges it. The ack goes on the
+   * reliable channel even for a movement frame, so the latency read-out keeps
+   * working while the player only moves the mouse.
+   */
+  private async apply(frame: InputFrame): Promise<void> {
     try {
-      await this.deps.onInput(message);
+      await this.deps.onInput(frame);
     } catch (error) {
       const text =
         error instanceof Error
@@ -414,20 +502,43 @@ export class ControlHostSession {
       this.notifyController(text);
       return;
     }
+    this.sendAck(frame.seq);
+  }
+
+  private sendAck(seq: number): void {
     const channel = this.channel;
-    if (channel && channel.readyState === 'open') {
-      // One ack carries the round trip. Acking every input frame (up to ~125 a
-      // second) doubled the messages for no more accuracy and made the
-      // controller re-render its room at mouse rate.
-      const now = performance.now();
-      if (now - this.lastAckAt < 250) return;
-      this.lastAckAt = now;
-      try {
-        channel.send(encodeInputMessage({ t: 'ack', seq: message.seq }));
-      } catch {
-        // Ack loss only affects the latency display.
-      }
+    if (!channel || channel.readyState !== 'open') return;
+    // One ack carries the round trip. Acking every input frame (up to ~125 a
+    // second) doubled the messages for no more accuracy and made the
+    // controller re-render its room at mouse rate.
+    const now = performance.now();
+    if (now - this.lastAckAt < 250) return;
+    this.lastAckAt = now;
+    try {
+      channel.send(encodeInputMessage({ t: 'ack', seq }));
+    } catch {
+      // Ack loss only affects the latency display.
     }
+  }
+
+  /** Pointer movement from the unreliable channel. */
+  private async receiveMove(raw: unknown): Promise<void> {
+    const message = parseInputMessage(raw);
+    if (!message) return;
+    if (message.t === 'hello') {
+      this.moveReceiver.handshake(message);
+      return;
+    }
+    if (message.t !== 'input') return;
+    // The reliable channel proves the grant first; a move never arrives before it.
+    if (!this.active) return;
+    const verdict = this.moveReceiver.accept(message);
+    if (verdict === 'expired') {
+      this.fail('The control grant expired. Ask the host to grant control again.');
+      return;
+    }
+    if (verdict !== 'accepted') return;
+    await this.apply(message);
   }
 
   private lastNotice = '';
@@ -479,6 +590,17 @@ export class ControlHostSession {
       channel.onclose = null;
       try {
         channel.close();
+      } catch {
+        // Already closed.
+      }
+    }
+    const moves = this.moveChannel;
+    this.moveChannel = null;
+    if (moves) {
+      moves.onmessage = null;
+      moves.onclose = null;
+      try {
+        moves.close();
       } catch {
         // Already closed.
       }
