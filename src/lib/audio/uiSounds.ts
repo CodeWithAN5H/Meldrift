@@ -299,12 +299,13 @@ export function playUiSound(event: UiSoundEvent): void {
  * and everything fades out before the overlay leaves. It is longer than a UI
  * cue, so it is scheduled as one graph instead of a RECIPES entry.
  *
- * `enabled` comes from the saved setting, because the workspace is not loaded
- * yet when the intro starts.
+ * It reads the saved setting from the workspace store, so it must be called
+ * after the workspace has loaded.
  */
-export function playBootIntro(enabled: boolean): void {
-  if (!enabled || typeof window === 'undefined') return;
+export function playBootIntro(): void {
+  if (typeof window === 'undefined') return;
   const settings = useWorkspace.getState().settings;
+  if (!settings.uiSounds) return;
   const volume = Math.min(1, Math.max(0, settings.uiSoundVolume / 100));
   if (volume <= 0.001) return;
 
