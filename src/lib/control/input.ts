@@ -68,7 +68,11 @@ export type InputMessage =
   | InputFrame
   | { t: 'ack'; seq: number }
   /** Host → controller: why input is not reaching the host's PC. */
-  | { t: 'notice'; text: string };
+  | { t: 'notice'; text: string }
+  /** Host → controller: an app hides the pointer (a game in mouse look). */
+  | { t: 'cursor'; hidden: boolean }
+  /** Controller → host: the controller paused or resumed sending input. */
+  | { t: 'pause'; paused: boolean };
 
 function isInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value);
@@ -107,6 +111,14 @@ export function parseInputMessage(raw: unknown): InputMessage | null {
     if (typeof message.text !== 'string') return null;
     const text = message.text.trim().slice(0, INPUT_MAX_NOTICE);
     return text ? { t: 'notice', text } : null;
+  }
+
+  if (message.t === 'cursor') {
+    return isBool(message.hidden) ? { t: 'cursor', hidden: message.hidden } : null;
+  }
+
+  if (message.t === 'pause') {
+    return isBool(message.paused) ? { t: 'pause', paused: message.paused } : null;
   }
 
   if (message.t !== 'input') return null;
@@ -309,6 +321,11 @@ export class HeldInput {
 
   get keyCount(): number {
     return this.keys.size;
+  }
+
+  /** The codes of the keys held right now. */
+  keyCodes(): string[] {
+    return [...this.keys.keys()];
   }
 
   get buttonCount(): number {

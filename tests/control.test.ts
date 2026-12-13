@@ -599,3 +599,91 @@ describe('injection pump', () => {
     expect(pump.depth).toBe(0);
   });
 });
+
+describe('mouse look and pause messages', () => {
+  it('tells the controller when the host pointer hides, once per change', async () => {
+    FakePeerConnection.instances = [];
+    const host = new ControlHostSession({
+      iceServers: [],
+      grant,
+      send: () => undefined,
+      onActive: vi.fn(),
+      onClosed: vi.fn(),
+      onInput: vi.fn(async () => undefined),
+      onError: vi.fn(),
+      createPeerConnection: makePc(),
+    });
+    await host.handleOffer('grant-1', 'input-offer');
+    const channel = new FakeChannel('meldrift-input');
+    FakePeerConnection.instances[0].ondatachannel?.({ channel });
+    channel.open();
+
+    // Nothing is said before the controller proved its grant.
+    host.setCursorHidden(true);
+    expect(channel.sent).toHaveLength(0);
+
+    channel.receive(JSON.stringify({ t: 'hello', grantId: 'grant-1', token: 'secret-token' }));
+    host.setCursorHidden(true);
+    host.setCursorHidden(true);
+    host.setCursorHidden(false);
+    const cursor = channel.sent.map((raw) => JSON.parse(raw) as { t: string; hidden?: boolean });
+    expect(cursor.filter((message) => message.t === 'cursor')).toEqual([
+      { t: 'cursor', hidden: true },
+      { t: 'cursor', hidden: false },
+    ]);
+    host.close();
+  });
+
+  it('passes the controller pause to the host only after the handshake', async () => {
+    FakePeerConnection.instances = [];
+    const onControllerPause = vi.fn();
+    const host = new ControlHostSession({
+      iceServers: [],
+      grant,
+      send: () => undefined,
+      onActive: vi.fn(),
+      onClosed: vi.fn(),
+      onInput: vi.fn(async () => undefined),
+      onError: vi.fn(),
+      onControllerPause,
+      createPeerConnection: makePc(),
+    });
+    await host.handleOffer('grant-1', 'input-offer');
+    const channel = new FakeChannel('meldrift-input');
+    FakePeerConnection.instances[0].ondatachannel?.({ channel });
+    channel.open();
+
+    channel.receive(JSON.stringify({ t: 'pause', paused: true }));
+    expect(onControllerPause).not.toHaveBeenCalled();
+    channel.receive(JSON.stringify({ t: 'hello', grantId: 'grant-1', token: 'secret-token' }));
+    channel.receive(JSON.stringify({ t: 'pause', paused: true }));
+    channel.receive(JSON.stringify({ t: 'pause', paused: 'yes' }));
+    channel.receive(JSON.stringify({ t: 'pause', paused: false }));
+    expect(onControllerPause.mock.calls).toEqual([[true], [false]]);
+    host.close();
+  });
+
+  it('gives the controller the host pointer state and sends its pause', async () => {
+    FakePeerConnection.instances = [];
+    const onCursor = vi.fn();
+    const controller = new ControlControllerSession({
+      iceServers: [],
+      send: () => undefined,
+      onOpen: vi.fn(),
+      onClosed: vi.fn(),
+      onLatency: vi.fn(),
+      onError: vi.fn(),
+      onCursor,
+      createPeerConnection: makePc(),
+    });
+    await controller.start(grant);
+    const channel = FakePeerConnection.instances[0].channels[0];
+    channel.open();
+    channel.receive(JSON.stringify({ t: 'cursor', hidden: true }));
+    expect(onCursor).toHaveBeenCalledWith(true);
+
+    controller.sendPause(true);
+    expect(JSON.parse(channel.sent.at(-1) ?? '{}')).toEqual({ t: 'pause', paused: true });
+    controller.stop();
+  });
+});

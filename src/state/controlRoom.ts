@@ -26,9 +26,10 @@ import {
   isDesktopTarget,
   type ArmedTarget,
   type ControlTarget,
+  type NativeKey,
 } from '@/lib/control/desktop';
 import { chooseTargetId } from '@/lib/control/targets';
-import { isBlockedCombination, keyStrokeFor } from '@/lib/control/keys';
+import { codeForVirtualKey, isBlockedCombination, keyStrokeFor } from '@/lib/control/keys';
 
 /* --------------------------------------------------------------------------
    Remote control and player handoff (M5).
@@ -78,11 +79,27 @@ export interface ControlRoomState {
    * a click resumes control instead of forcing a new request.
    */
   inputPaused: boolean;
+  /**
+   * The controller paused on purpose (Pause button or Ctrl+Alt+Shift+P) to use
+   * their own PC. Like `inputPaused` nothing is sent and the session stays
+   * connected, but it only ends through Resume, never by clicking the picture.
+   */
+  pausedByUser: boolean;
+  /** Controller: the host's pointer is hidden, so a game is in mouse look. */
+  hostCursorHidden: boolean;
+  /** Host: the controller paused sending input. */
+  controllerPaused: boolean;
   /** Set by Windows lock; cleared only by a fresh explicit control action. */
   lockSuspended: boolean;
   suspendForLock: (reason: string) => void;
   pauseInput: (reason?: string) => void;
   resumeInput: () => void;
+  /** Controller: stop sending input and give this PC back, keeping the session. */
+  pauseControl: () => void;
+  /** Controller: send input again without reconnecting. */
+  resumeControl: () => void;
+  /** A key captured natively (system shortcuts) on its way to the host. */
+  pressNativeKey: (key: NativeKey) => void;
   busy: boolean;
   enterRoom: (roomId: string) => void;
   leaveRoom: () => void;
@@ -213,6 +230,44 @@ function installDesktopListeners(): void {
       useControlRoom.getState().emergencyStop();
     })
     .then((off) => listeners.push(off));
+  void controlDesktop
+    .onNativeKey((key) => useControlRoom.getState().pressNativeKey(key))
+    .then((off) => listeners.push(off));
+  void controlDesktop
+    .onPauseChord(() => {
+      const state = useControlRoom.getState();
+      if (state.local !== 'active') return;
+      if (state.pausedByUser) state.resumeControl();
+      else state.pauseControl();
+    })
+    .then((off) => listeners.push(off));
+}
+
+/** Host: how often the host PC's pointer visibility is checked. */
+const CURSOR_POLL_MS = 150;
+let cursorTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Host: tells the controller when a game hides the pointer (mouse look). */
+function startCursorWatch(): void {
+  stopCursorWatch();
+  if (!controlDesktop.available()) return;
+  let checking = false;
+  cursorTimer = setInterval(() => {
+    if (checking || !hostSession?.isActive) return;
+    checking = true;
+    void controlDesktop
+      .cursorHidden()
+      .then((hidden) => hostSession?.setCursorHidden(hidden))
+      .catch(() => undefined)
+      .finally(() => {
+        checking = false;
+      });
+  }, CURSOR_POLL_MS);
+}
+
+function stopCursorWatch(): void {
+  if (cursorTimer) clearInterval(cursorTimer);
+  cursorTimer = null;
 }
 
 function flush(): void {
@@ -268,6 +323,8 @@ function closeHostSession(): void {
   pump = null;
   hostSession?.close();
   hostSession = null;
+  stopCursorWatch();
+  if (useControlRoom.getState().controllerPaused) useControlRoom.setState({ controllerPaused: false });
 }
 
 function stopControllerSession(): void {
@@ -299,6 +356,9 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   latencyMs: null,
   heldCount: 0,
   inputPaused: false,
+  pausedByUser: false,
+  hostCursorHidden: false,
+  controllerPaused: false,
   lockSuspended: false,
   busy: false,
 
@@ -335,6 +395,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       latencyMs: null,
       heldCount: 0,
       inputPaused: false,
+      pausedByUser: false,
       lockSuspended: true,
       session: state.session
         ? {
@@ -362,8 +423,50 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
   },
 
   resumeInput: () => {
-    if (!get().inputPaused) return;
+    // A deliberate pause ends only through Resume, never by a click that
+    // happened to land on the picture.
+    if (!get().inputPaused || get().pausedByUser) return;
     set({ inputPaused: false, notice: 'Input resumed.' });
+  },
+
+  pauseControl: () => {
+    const state = get();
+    if (state.local !== 'active' || state.pausedByUser) return;
+    // Every held key and button comes up on the host before input stops, so
+    // nothing stays pressed there while this player uses their own PC.
+    releaseAllInputs();
+    controllerSession?.sendPause(true);
+    set({
+      inputPaused: true,
+      pausedByUser: true,
+      notice: 'Control paused. Your mouse and keyboard work on your PC. Resume or press Ctrl+Alt+Shift+P.',
+    });
+  },
+
+  resumeControl: () => {
+    const state = get();
+    if (state.local !== 'active' || !state.inputPaused) return;
+    controllerSession?.sendPause(false);
+    set({ inputPaused: false, pausedByUser: false, notice: 'You have control again.' });
+  },
+
+  pressNativeKey: (key) => {
+    // Captured keys take the same path as keys the page saw, so held-key
+    // tracking, the window-grant shortcut rules and the wire format match.
+    const code = codeForVirtualKey(key.vk, key.extended);
+    if (!code) return;
+    if (!key.down) {
+      get().releaseKey(code);
+      return;
+    }
+    const heldCodes = held.keyCodes();
+    const has = (...codes: string[]) => codes.some((name) => heldCodes.includes(name));
+    get().pressKey({
+      code,
+      ctrlKey: has('ControlLeft', 'ControlRight'),
+      altKey: has('AltLeft', 'AltRight'),
+      shiftKey: has('ShiftLeft', 'ShiftRight'),
+    });
   },
 
   enterRoom: (roomId) => {
@@ -387,6 +490,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       latencyMs: null,
       heldCount: 0,
       inputPaused: false,
+      pausedByUser: false,
       lockSuspended: false,
       busy: false,
     });
@@ -417,6 +521,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       latencyMs: null,
       heldCount: 0,
       inputPaused: false,
+      pausedByUser: false,
       lockSuspended: false,
       busy: false,
     });
@@ -600,7 +705,13 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         if (roomId) send({ ...signal, roomId } as ClientEvent);
       },
       onOpen: () => {
-        set({ local: 'active', inputPaused: false, notice: 'You have control. Esc releases it.' });
+        set({
+          local: 'active',
+          inputPaused: false,
+          pausedByUser: false,
+          hostCursorHidden: false,
+          notice: 'You have control. Ctrl+Alt+Shift+P pauses it.',
+        });
         useUi.getState().pushToast('You have control of the game', 'success');
       },
       onClosed: (reason) => {
@@ -620,6 +731,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         set({ error: message, local: 'error', grant: null, latencyMs: null });
         useUi.getState().pushToast(message, 'error');
       },
+      onCursor: (hidden) => set({ hostCursorHidden: hidden }),
       onNotice: (text) => {
         // The host's PC refused input: say why instead of clicks silently
         // doing nothing.
@@ -647,6 +759,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       latencyMs: null,
       heldCount: 0,
       inputPaused: false,
+      pausedByUser: false,
       grant: notify ? null : get().grant,
     });
   },
@@ -853,6 +966,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
             onActive: () => {
               const state = get();
               if (state.roomId) sendActive(state.roomId, grant.grantId, true);
+              startCursorWatch();
             },
             onClosed: (reason) => {
               const state = get();
@@ -866,6 +980,14 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
               return pump.push(frame);
             },
             onError: (message) => reportHostError(message, set),
+            onControllerPause: (paused) => {
+              const name = grant.controller.displayName;
+              set({
+                controllerPaused: paused,
+                notice: paused ? `${name} paused control.` : `${name} has control again.`,
+              });
+              useUi.getState().pushToast(paused ? `${name} paused control` : `${name} resumed control`, 'info');
+            },
           });
           set({ grant, notice: `${grant.controller.displayName} has control.`, error: null });
         }

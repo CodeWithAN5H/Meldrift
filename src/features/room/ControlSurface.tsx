@@ -1,26 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Gamepad2, Lock, Maximize2, Minimize2, Monitor, MousePointer2, ShieldAlert } from 'lucide-react';
+import {
+  Gamepad2,
+  Lock,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  MousePointer2,
+  Pause,
+  Play,
+  ShieldAlert,
+} from 'lucide-react';
 import { Button } from '@/components/ui';
 import { useControlRoom } from '@/state/controlRoom';
-import { isDesktopLabel } from '@/lib/control/desktop';
+import { controlDesktop, isDesktopLabel } from '@/lib/control/desktop';
 import { pointOnVideo } from '@/lib/control/pointer';
 
 /* --------------------------------------------------------------------------
    The controller's capture surface.
 
-   The mouse works like a remote-desktop tool by default: the pointer is not
-   captured, and every move and click is sent as a position on the picture, so
-   a click lands exactly where it was made. Games that need relative mouse look
-   can lock the mouse (window grants only); a locked mouse sends movement.
+   The mouse works like a remote-desktop tool by default: an ordinary pointer,
+   and every move and click is sent as a position on the picture, so a click
+   lands exactly where it was made.
 
-   Escape is an ordinary key for the host's PC: apps and games need it. Control
-   ends only through the Release button or the room control, never by a stray
-   key press. With a locked mouse the browser itself frees the mouse on Escape.
+   Games turn the camera with relative mouse movement, which absolute positions
+   cannot carry: they stop at the edge of the picture, so the camera stopped
+   turning too. When the host's game hides its pointer (mouse look), the next
+   click locks the mouse and movement is sent as deltas with no edge, and the
+   lock is let go again when the game shows its pointer. "Lock mouse" does the
+   same by hand.
 
-   Losing window focus does stop input, because a background window must not
-   keep a key held down on the host: every held key/button is released and the
-   surface waits for a click. The session and the host's grant stay alive, so
-   resuming is instant.
+   In the desktop app every key, system shortcuts included (Windows key, Win+D,
+   Alt+Tab, Ctrl+Esc), is taken from Windows while this surface has focus, so it
+   reaches the host instead of this PC (see keycapture.rs). In a browser the
+   Keyboard Lock API does what it can in fullscreen.
+
+   Pause (or Ctrl+Alt+Shift+P) stops input and gives this PC back without
+   ending the session; Resume carries on instantly. Losing window focus pauses
+   too, and a click resumes. Either way every held key/button is released on
+   the host first.
    -------------------------------------------------------------------------- */
 
 interface KeyboardLock {
@@ -64,14 +81,26 @@ export function ControlSurface({
   const release = useControlRoom((state) => state.release);
   const pauseInput = useControlRoom((state) => state.pauseInput);
   const resumeInput = useControlRoom((state) => state.resumeInput);
+  const pausedByUser = useControlRoom((state) => state.pausedByUser);
+  const pauseControl = useControlRoom((state) => state.pauseControl);
+  const resumeControl = useControlRoom((state) => state.resumeControl);
+  const hostCursorHidden = useControlRoom((state) => state.hostCursorHidden);
   const [locked, setLocked] = useState(false);
   const [focused, setFocused] = useState(false);
+  /** The surface (not just the window) has keyboard focus. */
+  const [surfaceFocused, setSurfaceFocused] = useState(false);
+  /** System shortcuts are captured natively (desktop app). */
+  const [nativeKeys, setNativeKeys] = useState(false);
 
   const active = local === 'active';
   const activeRef = useRef(active);
   activeRef.current = active;
   const pausedRef = useRef(inputPaused);
   pausedRef.current = inputPaused;
+  const cursorHiddenRef = useRef(hostCursorHidden);
+  cursorHiddenRef.current = hostCursorHidden;
+  /** The lock was taken because the host's game hid its pointer. */
+  const autoLocked = useRef(false);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -102,7 +131,9 @@ export function ControlSurface({
     // Pointer lock is a mouse convenience, not the control session. Losing it
     // (Escape, tab switch, OS gesture) leaves the grant untouched.
     const onPointerLock = () => {
-      setLocked(document.pointerLockElement === surfaceRef.current);
+      const nowLocked = document.pointerLockElement === surfaceRef.current;
+      if (!nowLocked) autoLocked.current = false;
+      setLocked(nowLocked);
     };
     document.addEventListener('pointerlockchange', onPointerLock);
     return () => document.removeEventListener('pointerlockchange', onPointerLock);
@@ -117,31 +148,107 @@ export function ControlSurface({
     resumeInput();
   }, [resumeInput]);
 
-  /** Game mouse: relative movement for mouse look. Window grants only. */
-  const lockMouse = useCallback(() => {
+  /**
+   * Game mouse: hides the pointer and sends raw relative movement with no edge,
+   * so a camera turns as far as the mouse moves. Must run inside a click.
+   */
+  const requestLock = useCallback((auto: boolean) => {
     const surface = surfaceRef.current;
-    if (!surface) return;
-    focusSurface();
-    if (locked) return;
+    if (!surface || document.pointerLockElement === surface) return;
+    autoLocked.current = auto;
+    const lock = (options?: { unadjustedMovement: boolean }) =>
+      (surface.requestPointerLock as (options?: unknown) => Promise<void> | void)?.call(surface, options);
     try {
-      const request = surface.requestPointerLock?.();
-      if (request && typeof (request as Promise<void>).catch === 'function') {
-        (request as Promise<void>).catch(() => undefined);
+      // Unadjusted movement skips this PC's pointer acceleration, so the host's
+      // game gets the same counts the mouse produced.
+      const request = lock({ unadjustedMovement: true });
+      if (request && typeof request.catch === 'function') {
+        request.catch(() => {
+          try {
+            const plain = lock();
+            if (plain && typeof plain.catch === 'function') plain.catch(() => undefined);
+          } catch {
+            // Pointer lock is optional; the absolute pointer keeps working.
+          }
+        });
       }
     } catch {
       // Pointer lock is optional; the absolute pointer keeps working.
     }
-  }, [focusSurface, locked]);
+  }, []);
+
+  const lockMouse = useCallback(() => {
+    focusSurface();
+    requestLock(false);
+  }, [focusSurface, requestLock]);
+
+  const unlockMouse = useCallback(() => {
+    autoLocked.current = false;
+    if (document.pointerLockElement) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // Not locked.
+      }
+    }
+  }, []);
 
   useEffect(() => {
-    // In fullscreen on an entire-screen grant, ask the browser to pass system
-    // keys (Alt+Tab, the Windows key) to the page instead of this PC's shell.
+    // The host's game showed its pointer again (a menu, alt-tab): give the
+    // ordinary pointer back if the lock was taken for mouse look.
+    if (!hostCursorHidden && autoLocked.current) unlockMouse();
+  }, [hostCursorHidden, unlockMouse]);
+
+  useEffect(() => {
+    // A paused player gets their mouse back.
+    if (pausedByUser) unlockMouse();
+  }, [pausedByUser, unlockMouse]);
+
+  // Desktop app: take keys from Windows while this surface has focus, so system
+  // shortcuts reach the host. Armed for the whole session so the pause chord
+  // works while paused.
+  const capturing = active && !inputPaused && surfaceFocused;
+  useEffect(() => {
+    if (!active || !controlDesktop.available()) return;
+    let cancelled = false;
+    void controlDesktop
+      .captureKeys(true, capturing)
+      .then((installed) => {
+        if (!cancelled) setNativeKeys(installed);
+      })
+      .catch(() => {
+        if (!cancelled) setNativeKeys(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, capturing]);
+  useEffect(() => {
+    if (!active || !controlDesktop.available()) return;
+    return () => {
+      void controlDesktop.captureKeys(false, false).catch(() => undefined);
+      setNativeKeys(false);
+    };
+  }, [active]);
+
+  useEffect(() => {
+    // Browser fallback: in fullscreen, ask the browser to pass system keys
+    // (Alt+Tab, the Windows key, Esc) to the page instead of this PC's shell.
     // The host PC still decides whether to accept them.
-    if (!active || !desktop || !fullscreen) return;
+    if (!active || nativeKeys) return;
     const keyboard = keyboardApi();
-    void keyboard?.lock?.().catch(() => undefined);
-    return () => keyboard?.unlock?.();
-  }, [active, desktop, fullscreen]);
+    if (!keyboard?.lock) return;
+    const apply = () => {
+      if (document.fullscreenElement) void keyboard.lock?.().catch(() => undefined);
+      else keyboard.unlock?.();
+    };
+    apply();
+    document.addEventListener('fullscreenchange', apply);
+    return () => {
+      document.removeEventListener('fullscreenchange', apply);
+      keyboard.unlock?.();
+    };
+  }, [active, nativeKeys, fullscreen]);
 
   useEffect(() => {
     if (!active) return;
@@ -199,8 +306,19 @@ export function ControlSurface({
       // Only left/middle/right exist on the host.
       if (event.button > 2) return;
       if (pausedRef.current) resumeInput();
+      // Still paused: the player paused on purpose, and only Resume ends that.
+      if (useControlRoom.getState().inputPaused) return;
       surface.focus();
       if (locked) {
+        pressMouse(event.button as 0 | 1 | 2, true);
+        event.preventDefault();
+        return;
+      }
+      if (cursorHiddenRef.current) {
+        // The host's game is in mouse look: take the lock (this click is the
+        // gesture the browser requires) and press without a position, which
+        // would snap the camera.
+        requestLock(true);
         pressMouse(event.button as 0 | 1 | 2, true);
         event.preventDefault();
         return;
@@ -216,7 +334,8 @@ export function ControlSurface({
       if (!activeRef.current || event.button > 2) return;
       // A release is always sent, even over the HUD or outside the picture,
       // so a button can never stay held on the host.
-      const point = locked ? null : pointOnVideo(video, event.clientX, event.clientY);
+      const relative = locked || cursorHiddenRef.current;
+      const point = relative ? null : pointOnVideo(video, event.clientX, event.clientY);
       pressMouse(event.button as 0 | 1 | 2, false, point ?? undefined);
     };
     const onWheel = (event: WheelEvent) => {
@@ -266,6 +385,7 @@ export function ControlSurface({
   }, [
     active,
     locked,
+    requestLock,
     pressKey,
     releaseKey,
     moveMouse,
@@ -297,6 +417,12 @@ export function ControlSurface({
       data-paused={inputPaused}
       data-mode={desktop ? 'desktop' : 'window'}
       onMouseDown={() => setFocused(true)}
+      onFocus={() => setSurfaceFocused(true)}
+      onBlur={(event) => {
+        // Focus moving to a HUD button stays inside the surface.
+        const next = event.relatedTarget as Node | null;
+        if (!next || !event.currentTarget.contains(next)) setSurfaceFocused(false);
+      }}
     >
       <video ref={videoRef} className="md-stream__video" autoPlay muted={muted} playsInline />
       <span className="md-stream__srlabel">{label}</span>
@@ -311,28 +437,53 @@ export function ControlSurface({
         <span className="md-controlsurface__hint">
           {locked ? (
             <>
-              <ShieldAlert size={11} /> Esc frees the mouse
+              <Lock size={11} /> Game mouse:{' '}
+              {nativeKeys ? 'Ctrl+Alt+Shift+P pauses and frees it' : 'Esc frees it'}
             </>
           ) : notice && /protected|behind another window|blocked|not sent/i.test(notice) ? (
             <>
               <ShieldAlert size={11} /> {notice}
             </>
+          ) : hostCursorHidden && !inputPaused ? (
+            <>
+              <Lock size={11} /> The game is using mouse look: click to turn the camera freely
+            </>
           ) : (
             <>
-              <MousePointer2 size={11} /> Your mouse and keyboard go straight to the host. Release ends control.
+              <MousePointer2 size={11} />
+              {nativeKeys
+                ? 'Every key, Win and Alt+Tab included, goes to the host. Ctrl+Alt+Shift+P pauses.'
+                : 'Your mouse and keyboard go straight to the host. Release ends control.'}
             </>
           )}
         </span>
-        {!desktop && !locked ? (
+        {!locked && !inputPaused ? (
           <Button
             size="sm"
             icon={<Lock size={12} />}
             onClick={lockMouse}
-            title="For games with mouse look: hides your pointer and sends movement. Esc frees it."
+            title="For games with mouse look: hides your pointer and sends movement with no screen edge."
           >
             Lock mouse
           </Button>
         ) : null}
+        {pausedByUser ? (
+          <Button size="sm" variant="primary" icon={<Play size={12} />} onClick={() => {
+            resumeControl();
+            surfaceRef.current?.focus();
+          }}>
+            Resume
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            icon={<Pause size={12} />}
+            onClick={pauseControl}
+            title="Stop sending input and use your own PC. The session stays connected. Ctrl+Alt+Shift+P"
+          >
+            Pause
+          </Button>
+        )}
         {onToggleFullscreen ? (
           <Button
             size="sm"
@@ -348,7 +499,28 @@ export function ControlSurface({
         </Button>
       </div>
 
-      {inputPaused ? (
+      {pausedByUser ? (
+        <div className="md-controlsurface__pausecard" role="status">
+          <strong>Control paused</strong>
+          <span>
+            Nothing is sent to the host. Your mouse and keyboard work on your own PC, and the
+            session stays connected.
+          </span>
+          <Button
+            variant="primary"
+            icon={<Play size={14} />}
+            onClick={() => {
+              resumeControl();
+              surfaceRef.current?.focus();
+            }}
+          >
+            Resume control
+          </Button>
+          <span>
+            or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>
+          </span>
+        </div>
+      ) : inputPaused ? (
         <button type="button" className="md-controlsurface__capture" onClick={focusSurface}>
           <ShieldAlert size={16} />
           Input paused because this window lost focus. Held keys were released.
@@ -372,7 +544,13 @@ export function ControlIndicator({
   return (
     <span className="md-control__stagebadge" data-mine={mine} data-paused={paused}>
       <Gamepad2 size={11} />
-      {mine ? (paused ? 'Control paused' : 'You have control') : `${name} is controlling`}
+      {mine
+        ? paused
+          ? 'Control paused'
+          : 'You have control'
+        : paused
+          ? `${name} paused control`
+          : `${name} is controlling`}
     </span>
   );
 }

@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useControlRoom } from '@/state/controlRoom';
 import { pointOnPicture } from '@/lib/control/pointer';
 import {
   InjectionPump,
@@ -9,7 +10,7 @@ import {
 } from '@/lib/control/input';
 import { isDesktopLabel, isDesktopTarget } from '@/lib/control/desktop';
 import { chooseTargetId } from '@/lib/control/targets';
-import { CONTROL_KEY_MAP, isBlockedCombination } from '@/lib/control/keys';
+import { CONTROL_KEY_MAP, codeForVirtualKey, isBlockedCombination } from '@/lib/control/keys';
 
 /* Entire-screen remote control: absolute pointer, notices and target kinds. */
 
@@ -128,5 +129,83 @@ describe('entire-screen targets', () => {
     expect(CONTROL_KEY_MAP.MetaLeft).toEqual({ scan: 0x5b, vk: 0x5b, extended: true });
     // Window grants still refuse them before they leave the controller.
     expect(isBlockedCombination({ code: 'MetaLeft' })).toBe(true);
+  });
+});
+
+describe('captured system keys', () => {
+  it('finds the key a native virtual key code stands for', () => {
+    expect(codeForVirtualKey(0x5b, true)).toBe('MetaLeft');
+    expect(codeForVirtualKey(0x09, false)).toBe('Tab');
+    expect(codeForVirtualKey(0xa4, false)).toBe('AltLeft');
+    expect(codeForVirtualKey(0xa5, true)).toBe('AltRight');
+    expect(codeForVirtualKey(0x1b, false)).toBe('Escape');
+    // Numpad Enter and Enter share a virtual key; the extended flag tells them apart.
+    expect(codeForVirtualKey(0x0d, false)).toBe('Enter');
+    expect(codeForVirtualKey(0x0d, true)).toBe('NumpadEnter');
+    expect(codeForVirtualKey(0xff, false)).toBeNull();
+  });
+});
+
+describe('pausing control', () => {
+  const screenGrant = {
+    grantId: 'grant-1',
+    token: 'secret-token',
+    hostUserId: 'host-1',
+    controller: { userId: 'viewer-1', displayName: 'Viewer' },
+    targetLabel: 'Entire screen 1 · Desktop',
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal('window', { setTimeout: () => 0 });
+    useControlRoom.getState().stopControlling(false);
+    useControlRoom.setState({
+      roomId: 'room-1',
+      local: 'active',
+      grant: screenGrant as never,
+      inputPaused: false,
+      pausedByUser: false,
+      heldCount: 0,
+    });
+    // Pausing releases whatever an earlier test left held.
+    useControlRoom.getState().pauseControl();
+    useControlRoom.getState().resumeControl();
+  });
+
+  it('stops input, releases held keys and survives clicks until Resume', () => {
+    const state = useControlRoom.getState();
+    expect(state.pressKey({ code: 'KeyW' })).toBe(true);
+    expect(useControlRoom.getState().heldCount).toBe(1);
+
+    state.pauseControl();
+    expect(useControlRoom.getState()).toMatchObject({
+      inputPaused: true,
+      pausedByUser: true,
+      heldCount: 0,
+      local: 'active',
+    });
+    // Nothing reaches the host while paused, and a stray click does not resume.
+    expect(useControlRoom.getState().pressKey({ code: 'KeyA' })).toBe(false);
+    useControlRoom.getState().resumeInput();
+    expect(useControlRoom.getState().inputPaused).toBe(true);
+
+    useControlRoom.getState().resumeControl();
+    expect(useControlRoom.getState()).toMatchObject({ inputPaused: false, pausedByUser: false });
+    expect(useControlRoom.getState().pressKey({ code: 'KeyA' })).toBe(true);
+  });
+
+  it('forwards captured system keys on a screen grant and keeps them off window grants', () => {
+    const { pressNativeKey } = useControlRoom.getState();
+    pressNativeKey({ vk: 0x5b, scan: 0x5b, extended: true, down: true });
+    expect(useControlRoom.getState().heldCount).toBe(1);
+    pressNativeKey({ vk: 0x5b, scan: 0x5b, extended: true, down: false });
+    expect(useControlRoom.getState().heldCount).toBe(0);
+
+    useControlRoom.setState({ grant: { ...screenGrant, targetLabel: 'RDR2 · RDR2.exe' } as never });
+    // Alt+Tab on a window grant would leave the game: Alt goes, Tab does not.
+    pressNativeKey({ vk: 0xa4, scan: 0x38, extended: false, down: true });
+    pressNativeKey({ vk: 0x09, scan: 0x0f, extended: false, down: true });
+    expect(useControlRoom.getState().heldCount).toBe(1);
+    pressNativeKey({ vk: 0xa4, scan: 0x38, extended: false, down: false });
+    expect(useControlRoom.getState().heldCount).toBe(0);
   });
 });

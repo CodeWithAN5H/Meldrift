@@ -902,12 +902,48 @@
 }
 
 /* The controller's video surface captures the mouse and keyboard. */
+/* An ordinary pointer: the controller points at the host's screen the way
+   they would at their own. A locked (game) mouse hides it instead. */
 .md-controlsurface {
   position: absolute;
   inset: 0;
   outline: none;
-  cursor: crosshair;
+  cursor: default;
   background: var(--bg-void);
+}
+
+/* Paused on purpose: a card the player cannot dismiss by accident. */
+.md-controlsurface__pausecard {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, 86%);
+  padding: 16px 20px;
+  border-radius: var(--r-xl);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-float-strong);
+  box-shadow: var(--shadow-float);
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.md-controlsurface__pausecard strong {
+  color: var(--text-primary);
+  font-size: var(--fs-base);
+}
+
+.md-controlsurface__pausecard kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
 }
 
 .md-controlsurface:focus-visible {

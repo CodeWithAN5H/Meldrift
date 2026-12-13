@@ -80,4 +80,29 @@ export const controlDesktop = {
 
   onEmergency: (handler: () => void): Promise<UnlistenFn> =>
     listen<string>('control://emergency', () => handler()),
+
+  /** Host: whether an application (usually a game in mouse look) hides the pointer. */
+  cursorHidden: (): Promise<boolean> => invoke<boolean>('control_cursor_hidden'),
+
+  /**
+   * Controller: take keys from this PC's Windows shell while controlling, so
+   * the Windows key, Alt+Tab and friends reach the host. `armed` keeps the
+   * pause chord (Ctrl+Alt+Shift+P) working while capture itself is off.
+   */
+  captureKeys: (armed: boolean, capturing: boolean): Promise<boolean> =>
+    invoke<boolean>('control_capture_keys', { armed, capturing }),
+
+  onNativeKey: (handler: (key: NativeKey) => void): Promise<UnlistenFn> =>
+    listen<NativeKey>('control://key', (event) => handler(event.payload)),
+
+  onPauseChord: (handler: () => void): Promise<UnlistenFn> =>
+    listen<null>('control://pause-toggle', () => handler()),
 };
+
+/** A key taken from Windows by the controller's keyboard capture. */
+export interface NativeKey {
+  vk: number;
+  scan: number;
+  extended: boolean;
+  down: boolean;
+}

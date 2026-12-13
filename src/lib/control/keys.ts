@@ -164,3 +164,22 @@ export function isBlockedCombination(input: {
 export function keyStrokeFor(code: string): KeyStroke | null {
   return CONTROL_KEY_MAP[code] ?? null;
 }
+
+let byVirtualKey: Map<string, string> | null = null;
+
+/**
+ * The DOM code for a key captured natively (virtual key + extended flag), so
+ * captured keys take the same path as keys the page saw: held-key tracking,
+ * the window-grant shortcut rules and the same wire stroke.
+ */
+export function codeForVirtualKey(vk: number, extended: boolean): string | null {
+  if (!byVirtualKey) {
+    byVirtualKey = new Map();
+    for (const [code, stroke] of Object.entries(CONTROL_KEY_MAP)) {
+      const exact = `${stroke.vk}:${stroke.extended}`;
+      if (!byVirtualKey.has(exact)) byVirtualKey.set(exact, code);
+      if (!byVirtualKey.has(`${stroke.vk}`)) byVirtualKey.set(`${stroke.vk}`, code);
+    }
+  }
+  return byVirtualKey.get(`${vk}:${extended}`) ?? byVirtualKey.get(`${vk}`) ?? null;
+}

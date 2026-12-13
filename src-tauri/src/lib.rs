@@ -1,6 +1,7 @@
 mod commands;
 mod control;
 mod db;
+mod keycapture;
 mod models;
 mod session;
 mod signaling;
@@ -251,6 +252,8 @@ pub fn run() {
             control::control_inject,
             control::control_armed,
             control::control_resume,
+            control::control_cursor_hidden,
+            keycapture::control_capture_keys,
             signaling::signaling_status,
             signaling::signaling_start,
             signaling::signaling_stop,

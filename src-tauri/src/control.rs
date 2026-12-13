@@ -363,6 +363,11 @@ pub fn control_armed() -> Result<Option<ArmedTarget>, String> {
 }
 
 #[tauri::command]
+pub fn control_cursor_hidden() -> bool {
+    platform::cursor_hidden()
+}
+
+#[tauri::command]
 pub fn control_resume() -> Result<ArmedTarget, String> {
     if !crate::session::supported() {
         return Err("Windows session lock detection is unavailable, so remote control cannot resume.".into());
@@ -426,6 +431,34 @@ mod platform {
     struct Point {
         x: i32,
         y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct CursorInfo {
+        size: u32,
+        flags: u32,
+        cursor: isize,
+        position: Point,
+    }
+
+    const CURSOR_SHOWING: u32 = 0x0000_0001;
+
+    /// True while an application hides the mouse pointer, which is what games
+    /// do while the mouse turns the camera. The controller then sends
+    /// relative movement, because absolute positions stop at the screen edge
+    /// and limit how far the camera can turn.
+    pub fn cursor_hidden() -> bool {
+        let mut info = CursorInfo {
+            size: std::mem::size_of::<CursorInfo>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            if GetCursorInfo(&mut info) == 0 {
+                return false;
+            }
+        }
+        info.flags & CURSOR_SHOWING == 0
     }
 
     #[repr(C)]
@@ -532,6 +565,7 @@ mod platform {
         fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
         fn GetSystemMetrics(index: i32) -> i32;
         fn GetCursorPos(point: *mut Point) -> i32;
+        fn GetCursorInfo(info: *mut CursorInfo) -> i32;
         fn WindowFromPoint(point: Point) -> Hwnd;
         fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;
         fn BringWindowToTop(hwnd: Hwnd) -> i32;
@@ -2247,6 +2281,10 @@ mod platform {
 
     pub fn armed() -> Option<ArmedTarget> {
         None
+    }
+
+    pub fn cursor_hidden() -> bool {
+        false
     }
 
     pub fn resume() -> Result<ArmedTarget, String> {

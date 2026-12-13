@@ -188,6 +188,8 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
   const pushToast = useUi((state) => state.pushToast);
   const controlSession = useControlRoom((state) => state.session);
   const controlLocal = useControlRoom((state) => state.local);
+  const controlPausedByUser = useControlRoom((state) => state.pausedByUser);
+  const controllerPaused = useControlRoom((state) => state.controllerPaused);
   const controlRevoke = useControlRoom((state) => state.revoke);
   const controlDisable = useControlRoom((state) => state.disable);
   const selfId = useNetwork((state) => state.user?.id);
@@ -205,7 +207,9 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
     session &&
       watching &&
       mineControl &&
-      (controlLocal === 'active' || controlLocal === 'connecting'),
+      (controlLocal === 'active' || controlLocal === 'connecting') &&
+      // A player who paused to use their own PC gets their desktop back.
+      !controlPausedByUser,
   );
   const [immersive, setImmersive] = useState(false);
   const immersiveRun = useRef(0);
@@ -379,7 +383,7 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
               <ControlIndicator
                 name={controlSession.controller.displayName}
                 mine={false}
-                paused={!controlSession.controllerActive}
+                paused={!controlSession.controllerActive || controllerPaused}
               />
             ) : null}
           </div>
@@ -494,7 +498,7 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
               <ControlIndicator
                 name={controlSession.controller.displayName}
                 mine={mineControl}
-                paused={!controlSession.controllerActive}
+                paused={!controlSession.controllerActive || controllerPaused}
               />
             </div>
           ) : null}

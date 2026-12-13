@@ -44,6 +44,8 @@ export interface ControllerDeps {
   onError: (message: string) => void;
   /** The host explained why input did not reach its PC. */
   onNotice?: (text: string) => void;
+  /** The host PC hid or showed its pointer (a game entering or leaving mouse look). */
+  onCursor?: (hidden: boolean) => void;
   createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
 }
 
@@ -56,6 +58,8 @@ export interface HostControlDeps {
   /** The channel died without a revoke; the host must invalidate the grant. */
   onClosed: (reason: string) => void;
   onInput: (frame: InputFrame) => Promise<void>;
+  /** The controller paused or resumed sending input. */
+  onControllerPause?: (paused: boolean) => void;
   onError: (message: string) => void;
   createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
 }
@@ -143,6 +147,10 @@ export class ControlControllerSession {
         this.deps.onNotice?.(message.text);
         return;
       }
+      if (message?.t === 'cursor') {
+        this.deps.onCursor?.(message.hidden);
+        return;
+      }
       if (!message || message.t !== 'ack') return;
       const sentAt = this.sent.get(message.seq);
       if (sentAt === undefined) return;
@@ -212,6 +220,17 @@ export class ControlControllerSession {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /** Tells the host this player paused or resumed sending input. */
+  sendPause(paused: boolean): void {
+    const channel = this.channel;
+    if (!this.open || !channel || channel.readyState !== 'open') return;
+    try {
+      channel.send(encodeInputMessage({ t: 'pause', paused }));
+    } catch {
+      // The host only loses the "paused" label.
     }
   }
 
@@ -367,6 +386,10 @@ export class ControlHostSession {
       this.deps.onActive();
       return;
     }
+    if (message.t === 'pause') {
+      if (this.active) this.deps.onControllerPause?.(message.paused);
+      return;
+    }
     if (message.t !== 'input') return;
 
     const verdict = this.receiver.accept(message);
@@ -401,6 +424,20 @@ export class ControlHostSession {
 
   private lastNotice = '';
   private lastNoticeAt = 0;
+  private cursorHidden: boolean | null = null;
+
+  /** Tells the controller when the host's pointer is hidden or shown again. */
+  setCursorHidden(hidden: boolean): void {
+    if (!this.active || hidden === this.cursorHidden) return;
+    const channel = this.channel;
+    if (!channel || channel.readyState !== 'open') return;
+    try {
+      channel.send(encodeInputMessage({ t: 'cursor', hidden }));
+      this.cursorHidden = hidden;
+    } catch {
+      // Sent again on the next change of state.
+    }
+  }
 
   /** Tells the controller why input was refused, at most once every 3 s per text. */
   private notifyController(text: string): void {
