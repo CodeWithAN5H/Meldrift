@@ -52,7 +52,12 @@ export function StreamModal({
       ? await switchSource({ roomId, mode, preset })
       : await startHosting({ roomId, mode, preset });
     setBusy(false);
-    if (ok) onClose();
+    if (ok) {
+      onClose();
+      return;
+    }
+    // A cancelled picker is not an error: close in one click, like Cancel.
+    if (!useStreamRoom.getState().error) onClose();
   };
 
   return (
@@ -61,14 +66,22 @@ export function StreamModal({
       subtitle={
         hosting
           ? 'Pick another window or display. The current stream keeps running until the new source is chosen.'
-          : 'Windows will list your open windows and displays. Only the surface you pick is captured.'
+          : mode === 'desktop'
+            ? 'Your main display starts sharing as soon as you press Start streaming.'
+            : 'Windows will list your open windows. Only the window you pick is captured.'
       }
       onClose={onClose}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={busy} onClick={() => void submit()}>
-            {busy ? 'Opening picker…' : hosting ? 'Switch source' : 'Start streaming'}
+            {busy
+              ? mode === 'desktop'
+                ? 'Starting…'
+                : 'Opening picker…'
+              : hosting
+                ? 'Switch source'
+                : 'Start streaming'}
           </Button>
         </>
       }

@@ -212,7 +212,7 @@ export function SessionControlBar({
             : shareStarting
               ? 'Opening the Windows picker…'
               : !mayShare
-                ? 'Only the room host can share a screen'
+                ? 'Join voice before sharing your screen'
                 : streamSession
                   ? 'Someone is already sharing in this room'
                   : online

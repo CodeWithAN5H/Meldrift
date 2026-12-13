@@ -24,7 +24,8 @@
         "transparent": false,
         "backgroundColor": "#0C0F12",
         "theme": "Dark",
-        "visible": false
+        "visible": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --auto-select-desktop-capture-source=Entire screen"
       }
     ],
     "security": {

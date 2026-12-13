@@ -2217,10 +2217,6 @@ export class SignalingService {
         this.send(socket, { t: 'stream.error', roomId, error: 'You are not a member of this room' });
         return;
       }
-      if (room!.owner_id !== socket.data.userId) {
-        this.send(socket, { t: 'stream.error', roomId, error: 'Only the host of this room can share a screen' });
-        return;
-      }
     }
     if (event.mode !== 'window' && event.mode !== 'desktop') {
       this.send(socket, { t: 'stream.error', roomId, error: 'Unknown capture mode' });

@@ -18,6 +18,7 @@ import {
   describeCaptureError,
   displayCaptureConstraints,
   initialEncodeState,
+  isCaptureCancelled,
   modeLabel,
   nextPlayoutDelay,
   systemAudioTrack,
@@ -494,10 +495,6 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       useUi.getState().pushToast('That conversation is not available', 'error');
       return false;
     }
-    if (room && !room.isOwned) {
-      useUi.getState().pushToast('Only the room host can start a stream', 'error');
-      return false;
-    }
 
     clearTimers();
     set({
@@ -527,6 +524,12 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
     try {
       stream = await captureDisplay(mode, preset);
     } catch (error) {
+      // Closing the picker is a normal cancel, not a failure: no error state
+      // and no toast, so one click cancels the whole share flow.
+      if (isCaptureCancelled(error)) {
+        set({ hosting: false, hostPhase: 'idle', error: null, notice: null });
+        return false;
+      }
       const message = describeCaptureError(error);
       set({ hosting: false, hostPhase: 'error', error: message });
       useUi.getState().pushToast(message, 'error');
@@ -612,7 +615,9 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       // leaves the existing stream untouched.
       stream = await captureDisplay(mode, preset);
     } catch (error) {
-      useUi.getState().pushToast(describeCaptureError(error), 'info');
+      if (!isCaptureCancelled(error)) {
+        useUi.getState().pushToast(describeCaptureError(error), 'info');
+      }
       return false;
     }
 

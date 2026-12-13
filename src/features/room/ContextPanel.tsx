@@ -276,7 +276,7 @@ export function ContextPanel({ roomId }: { roomId: string }) {
                   : 'Off'}
             </span>
           </header>
-          <ControlPanel isOwner={room.isOwned} />
+          <ControlPanel />
         </section>
       ) : null}
 

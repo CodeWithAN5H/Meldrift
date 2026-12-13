@@ -243,7 +243,7 @@ export function GroupView({ group }: { group: Group }) {
                 <h3 className="md-eyebrow">Remote control</h3>
                 <span className="md-grouppanel__tag">{hosting ? 'You are hosting' : 'Host managed'}</span>
               </header>
-              <ControlPanel isOwner={false} />
+              <ControlPanel />
             </section>
           ) : null}
 

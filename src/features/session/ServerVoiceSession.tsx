@@ -142,7 +142,7 @@ export function ServerVoiceSession({
           {streamSession ? (
             <div className="md-live__detail">
               <span className="md-eyebrow">Remote control</span>
-              <ControlPanel isOwner={false} />
+              <ControlPanel />
             </div>
           ) : null}
           <p className="md-live__note">

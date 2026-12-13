@@ -760,10 +760,6 @@ export class RoomHub implements DurableObject {
         reply.set({ t: 'stream.error', roomId, error: 'You are not a member of this room' });
         return;
       }
-      if (room!.owner_id !== actor.userId) {
-        reply.set({ t: 'stream.error', roomId, error: 'Only the host of this room can share a screen' });
-        return;
-      }
     }
     if (event.mode !== 'window' && event.mode !== 'desktop') {
       reply.set({ t: 'stream.error', roomId, error: 'Unknown capture mode' });

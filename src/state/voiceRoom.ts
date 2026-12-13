@@ -15,6 +15,7 @@ import { useWorkspace } from '@/state/workspace';
 import { useVoice } from '@/state/voice';
 import { useUi } from '@/state/ui';
 import { lockGuardMessage, useSessionLock } from '@/state/sessionLock';
+import { useStreamRoom } from '@/state/streamRoom';
 import { diagnostics } from '@/lib/diagnostics';
 
 /* --------------------------------------------------------------------------
@@ -374,6 +375,9 @@ export const useVoiceRoom = create<VoiceRoomState>((set, get) => ({
       if (reason) set({ error: reason, status: 'error' });
       return;
     }
+    // A screen share belongs to the voice room: leaving voice must also stop
+    // the capture, or the room keeps receiving a picture from nobody.
+    if (useStreamRoom.getState().hosting) useStreamRoom.getState().stopHosting();
     teardown(reason ?? null);
   },
 

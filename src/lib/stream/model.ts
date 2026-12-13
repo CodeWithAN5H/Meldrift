@@ -498,6 +498,15 @@ export function viewerAudioEnabled(input: {
   return input.hasAudio && !input.mutedByUser;
 }
 
+/**
+ * True when the user closed the source picker instead of a capture failure.
+ * Chromium reports a cancelled picker as `NotAllowedError`, so this must be
+ * checked before the error is shown: cancelling is not a fault.
+ */
+export function isCaptureCancelled(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'NotAllowedError';
+}
+
 export function describeCaptureError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : '';
   const message = error instanceof Error ? error.message.toLowerCase() : '';
@@ -505,7 +514,7 @@ export function describeCaptureError(error: unknown): string {
     case 'NotAllowedError':
       return message.includes('cancelled') || message.includes('canceled')
         ? 'Screen sharing was cancelled.'
-        : 'Windows or WebView2 did not allow capture. Check screen-recording permission in Windows Settings.';
+        : 'Screen sharing was cancelled. Allow capture in Windows Settings if you want to share.';
     case 'NotFoundError':
       return 'No capturable window or display was selected.';
     case 'NotReadableError':

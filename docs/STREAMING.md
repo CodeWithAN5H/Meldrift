@@ -20,10 +20,12 @@ uses), and **Start room** creates or opens the game's owned room and opens the
 stream setup. **Launch** runs the executable path the user saved, only when the
 user presses it.
 
-Meldrift still cannot preselect the capture surface: Windows' picker is the
-consent boundary, so the host chooses the game window there. The library reports
-the matching window title to make that choice unambiguous, but it never captures
-anything before the picker returns.
+For an entire display, Meldrift preselects the main display, so **Start
+streaming** begins capture at once and no second picker appears. A single game
+window still needs Windows' picker, because the web platform does not let an app
+pick a specific window. The library reports the matching window title to make
+that choice unambiguous, but it never captures anything before the picker
+returns.
 
 ## Capture architecture
 
@@ -66,15 +68,18 @@ app reports that instead of working around it.
 window mode, so a window stream cannot silently become a desktop stream. The
 picker still lists real window titles and thumbnails; Meldrift does not enumerate
 or capture anything before the host confirms a source. Selecting **Cancel**
-produces `NotAllowedError` and no capture starts.
+produces `NotAllowedError`, no capture starts, and the setup dialog closes with
+no error: cancelling is one click.
 
 ### Desktop capture (optional)
 
-The host explicitly chooses **Share entire display**. Then
-`monitorTypeSurfaces: 'include'` and `displaySurface: 'monitor'` are used. The
-setup dialog warns that everything on the selected display is visible, including
-notifications. Switching between window and display is always an explicit host
-action; there is no automatic fallback.
+The host explicitly chooses **Entire display**. Then `monitorTypeSurfaces:
+'include'` and `displaySurface: 'monitor'` are used, and the desktop app passes
+`--auto-select-desktop-capture-source=Entire screen` to WebView2, so the main
+display is captured without a second picker. The setup dialog warns that
+everything on the selected display is visible, including notifications.
+Switching between window and display is always an explicit host action; there is
+no automatic fallback.
 
 ### Capture constraints
 
@@ -101,8 +106,8 @@ forced; the encoder and network decide what is actually sustainable.
 - If the captured window closes or the browser's own stop-sharing control ends
   the track, the track's `ended` event tears the stream down and tells the room.
   A frozen frame is never left behind as "connected".
-- Capture stops on leaving the room, signing out, losing signaling, or closing
-  the app.
+- Capture stops on leaving the room, **leaving voice**, signing out, losing
+  signaling, or closing the app.
 
 ## WebRTC video transport
 
@@ -142,8 +147,9 @@ resolution, frame rate and bitrate used by the adaptive controller.
 Server checks:
 
 - The socket is authenticated and is a member of the room.
-- Only the **room owner** can start a stream. `stream.start` on the same host
-  socket reconfigures the existing stream; another socket cannot take it over.
+- **Any member** can start a stream; the first one to start becomes the stream
+  host. `stream.start` on the same host socket reconfigures the existing stream;
+  another socket cannot take it over while it runs.
 - Only the streaming host socket can stop it or change quality.
 - A viewer must be a room member, cannot be the host, and cannot exceed the
   four-viewer cap.

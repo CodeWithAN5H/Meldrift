@@ -1,15 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Copy,
   Gamepad2,
   Hand,
   Headphones,
   Loader2,
+  Maximize2,
   MonitorUp,
   Play,
   ShieldCheck,
+  Square,
   Trash2,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useRoom, useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
@@ -64,6 +68,19 @@ export function RoomView({ roomId }: { roomId: string }) {
   const people = useSessionPeople(roomId, hostId);
   const live = Boolean(streamSession);
   const controllerId = controlSession?.controller?.userId ?? null;
+
+  // The stage owns its own fullscreen handling; asking the element is enough
+  // and keeps the control bar the only strip over the picture.
+  const mediaRef = useRef<HTMLDivElement | null>(null);
+  const toggleStageFullscreen = () => {
+    const stage = mediaRef.current?.querySelector<HTMLElement>('.md-stage');
+    if (!stage) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.();
+      return;
+    }
+    void stage.requestFullscreen?.().catch(() => undefined);
+  };
 
   useEffect(() => {
     setTab('chat');
@@ -206,15 +223,15 @@ export function RoomView({ roomId }: { roomId: string }) {
         </header>
 
         <section className="md-live__stage">
-          <div className="md-live__stagecard" data-live={live}>
-            <div className="md-live__media">
+          <div className="md-live__stagecard" data-live={live} data-overlay={live ? 'true' : undefined}>
+            <div className="md-live__media" ref={mediaRef}>
               {live || pausedHere ? (
                 <StreamStage
                   scope={{
                     id: room.id,
                     name: room.name,
                     inviteCode: room.inviteCode,
-                    canHost: room.isOwned,
+                    canHost: true,
                   }}
                   online={online}
                 />
@@ -224,28 +241,27 @@ export function RoomView({ roomId }: { roomId: string }) {
                     <MonitorUp size={22} />
                   </span>
                   <h2>No one is sharing yet</h2>
-                  <p>
-                    {room.isOwned
-                      ? 'Share your game or your screen and it fills this stage.'
-                      : 'When the host starts sharing, the game appears here.'}
-                  </p>
-                  {room.isOwned ? (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      icon={<MonitorUp size={14} />}
-                      disabled={!online}
-                      title={online ? 'Share a window or your screen' : 'Reconnect first'}
-                      onClick={() => openModal('stream', { roomId: room.id, mode: 'window' })}
-                    >
-                      Share screen
-                    </Button>
-                  ) : null}
+                  <p>Share your game or your screen and it fills this stage.</p>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={<MonitorUp size={14} />}
+                    disabled={!online}
+                    title={online ? 'Share a window or your screen' : 'Reconnect first'}
+                    onClick={() => openModal('stream', { roomId: room.id, mode: 'window' })}
+                  >
+                    Share screen
+                  </Button>
                 </div>
               )}
             </div>
 
-            <RoomControlBar room={room} online={online} onOpenQueue={() => setTab('queue')} />
+            <RoomControlBar
+              room={room}
+              online={online}
+              onOpenQueue={() => setTab('queue')}
+              onFullscreen={toggleStageFullscreen}
+            />
           </div>
         </section>
 
@@ -341,7 +357,7 @@ export function RoomView({ roomId }: { roomId: string }) {
               {live ? (
                 <div className="md-live__controlwrap">
                   <p className="md-live__sectiontitle">Remote control</p>
-                  <ControlPanel isOwner={room.isOwned} />
+                  <ControlPanel />
                 </div>
               ) : null}
             </div>
@@ -374,10 +390,12 @@ function RoomControlBar({
   room,
   online,
   onOpenQueue,
+  onFullscreen,
 }: {
   room: Room;
   online: boolean;
   onOpenQueue: () => void;
+  onFullscreen: () => void;
 }) {
   const profile = useWorkspace((state) => state.profile);
   const accountId = useNetwork((state) => state.user?.id);
@@ -397,11 +415,26 @@ function RoomControlBar({
   const watch = useStreamRoom((state) => state.watch);
   const watching = useStreamRoom((state) => state.watching);
   const streaming = useStreamRoom((state) => Boolean(state.session));
+  const hosting = useStreamRoom((state) => state.hosting);
+  const stopHosting = useStreamRoom((state) => state.stopHosting);
+  const unwatch = useStreamRoom((state) => state.unwatch);
+  const streamAudio = useStreamRoom((state) =>
+    state.hosting ? state.hasSystemAudio : state.hasRemoteAudio,
+  );
+  const audioMuted = useStreamRoom((state) => state.systemAudioMuted);
+  const setAudioMuted = useStreamRoom((state) => state.setSystemAudioMuted);
+  const disableControl = useControlRoom((state) => state.disable);
 
   const controller = control?.controller ?? null;
   const enabled = Boolean(control?.enabled);
   const mine = Boolean(controller && selfId && controller.userId === selfId);
-  const isHost = room.isOwned || Boolean(control && selfId && control.host.userId === selfId);
+  const streamHostId = useStreamRoom((state) =>
+    state.roomId === room.id ? state.session?.host.userId : undefined,
+  );
+  // Control belongs to whoever runs the stream, not to the room owner.
+  const isHost =
+    Boolean(streamHostId && selfId && streamHostId === selfId) ||
+    Boolean(control && selfId && control.host.userId === selfId);
   const next = control?.queue[0] ?? null;
   const queued =
     local === 'requesting' ||
@@ -509,6 +542,52 @@ function RoomControlBar({
             Request Control
           </Button>
         )
+      ) : null}
+
+      {/* The stage strip also owns the stream actions, because the stage's own
+          footer is hidden while this bar sits on the picture. */}
+      {streaming ? (
+        <span className="md-live__bargroup">
+          {streamAudio ? (
+            <Button
+              size="sm"
+              icon={audioMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+              aria-label={audioMuted ? 'Unmute game audio' : 'Mute game audio'}
+              title={audioMuted ? 'Unmute game audio' : 'Mute game audio'}
+              onClick={() => setAudioMuted(!audioMuted)}
+            />
+          ) : null}
+          <Button
+            size="sm"
+            icon={<Maximize2 size={12} />}
+            aria-label="Fullscreen"
+            title="Fill the screen with the stage"
+            onClick={onFullscreen}
+          />
+          {hosting ? (
+            <Button
+              size="sm"
+              variant="danger"
+              icon={<Square size={12} />}
+              title="Stop sharing and end the stream"
+              onClick={() => {
+                disableControl();
+                stopHosting();
+              }}
+            >
+              Stop stream
+            </Button>
+          ) : watching ? (
+            <Button
+              size="sm"
+              icon={<Square size={12} />}
+              title="Stop watching this stream"
+              onClick={() => unwatch()}
+            >
+              Leave stream
+            </Button>
+          ) : null}
+        </span>
       ) : null}
     </div>
   );

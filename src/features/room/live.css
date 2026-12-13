@@ -217,6 +217,16 @@
   height: 100%;
 }
 
+/* The stage card is the only frame around the picture. The stage inside it must
+   not add a second border, radius, margin or shadow, or the stage reads as a
+   box inside a box. */
+.md-live__stagecard .md-stage {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 .md-live__idle {
   position: absolute;
   inset: 0;
@@ -302,6 +312,44 @@
 
 .md-live__barspacer {
   flex: 1;
+}
+
+/* While a stream runs the bar sits on the picture's bottom edge, so the stage
+   has one floating strip and no separate footer row. */
+.md-live__stagecard[data-overlay='true'] .md-live__bar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 4;
+  margin: 0;
+}
+
+/* The stage's own stats and actions live in that bar now. Fullscreen keeps
+   them, because the bar stays outside the fullscreen element. */
+.md-live__stagecard[data-overlay='true'] .md-stage:not(:fullscreen) .md-stage__foot {
+  display: none;
+}
+
+/* The reference bar shows the controller as a bordered pill, not bare text. */
+.md-live__stagecard[data-overlay='true'] .md-live__barwho {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+}
+
+/* Keep the stage's own floating chips clear of the bar over the picture. */
+.md-live__stagecard[data-overlay='true'] .md-stream__soundgate {
+  bottom: 60px;
+}
+
+.md-live__bargroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line-hairline);
 }
 
 .md-live__bar--voice {

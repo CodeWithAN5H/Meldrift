@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { ControlParticipantView, ControlSessionView } from '@shared/protocol';
 import { Avatar, Button, Spinner } from '@/components/ui';
-import { useControlRoom } from '@/state/controlRoom';
+import { NO_STREAM_CONTROL_ERROR, useControlRoom } from '@/state/controlRoom';
 import { isDesktopLabel, isDesktopTarget } from '@/lib/control/desktop';
 import { useNetwork } from '@/state/network';
 import { useStreamRoom } from '@/state/streamRoom';
@@ -149,6 +149,7 @@ function HostControl() {
   const systemKeys = useControlRoom((state) => state.systemKeys);
   const setSystemKeys = useControlRoom((state) => state.setSystemKeys);
   const pushToast = useUi((state) => state.pushToast);
+  const streaming = useStreamRoom((state) => Boolean(state.session));
 
   const screens = targets.filter((target) => isDesktopTarget(target));
   const windows = targets.filter((target) => !isDesktopTarget(target));
@@ -209,7 +210,8 @@ function HostControl() {
             size="sm"
             variant="primary"
             icon={<ShieldCheck size={13} />}
-            disabled={busy || !targetId}
+            disabled={busy || !targetId || !streaming}
+            title={streaming ? 'Allow remote players for this stream' : 'Start a stream first'}
             onClick={() =>
               void enable().then((ok) => {
                 if (ok) pushToast('Remote control enabled for this stream', 'success');
@@ -219,8 +221,11 @@ function HostControl() {
           >
             Enable remote control
           </Button>
+          {!streaming ? <span className="md-hint">Start a stream first</span> : null}
         </div>
-        {error ? <p className="md-note md-note--error">{error}</p> : null}
+        {error && error !== NO_STREAM_CONTROL_ERROR ? (
+          <p className="md-note md-note--error">{error}</p>
+        ) : null}
       </div>
     );
   }
@@ -412,12 +417,14 @@ function SpectatorControl() {
   );
 }
 
-export function ControlPanel({ isOwner }: { isOwner: boolean }) {
+export function ControlPanel() {
   const streaming = useStreamRoom((state) => Boolean(state.session));
   const hosting = useStreamRoom((state) => state.hosting);
+  const streamHostId = useStreamRoom((state) => state.session?.host.userId);
   const selfId = useNetwork((state) => state.user?.id);
-  const session = useControlRoom((state) => state.session);
-  const isHost = isOwner || Boolean(session && selfId && session.host.userId === selfId);
+  // Any member can share now, so control belongs to whoever runs the stream,
+  // not to the room owner.
+  const isHost = Boolean(streamHostId && selfId && streamHostId === selfId);
 
   if (!streaming) {
     return (

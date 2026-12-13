@@ -184,6 +184,13 @@ function iceServers(): RTCIceServer[] {
   });
 }
 
+/**
+ * The server's answer when control is enabled without a running stream. The
+ * Enable button is disabled in that state, so this only arrives from a race
+ * with a stream that just stopped. It is not an error the user can act on.
+ */
+export const NO_STREAM_CONTROL_ERROR = 'Start sharing a stream before enabling remote control';
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error || 'Remote control failed.');
 }
@@ -582,10 +589,23 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
 
   disable: () => {
     const state = get();
-    if (state.roomId) send({ t: 'control.enable', roomId: state.roomId, enabled: false });
+    // Only a live control session can be turned off. Sending this after the
+    // stream ended made the server answer "Start sharing a stream before
+    // enabling remote control", which showed up as a toast and a red line.
+    if (state.roomId && state.session) {
+      send({ t: 'control.enable', roomId: state.roomId, enabled: false });
+    }
     closeHostSession();
     if (state.armed) void controlDesktop.end().catch(() => undefined);
-    set({ armed: null, grant: null, local: 'idle', heldCount: 0, notice: null, enabledTargetId: null });
+    set({
+      armed: null,
+      grant: null,
+      local: 'idle',
+      heldCount: 0,
+      notice: null,
+      error: null,
+      enabledTargetId: null,
+    });
   },
 
   request: () => {
@@ -892,7 +912,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         if (!view.enabled) {
           closeHostSession();
           if (state.armed) void controlDesktop.end().catch(() => undefined);
-          set({ armed: null, grant: null });
+          set({ armed: null, grant: null, error: null });
         }
         set({ session: view });
         return;
@@ -1054,6 +1074,12 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
           void controlDesktop.end().catch(() => undefined);
           set({ armed: null });
         }
+        // A stream that stopped while control was being enabled is not a
+        // failure to report: clear it instead of a toast and a red line.
+        if (event.error === NO_STREAM_CONTROL_ERROR) {
+          set({ error: null });
+          return;
+        }
         set({ error: event.error });
         useUi.getState().pushToast(event.error, 'error');
         return;
@@ -1097,3 +1123,11 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
     listenersReady = false;
   },
 }));
+
+/* Stream and control are separate stores. When the stream ends, a stale
+   "start a stream first" error must not stay in the panel. */
+useStreamRoom.subscribe((state, previous) => {
+  if (previous.session && !state.session) {
+    useControlRoom.setState({ error: null });
+  }
+});
