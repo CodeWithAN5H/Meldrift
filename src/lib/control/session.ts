@@ -275,6 +275,8 @@ export class ControlHostSession {
   private readonly receiver: InputReceiver;
   private closedByUs = false;
   private active = false;
+  /** Acks are sent at most four times a second (see receive). */
+  private lastAckAt = 0;
 
   constructor(private readonly deps: HostControlDeps) {
     // The deadline is enforced on every frame, not only while signalling:
@@ -414,6 +416,12 @@ export class ControlHostSession {
     }
     const channel = this.channel;
     if (channel && channel.readyState === 'open') {
+      // One ack carries the round trip. Acking every input frame (up to ~125 a
+      // second) doubled the messages for no more accuracy and made the
+      // controller re-render its room at mouse rate.
+      const now = performance.now();
+      if (now - this.lastAckAt < 250) return;
+      this.lastAckAt = now;
       try {
         channel.send(encodeInputMessage({ t: 'ack', seq: message.seq }));
       } catch {

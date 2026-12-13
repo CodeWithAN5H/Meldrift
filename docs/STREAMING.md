@@ -176,14 +176,21 @@ Every two seconds the host reads WebRTC sender statistics for each viewer and
 applies one adaptation step:
 
 - **Pressure:** more than 3% packet loss, `qualityLimitationReason: bandwidth`,
-  available outgoing bitrate below 1.15× the current target, or RTT over 250 ms.
-  Bitrate drops 15%. Smooth/balanced/Auto increase the encoder downscale; Quality
-  reduces frame rate first.
+  an encoder that reports `qualityLimitationReason: cpu`, available outgoing
+  bitrate below 1.15× the current target, or RTT over 250 ms. Bitrate drops 15%.
+  Smooth/balanced/Auto increase the encoder downscale; Quality reduces frame
+  rate first. An encoder that cannot keep up is treated as pressure, so the
+  loop never raises the bitrate while frames are being dropped.
 - **Healthy:** under 1% loss, no bandwidth limitation, available bitrate above
   1.4× the target, RTT under 180 ms. Bitrate rises 6% toward the preset ceiling,
   scale recovers, then frame rate.
-- Values are clamped to the preset's minimum/maximum, and
-  `degradationPreference` tells the encoder what to protect.
+- Values are clamped to the preset's minimum/maximum. `degradationPreference`
+  is `maintain-framerate` for Auto, Smooth and Balanced, because a game looks
+  worse with a stuttering picture than with a softer one. Only Quality keeps
+  `maintain-resolution`.
+- A new stream starts near its preset ceiling (60% of the maximum, never below
+  1800 kbps), so a high-bitrate preset does not spend its first half minute
+  starved while the loop climbs 6% every two seconds.
 
 The UI shows the real encoded resolution, frame rate, approximate outgoing
 bitrate, dropped frames (viewer) and whether the stream is network- or

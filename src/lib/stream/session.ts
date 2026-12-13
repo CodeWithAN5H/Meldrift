@@ -274,12 +274,10 @@ export class StreamHostSession {
 
   /** Applies bitrate/framerate/scale to every sender without renegotiating. */
   async applyEncoding(state: EncodeState, preset: StreamPreset): Promise<void> {
+    // Cloud gaming cares about motion, so frame rate is kept for every preset
+    // except Quality, where the host asked for a sharp picture instead.
     const degradationPreference =
-      preset === 'smooth'
-        ? 'maintain-framerate'
-        : preset === 'quality'
-          ? 'maintain-resolution'
-          : 'balanced';
+      preset === 'quality' ? 'maintain-resolution' : 'maintain-framerate';
     for (const peer of this.peers.values()) {
       const sender = peer.pc.getSenders().find((item) => item.track?.kind === 'video');
       if (!sender) continue;

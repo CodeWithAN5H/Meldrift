@@ -120,12 +120,13 @@ describe('capture constraints', () => {
   });
 
   it('describes capture failures without pretending capture worked', () => {
-    expect(describeCaptureError(new DOMException('Permission denied', 'NotAllowedError'))).toContain(
-      'did not allow',
-    );
-    expect(
-      describeCaptureError(new DOMException('Capture cancelled', 'NotAllowedError')),
-    ).toContain('cancelled');
+    // Chromium reports a closed picker and a denied permission the same way,
+    // so the message must not sound like a fault either time.
+    for (const text of ['Permission denied', 'Capture cancelled']) {
+      expect(describeCaptureError(new DOMException(text, 'NotAllowedError'))).toContain(
+        'cancelled',
+      );
+    }
     expect(
       describeCaptureError(new DOMException('Protected content', 'SecurityError')),
     ).toContain('DRM');
@@ -202,6 +203,30 @@ describe('adaptive encoding', () => {
     expect(result.state.bitrateKbps).toBeLessThanOrEqual(3000);
     expect(result.state.scale).toBeLessThan(tight.scale);
     expect(result.state.maxFps).toBeGreaterThan(tight.maxFps);
+  });
+
+  it('eases off when the encoder, not the network, is the limit', () => {
+    const tight: EncodeState = { bitrateKbps: 1800, scale: 1, maxFps: 30 };
+    const result = adaptEncoding(
+      tight,
+      {
+        packetsSentDelta: 1000,
+        packetsLostDelta: 0,
+        availableOutgoingKbps: 20_000,
+        qualityLimitationReason: 'cpu',
+      },
+      'auto',
+      ceiling,
+    );
+    // A CPU-limited encoder must not be told to send more data.
+    expect(result.pressure).toBe(true);
+    expect(result.reason).toBe('cpu');
+    expect(result.state.scale).toBeGreaterThan(1);
+  });
+
+  it('starts a high-bitrate preset near its ceiling, not at 1800 kbps', () => {
+    expect(initialEncodeState('quality', ceiling).bitrateKbps).toBeGreaterThan(1800);
+    expect(initialEncodeState('auto', ceiling).bitrateKbps).toBe(1800);
   });
 });
 

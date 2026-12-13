@@ -239,7 +239,13 @@ export function initialEncodeState(
   const spec = STREAM_PRESET_SPECS[preset];
   const bounds = captureBounds(preset, ceiling);
   return {
-    bitrateKbps: Math.min(spec.maxBitrateKbps, Math.max(spec.minBitrateKbps, 1800)),
+    // Start near the preset's ceiling instead of a fixed 1800 kbps. A starved
+    // encoder drops frames while the adaptive loop climbs 6% every two seconds,
+    // which is the stutter a viewer sees in the first half minute of a stream.
+    bitrateKbps: Math.min(
+      spec.maxBitrateKbps,
+      Math.max(spec.minBitrateKbps, 1800, Math.round(spec.maxBitrateKbps * 0.6)),
+    ),
     scale: 1,
     maxFps: bounds.fps,
   };
@@ -283,12 +289,18 @@ export function adaptEncoding(
       ? sample.availableOutgoingKbps
       : null;
 
+  // A CPU-limited encoder cannot encode more pixels. Without this the loop
+  // kept raising the bitrate while frames were being dropped, which is exactly
+  // the stutter a viewer sees while playing.
+  const cpuLimited = qualityReason(sample.qualityLimitationReason) === 'cpu';
   const pressure =
     lossRatio > 0.03 ||
     qualityReason(sample.qualityLimitationReason) === 'bandwidth' ||
+    cpuLimited ||
     (availableKbps !== null && availableKbps < previous.bitrateKbps * 1.15) ||
     (sample.rttMs !== undefined && sample.rttMs > 250);
   const healthy =
+    !cpuLimited &&
     lossRatio < 0.01 &&
     qualityReason(sample.qualityLimitationReason) !== 'bandwidth' &&
     (availableKbps === null || availableKbps > previous.bitrateKbps * 1.4) &&

@@ -306,6 +306,8 @@ let requestSentAt = 0;
 
 let lastHostError = '';
 let lastHostErrorAt = 0;
+/** The latency read-out is updated at most twice a second (see onLatency). */
+let lastLatencyAt = 0;
 
 /** Injection errors repeat once per input frame; show each one once. */
 function reportHostError(message: string, set: (partial: Partial<ControlRoomState>) => void): void {
@@ -742,6 +744,12 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
         useUi.getState().pushToast(reason, 'error');
       },
       onLatency: (ms) => {
+        // An ack arrives for every input frame, up to ~125 a second. Updating
+        // the store that often re-rendered the room while playing, which cost
+        // the same machine frames it needed for the game.
+        const now = performance.now();
+        if (now - lastLatencyAt < 500) return;
+        lastLatencyAt = now;
         diagnostics.record('input.rtt', ms);
         set({ latencyMs: ms });
       },
