@@ -363,7 +363,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  animation: md-view-in var(--dur-base) var(--ease-out-expo) both;
+  animation: md-view-in var(--dur-base) var(--ease-out-expo) backwards;
 }
 
 @keyframes md-view-in {

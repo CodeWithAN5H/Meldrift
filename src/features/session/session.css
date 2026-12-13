@@ -106,7 +106,7 @@
 
 .md-session__stage {
   min-height: 0;
-  animation: md-stage-in 220ms var(--ease-out) both;
+  animation: md-stage-in 220ms var(--ease-out) backwards;
 }
 
 /* A share appears rather than snapping the chat downward. */

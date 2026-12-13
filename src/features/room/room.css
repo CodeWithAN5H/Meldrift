@@ -1039,6 +1039,18 @@
 /* Remote control: the stage covers the whole app (and, in the desktop app,
    the window is fullscreen too) so the controller sees only the host's PC.
    Exiting fullscreen brings the app back. */
+/* An entry animation that keeps its end state (fill "both" or "forwards")
+   makes its element the frame for fixed children, which shut the picture
+   inside the room panel with the chat below it. Screens enter with fill
+   "backwards" for that reason, and while controlling no ancestor animates. */
+.md-view:has(.md-stage[data-immersive="true"]),
+.md-session__stage:has(.md-stage[data-immersive="true"]) {
+  animation: none !important;
+  transform: none !important;
+  filter: none !important;
+  contain: none !important;
+}
+
 .md-stage[data-immersive="true"] {
   position: fixed !important;
   inset: 0;
