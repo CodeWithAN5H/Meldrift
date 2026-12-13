@@ -25,7 +25,7 @@
         "backgroundColor": "#0C0F12",
         "theme": "Dark",
         "visible": false,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --auto-select-desktop-capture-source=Entire screen"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --auto-select-desktop-capture-source=Entire screen --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {

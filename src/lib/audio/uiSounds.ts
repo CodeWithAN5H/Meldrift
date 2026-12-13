@@ -292,3 +292,80 @@ export function playUiSound(event: UiSoundEvent): void {
     (Math.max(...recipe.voices.map((voice) => voice.at + voice.dur)) + 0.15) * 1000,
   );
 }
+
+/**
+ * The start-up cue. It follows the intro gesture: a low pad opens while the two
+ * shards meet, two soft bells land with the word, one shimmer crosses the rule,
+ * and everything fades out before the overlay leaves. It is longer than a UI
+ * cue, so it is scheduled as one graph instead of a RECIPES entry.
+ *
+ * `enabled` comes from the saved setting, because the workspace is not loaded
+ * yet when the intro starts.
+ */
+export function playBootIntro(enabled: boolean): void {
+  if (!enabled || typeof window === 'undefined') return;
+  const settings = useWorkspace.getState().settings;
+  const volume = Math.min(1, Math.max(0, settings.uiSoundVolume / 100));
+  if (volume <= 0.001) return;
+
+  const ctx = audioContext();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+
+  const start = ctx.currentTime + 0.02;
+  const lowpass = ctx.createBiquadFilter();
+  lowpass.type = 'lowpass';
+  lowpass.frequency.value = 4200;
+  lowpass.Q.value = 0.5;
+  const master = ctx.createGain();
+  master.gain.value = volume * 0.9;
+  lowpass.connect(master);
+  master.connect(ctx.destination);
+
+  const voice = (
+    freq: number,
+    at: number,
+    dur: number,
+    type: OscillatorType,
+    gain: number,
+    attack: number,
+    to?: number,
+  ) => {
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    const t0 = start + at;
+    const t1 = t0 + dur;
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (to !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t1);
+    }
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.exponentialRampToValueAtTime(gain, t0 + attack);
+    env.gain.exponentialRampToValueAtTime(0.0001, t1);
+    osc.connect(env);
+    env.connect(lowpass);
+    osc.start(t0);
+    osc.stop(t1 + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
+  };
+
+  // The pad: the room opening up.
+  voice(110, 0, 1.95, 'sine', 0.1, 0.5);
+  voice(165, 0.05, 1.9, 'sine', 0.06, 0.55);
+  // A quiet rise under the two shards.
+  voice(220, 0.05, 1.0, 'sine', 0.05, 0.35, 330);
+  // The shards meet.
+  voice(659.25, 0.3, 0.5, 'sine', 0.09, 0.02);
+  voice(987.77, 0.46, 0.55, 'sine', 0.07, 0.02);
+  // The light pass across the rule.
+  voice(1318.5, 1.15, 0.4, 'triangle', 0.045, 0.06);
+
+  window.setTimeout(() => {
+    lowpass.disconnect();
+    master.disconnect();
+  }, 2300);
+}

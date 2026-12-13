@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { MeldriftMark } from '@/icons/MeldriftMark';
+import { playBootIntro } from '@/lib/audio/uiSounds';
 import './boot.css';
 
 /* The start-up intro. It is a fixed-length gesture, not a progress meter: the
@@ -23,6 +24,12 @@ export function BootIntro({ ready }: { ready: boolean }) {
   // The saved theme is not applied until the workspace loads, so read it here
   // to avoid a dark flash for anyone who chose the light interface.
   const [theme] = useState<'dark' | 'light'>(storedTheme);
+
+  // The intro music starts with the gesture, not after the workspace loads.
+  // It reads the saved setting directly for the same reason the theme does.
+  useEffect(() => {
+    playBootIntro(storedUiSounds());
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(
@@ -68,6 +75,16 @@ function prefersReduced(): boolean {
   if (typeof window === 'undefined') return false;
   if (document.documentElement.dataset.motion === 'reduced') return true;
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
+
+function storedUiSounds(): boolean {
+  try {
+    const raw = window.localStorage.getItem('meldrift.workspace.v1');
+    const saved = raw ? (JSON.parse(raw) as { settings?: { uiSounds?: unknown } }) : null;
+    return typeof saved?.settings?.uiSounds === 'boolean' ? saved.settings.uiSounds : true;
+  } catch {
+    return true;
+  }
 }
 
 function storedTheme(): 'dark' | 'light' {

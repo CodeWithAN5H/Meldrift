@@ -304,14 +304,9 @@ export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Set
     reduceMotion: bool(raw.reduceMotion, base.reduceMotion),
     compactDensity: bool(raw.compactDensity, base.compactDensity),
     theme: raw.theme === 'light' ? 'light' : 'dark',
-    // A saved settings object that predates the sound engine gets silence, so
-    // an update does not start playing cues the player never asked for.
-    uiSounds:
-      typeof raw.uiSounds === 'boolean'
-        ? raw.uiSounds
-        : Object.keys(raw).length === 0
-          ? base.uiSounds
-          : false,
+    // Sound effects are on by default, including for settings saved before the
+    // sound engine existed. Only an explicit "off" keeps them silent.
+    uiSounds: typeof raw.uiSounds === 'boolean' ? raw.uiSounds : base.uiSounds,
     uiSoundVolume: num(raw.uiSoundVolume, 0, 100, base.uiSoundVolume),
     desktopNotifications: bool(raw.desktopNotifications, base.desktopNotifications),
     dnd: bool(raw.dnd, base.dnd),

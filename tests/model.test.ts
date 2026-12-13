@@ -95,9 +95,11 @@ describe('appearance and sound settings', () => {
     expect(defaultSettings().uiSoundVolume).toBe(35);
   });
 
-  it('keeps sound off for saved settings that predate the sound engine', () => {
+  it('keeps sound on by default, including for settings saved before the sound engine', () => {
+    expect(defaultSettings().uiSounds).toBe(true);
     expect(sanitizeSettings({}).uiSounds).toBe(true);
-    expect(sanitizeSettings({ reduceMotion: false }).uiSounds).toBe(false);
+    expect(sanitizeSettings({ reduceMotion: false }).uiSounds).toBe(true);
     expect(sanitizeSettings({ uiSounds: true }).uiSounds).toBe(true);
+    expect(sanitizeSettings({ uiSounds: false }).uiSounds).toBe(false);
   });
 });
