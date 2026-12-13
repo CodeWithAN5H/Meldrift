@@ -18,7 +18,6 @@ import { useTrayHint } from './useTrayHint';
 import { ToastHost } from './ToastHost';
 import { NavRail } from './NavRail';
 import { RoomSidebar } from '@/features/sidebar/RoomSidebar';
-import { ContextPanel } from '@/features/room/ContextPanel';
 import { SessionDock } from '@/features/session/SessionDock';
 import { HomeView } from '@/features/home/HomeView';
 import { FriendsView } from '@/features/friends/FriendsView';
@@ -138,7 +137,7 @@ function Shell() {
   const showContext =
     view.kind === 'server'
       ? contextOpen && !serverMembersCollapsed
-      : view.kind === 'room' && contextOpen;
+      : false;
 
   return (
     <div className="md-shell" data-lockbanner={lockBanner ? 'true' : 'false'}>
@@ -178,7 +177,6 @@ function Shell() {
             <WorkspaceView view={view} />
           </div>
         </main>
-        {view.kind === 'room' && contextOpen ? <ContextPanel roomId={view.roomId} /> : null}
         {serverView && showContext ? (
           <ServerContextPanel serverId={serverView.serverId} />
         ) : null}

@@ -109,6 +109,8 @@ function Breadcrumb({ view }: { view: View }) {
     return (
       <span className="md-crumb">
         <ChevronRight size={12} aria-hidden="true" />
+        <span>Rooms</span>
+        <ChevronRight size={12} aria-hidden="true" />
         <span className="md-crumb__leaf">{room.name}</span>
       </span>
     );

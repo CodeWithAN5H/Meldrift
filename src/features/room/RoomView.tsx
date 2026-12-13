@@ -2,30 +2,35 @@ import { useEffect, useState } from 'react';
 import {
   Copy,
   Gamepad2,
+  Hand,
   Hash,
-  PanelRight,
-  PanelRightClose,
+  Headphones,
+  Loader2,
+  MonitorUp,
+  Play,
   ShieldCheck,
   Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { scopeKey, useRoom, useWorkspace } from '@/state/workspace';
+import { useRoom, useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useVoiceRoom } from '@/state/voiceRoom';
 import { useStreamRoom } from '@/state/streamRoom';
-import { useControlRoom, type ControlLocal } from '@/state/controlRoom';
-import type { ControlSessionView } from '@shared/protocol';
+import { useControlRoom } from '@/state/controlRoom';
 import { useUi } from '@/state/ui';
-import { Button, EmptyState, IconButton, Pill } from '@/components/ui';
+import { Button, EmptyState, Pill } from '@/components/ui';
 import { Menu } from '@/components/Menu';
 import { ChatThread } from '@/features/chat/ChatThread';
-import { ControlQueueTab } from '@/features/room/ControlPanel';
-import { ActiveSession } from '@/features/session/ActiveSession';
-import { colorFor, vars } from '@/lib/model';
+import { ControlPanel, ControlQueueTab } from '@/features/room/ControlPanel';
+import { StreamStage } from '@/features/room/StreamStage';
+import { PersonCard, useSessionPeople } from '@/features/session/SessionParts';
+import { colorFor, vars, type Room } from '@/lib/model';
 import { copyText } from '@/lib/clipboard';
 import { clockTime } from '@/lib/format';
+import { formatBitrate } from '@/lib/stream/model';
 import './room.css';
+import './live.css';
 
 type RoomTab = 'chat' | 'queue' | 'info';
 
@@ -35,29 +40,32 @@ export function RoomView({ roomId }: { roomId: string }) {
   const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
   const pushToast = useUi((state) => state.pushToast);
-  const toggleContext = useUi((state) => state.toggleContext);
-  const contextOpen = useUi((state) => state.contextOpen);
   const online = useNetwork((state) => state.status === 'online');
   const signedIn = useNetwork((state) => state.status !== 'signed-out');
   const serverMembers = useNetwork((state) => state.members[roomId]);
-  const messageCount = useWorkspace(
-    (state) => state.messages[scopeKey('room', roomId)]?.length ?? 0,
-  );
   const profile = useWorkspace((state) => state.profile);
-  const voiceCount = useVoiceRoom((state) =>
-    state.roomId === roomId ? Object.keys(state.participants).length + 1 : 0,
-  );
+  const voiceInRoom = useVoiceRoom((state) => state.roomId === roomId);
+  const joining = useVoiceRoom((state) => state.joining && state.roomId === roomId);
+  const join = useVoiceRoom((state) => state.join);
   const enterStreamRoom = useStreamRoom((state) => state.enterRoom);
   const enterControlRoom = useControlRoom((state) => state.enterRoom);
+  const streamSession = useStreamRoom((state) =>
+    state.roomId === roomId ? state.session : null,
+  );
+  const hosting = useStreamRoom((state) => state.hosting);
+  const pausedHere = useStreamRoom((state) => state.pausedShare?.roomId === roomId);
   const controlSession = useControlRoom((state) =>
     state.roomId === roomId ? state.session : null,
   );
-  const controlLocal = useControlRoom((state) =>
-    state.roomId === roomId ? state.local : 'idle',
-  );
+  const hostRuntime = useStreamRoom((state) => state.hostRuntime);
+  const viewerRuntime = useStreamRoom((state) => state.viewerRuntime);
+  const latency = useControlRoom((state) => state.latencyMs);
   const hostId =
     serverMembers?.find((member) => member.role === 'host')?.userId ??
     (room?.isOwned ? profile?.id : undefined);
+  const people = useSessionPeople(roomId, hostId);
+  const live = Boolean(streamSession);
+  const controllerId = controlSession?.controller?.userId ?? null;
 
   useEffect(() => {
     setTab('chat');
@@ -69,9 +77,6 @@ export function RoomView({ roomId }: { roomId: string }) {
     const stream = useStreamRoom.getState();
     const control = useControlRoom.getState();
     const streamIdle = !stream.hosting && !stream.watching && !stream.session;
-    // The server always returns a view, so "no session" never happens after the
-    // first room; an unused view (not enabled, nobody controlling, no armed
-    // window) is idle too.
     const controlIdle =
       control.local === 'idle' &&
       !control.armed &&
@@ -101,129 +106,223 @@ export function RoomView({ roomId }: { roomId: string }) {
 
   const copyInvite = async () => {
     const ok = await copyText(room.inviteCode);
-    pushToast(ok ? `Invite code ${room.inviteCode} copied` : 'Could not copy invite code', ok ? 'success' : 'error');
+    pushToast(
+      ok ? `Invite code ${room.inviteCode} copied` : 'Could not copy invite code',
+      ok ? 'success' : 'error',
+    );
   };
 
+  const runtime = hosting ? hostRuntime : viewerRuntime;
+  const stats =
+    live && runtime
+      ? [
+          runtime.height ? `${runtime.height}p` : null,
+          runtime.fps ? `${Math.round(runtime.fps)} fps` : null,
+          runtime.bitrateKbps ? formatBitrate(runtime.bitrateKbps) : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : null;
+
   return (
-    <div className="md-room">
-      <header className="md-room__head">
-        <span
-          className="md-room__tile"
-          style={vars({ '--tile-a': colorFor(room.id) })}
-          aria-hidden="true"
-        >
-          {room.kind === 'game' ? <Gamepad2 size={21} /> : <Users size={21} />}
-        </span>
+    <div className="md-live">
+      <div className="md-live__main">
+        <header className="md-live__head">
+          <span
+            className="md-live__tile"
+            style={vars({ '--tile-a': colorFor(room.id) })}
+            aria-hidden="true"
+          >
+            {room.kind === 'game' ? <Gamepad2 size={20} /> : <Headphones size={20} />}
+          </span>
 
-        <div className="md-room__heading">
-          <h1 className="md-room__title">
-            {room.name}
-            <span
-              className="md-room__livedot"
-              data-live={voiceCount > 0}
-              title={voiceCount > 0 ? `${voiceCount} in voice` : 'No one is in voice'}
+          <div className="md-live__heading">
+            <h1 className="md-live__title">
+              {room.name}
+              <span
+                className="md-live__livedot"
+                data-live={live || voiceInRoom}
+                title={live ? 'Live now' : voiceInRoom ? 'In voice' : 'Idle'}
+              />
+            </h1>
+            <div className="md-live__meta">
+              <span className="md-live__chip" data-live={live}>
+                <span className="md-live__chipdot" />
+                {live ? 'LIVE' : voiceInRoom ? 'IN VOICE' : 'IDLE'}
+                {stats ? <span className="md-live__chipmeta">{stats}</span> : null}
+                {latency !== null ? (
+                  <span className="md-live__chipmeta">· {latency} ms</span>
+                ) : null}
+              </span>
+
+              <button
+                type="button"
+                className="md-live__code"
+                title="Copy invite code"
+                onClick={() => void copyInvite()}
+              >
+                <Hash size={11} />
+                {room.inviteCode}
+              </button>
+
+              {controlSession?.enabled ? (
+                <span className="md-live__chip" data-handoff="true">
+                  <Hand size={11} />
+                  Turn Handoff Active
+                </span>
+              ) : null}
+
+            </div>
+          </div>
+
+          <div className="md-live__actions">
+            <Button size="sm" icon={<UserPlus size={14} />} onClick={() => void copyInvite()}>
+              Invite
+            </Button>
+            <Button size="sm" onClick={() => navigate({ kind: 'rooms' })}>
+              Leave room
+            </Button>
+            <Menu
+              items={[
+                {
+                  id: 'copy',
+                  label: 'Copy invite code',
+                  icon: <Copy size={14} />,
+                  onSelect: () => void copyInvite(),
+                },
+                ...(room.isOwned
+                  ? [
+                      {
+                        id: 'delete',
+                        label: 'Delete room',
+                        icon: <Trash2 size={14} />,
+                        danger: true,
+                        onSelect: () => openModal('delete-room', { roomId: room.id }),
+                      },
+                    ]
+                  : []),
+              ]}
             />
-          </h1>
-          <p className="md-room__meta">
-            {(serverMembers?.length ?? 1)} {(serverMembers?.length ?? 1) === 1 ? 'member' : 'members'}
-            <span aria-hidden="true">·</span>
-            {room.kind === 'game' ? 'Gaming' : 'Voice'}
-            <span aria-hidden="true">·</span>
-            {room.gameTitle ?? 'No game selected'}
-            {voiceCount > 0 ? (
-              <>
-                <span aria-hidden="true">·</span>
-                {voiceCount} in voice
-              </>
-            ) : null}
-          </p>
-        </div>
+          </div>
+        </header>
 
-        <div className="md-room__actions">
+        <section className="md-live__stage">
+          <div className="md-live__stagecard" data-live={live}>
+            <div className="md-live__media">
+              {live || pausedHere ? (
+                <StreamStage
+                  scope={{
+                    id: room.id,
+                    name: room.name,
+                    inviteCode: room.inviteCode,
+                    canHost: room.isOwned,
+                  }}
+                  online={online}
+                />
+              ) : (
+                <div className="md-live__idle">
+                  <span className="md-live__idleicon">
+                    <MonitorUp size={22} />
+                  </span>
+                  <h2>No one is sharing yet</h2>
+                  <p>
+                    {room.isOwned
+                      ? 'Share your game or your screen and it fills this stage.'
+                      : 'When the host starts sharing, the game appears here.'}
+                  </p>
+                  {room.isOwned ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon={<MonitorUp size={14} />}
+                      disabled={!online}
+                      title={online ? 'Share a window or your screen' : 'Reconnect first'}
+                      onClick={() => openModal('stream', { roomId: room.id, mode: 'window' })}
+                    >
+                      Share screen
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            <RoomControlBar room={room} online={online} onOpenQueue={() => setTab('queue')} />
+          </div>
+        </section>
+
+        <div className="md-live__tiles" data-count={Math.min(Math.max(people.length, 1), 3)}>
+          {people.map((person) => (
+            <PersonCard
+              key={person.userId}
+              person={person}
+              controlling={controllerId === person.userId}
+            />
+          ))}
+
+          {!voiceInRoom ? (
+            <div className="md-live__join">
+              <span className="md-live__joinicon">
+                <Headphones size={18} />
+              </span>
+              <div className="md-live__joincopy">
+                <strong>Not in voice</strong>
+                <span>Join to talk with this room.</span>
+              </div>
+              <Button
+                size="sm"
+                variant="primary"
+                icon={joining ? <Loader2 size={13} className="md-spin" /> : <Headphones size={13} />}
+                disabled={!online || joining}
+                onClick={() => void join(room.id, room.name)}
+              >
+                {joining ? 'Connecting…' : 'Join voice'}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <aside className="md-live__side" aria-label="Room panel">
+        <div className="md-live__tabs" role="tablist" aria-label="Room panels">
           <button
             type="button"
-            className="md-room__code"
-            title="Copy invite code"
-            onClick={() => void copyInvite()}
+            role="tab"
+            className="md-live__tab"
+            data-active={tab === 'chat'}
+            aria-selected={tab === 'chat'}
+            onClick={() => setTab('chat')}
           >
-            <Hash size={11} />
-            {room.inviteCode}
+            Chat
           </button>
-          <ControlBadge
-            session={controlSession}
-            local={controlLocal}
-            selfId={profile?.id ?? null}
-          />
-          <IconButton
-            label={contextOpen ? 'Hide room details' : 'Show room details'}
-            onClick={toggleContext}
+          <button
+            type="button"
+            role="tab"
+            className="md-live__tab"
+            data-active={tab === 'queue'}
+            aria-selected={tab === 'queue'}
+            onClick={() => setTab('queue')}
           >
-            {contextOpen ? <PanelRightClose size={16} /> : <PanelRight size={16} />}
-          </IconButton>
-          <Button size="sm" icon={<UserPlus size={14} />} onClick={() => void copyInvite()}>
-            Invite
-          </Button>
-          <Button size="sm" onClick={() => navigate({ kind: 'rooms' })}>
-            Leave room
-          </Button>
-          <Menu
-            items={[
-              {
-                id: 'copy',
-                label: 'Copy invite code',
-                icon: <Copy size={14} />,
-                onSelect: () => void copyInvite(),
-              },
-              // Only the owner can delete: the server refuses anyone else, so
-              // do not offer an action that would fail.
-              ...(room.isOwned
-                ? [
-                    {
-                      id: 'delete',
-                      label: 'Delete room',
-                      icon: <Trash2 size={14} />,
-                      danger: true,
-                      onSelect: () => openModal('delete-room', { roomId: room.id }),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </div>
-      </header>
-
-      <ActiveSession
-        kind="room"
-        online={online}
-        scope={{
-          id: room.id,
-          name: room.name,
-          inviteCode: room.inviteCode,
-          canHost: room.isOwned,
-          hostId,
-        }}
-      />
-
-      <section className="md-room__panel">
-        <div className="md-tabs md-room__tabs">
-          <button type="button" className="md-tab" data-active={tab === 'chat'} onClick={() => setTab('chat')}>
-            Chat<span className="md-tab__count">{messageCount || ''}</span>
+            Queue
+            <span className="md-live__tabcount">{controlSession?.queue.length ?? 0}</span>
           </button>
-          <button type="button" className="md-tab" data-active={tab === 'queue'} onClick={() => setTab('queue')}>
-            Player queue
-            <span className="md-tab__count">{controlSession?.queue.length ?? 0}</span>
-          </button>
-          <button type="button" className="md-tab" data-active={tab === 'info'} onClick={() => setTab('info')}>
-            Game info
+          <button
+            type="button"
+            role="tab"
+            className="md-live__tab"
+            data-active={tab === 'info'}
+            aria-selected={tab === 'info'}
+            onClick={() => setTab('info')}
+          >
+            Info
           </button>
         </div>
 
-        <div className="md-room__tabbody">
+        <div className="md-live__tabbody">
           {tab === 'chat' ? (
             <ChatThread
               scopeType="room"
               scopeId={room.id}
-              placeholder={`Message ${room.name}`}
+              placeholder={`Message #${room.name}`}
               emptyTitle="No messages in this room yet"
               emptyText={
                 online
@@ -235,51 +334,170 @@ export function RoomView({ roomId }: { roomId: string }) {
             />
           ) : null}
 
-          {tab === 'queue' ? <ControlQueueTab /> : null}
+          {tab === 'queue' ? (
+            <div className="md-live__queue">
+              <ControlQueueTab />
+              <div className="md-live__controlwrap">
+                <p className="md-live__sectiontitle">Remote control</p>
+                <ControlPanel isOwner={room.isOwned} />
+              </div>
+            </div>
+          ) : null}
 
           {tab === 'info' ? <RoomInfoTab roomId={room.id} /> : null}
         </div>
-      </section>
+      </aside>
     </div>
   );
 }
 
-/* Truthful handoff badge: it names a real queue state, never a guess. */
-function ControlBadge({
-  session,
-  local,
-  selfId,
+/* ---- Stage control bar -------------------------------------------------- */
+
+function useElapsed(since: number | null | undefined): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!since) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [since]);
+  if (!since) return '';
+  const total = Math.max(0, Math.floor((now - since) / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function RoomControlBar({
+  room,
+  online,
+  onOpenQueue,
 }: {
-  session: ControlSessionView | null;
-  local: ControlLocal;
-  selfId: string | null;
+  room: Room;
+  online: boolean;
+  onOpenQueue: () => void;
 }) {
-  if (local === 'requesting') {
-    return (
-      <span className="md-room__control" data-tone="waiting">
-        Waiting for host approval
+  const profile = useWorkspace((state) => state.profile);
+  const accountId = useNetwork((state) => state.user?.id);
+  const selfId = accountId ?? profile?.id;
+  const voiceInRoom = useVoiceRoom((state) => state.roomId === room.id);
+  const joining = useVoiceRoom((state) => state.joining && state.roomId === room.id);
+  const join = useVoiceRoom((state) => state.join);
+  const control = useControlRoom((state) =>
+    state.roomId === room.id ? state.session : null,
+  );
+  const local = useControlRoom((state) => (state.roomId === room.id ? state.local : 'idle'));
+  const request = useControlRoom((state) => state.request);
+  const cancel = useControlRoom((state) => state.cancel);
+  const release = useControlRoom((state) => state.release);
+  const startControlling = useControlRoom((state) => state.startControlling);
+  const emergencyStop = useControlRoom((state) => state.emergencyStop);
+  const watch = useStreamRoom((state) => state.watch);
+  const watching = useStreamRoom((state) => state.watching);
+
+  const controller = control?.controller ?? null;
+  const enabled = Boolean(control?.enabled);
+  const mine = Boolean(controller && selfId && controller.userId === selfId);
+  const isHost = room.isOwned || Boolean(control && selfId && control.host.userId === selfId);
+  const next = control?.queue[0] ?? null;
+  const queued =
+    local === 'requesting' ||
+    Boolean(control?.queue.some((person) => person.userId === selfId));
+  const elapsed = useElapsed(controller ? control?.since : null);
+
+  const start = () => {
+    if (!watching) watch();
+    void startControlling();
+  };
+
+  return (
+    <div className="md-live__bar" role="toolbar" aria-label="Room stage controls">
+      <span className="md-live__barwho">
+        <Gamepad2 size={13} className="md-live__baricon" />
+        {controller ? (
+          <>
+            Controlling: <strong>{controller.displayName}</strong>
+            {elapsed ? <span className="md-live__barmeta">{elapsed}</span> : null}
+          </>
+        ) : enabled ? (
+          'Nobody is controlling'
+        ) : (
+          'Remote control is off'
+        )}
       </span>
-    );
-  }
-  const controller = session?.controller ?? null;
-  if (controller) {
-    const mine = selfId !== null && controller.userId === selfId;
-    return (
-      <span className="md-room__control" data-tone={session?.controllerActive ? 'active' : 'queued'}>
-        <ShieldCheck size={11} />
-        {mine ? 'You are controlling' : `${controller.displayName} is controlling`}
-      </span>
-    );
-  }
-  if (session?.enabled) {
-    const next = session.queue[0];
-    return (
-      <span className="md-room__control" data-tone="queued">
-        Control ready{next ? ` · next ${next.displayName}` : ''}
-      </span>
-    );
-  }
-  return null;
+
+      {next ? (
+        <span className="md-live__chip" data-quiet="true">
+          <Hand size={11} />
+          Next: {next.userId === selfId ? `You (${profile?.displayName ?? 'you'})` : next.displayName}
+        </span>
+      ) : null}
+
+      <span className="md-live__barspacer" />
+
+      {!voiceInRoom ? (
+        <Button
+          size="sm"
+          variant="primary"
+          icon={joining ? <Loader2 size={13} className="md-spin" /> : <Headphones size={13} />}
+          disabled={!online || joining}
+          onClick={() => void join(room.id, room.name)}
+        >
+          {joining ? 'Connecting…' : 'Join voice'}
+        </Button>
+      ) : null}
+
+      {isHost ? (
+        enabled ? (
+          <Button
+            size="sm"
+            variant="danger-strong"
+            icon={<ShieldCheck size={13} />}
+            title="Stop remote control at once (Ctrl+Alt+F12)"
+            onClick={() => emergencyStop()}
+          >
+            Emergency stop · Ctrl+Alt+F12
+          </Button>
+        ) : (
+          <Button size="sm" icon={<ShieldCheck size={13} />} onClick={onOpenQueue}>
+            Enable control
+          </Button>
+        )
+      ) : null}
+
+      {!isHost ? (
+        queued ? (
+          <Button size="sm" icon={<Hand size={13} />} onClick={() => cancel()}>
+            Cancel request
+          </Button>
+        ) : local === 'granted' ? (
+          <Button size="sm" variant="primary" icon={<Play size={13} />} onClick={start}>
+            Start controlling
+          </Button>
+        ) : local === 'active' || local === 'connecting' || mine ? (
+          <Button size="sm" variant="primary" onClick={() => release()}>
+            Release control
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="primary"
+            icon={<Hand size={13} />}
+            disabled={!enabled || !voiceInRoom}
+            title={
+              !voiceInRoom
+                ? 'Join voice before requesting control'
+                : enabled
+                  ? 'Ask the host for a turn'
+                  : 'The host has not enabled remote control'
+            }
+            onClick={() => request()}
+          >
+            Request Control
+          </Button>
+        )
+      ) : null}
+    </div>
+  );
 }
 
 function RoomInfoTab({ roomId }: { roomId: string }) {

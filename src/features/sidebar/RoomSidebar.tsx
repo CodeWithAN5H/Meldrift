@@ -1,41 +1,51 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { ChevronLeft, ChevronRight, Gamepad2, Headphones, Layers, Plus } from 'lucide-react';
-import { useWorkspace, scopeKey } from '@/state/workspace';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Gamepad2,
+  Headphones,
+  Layers,
+  Link2,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Plus,
+  ScreenShare,
+  Settings,
+  Video,
+  VideoOff,
+  VolumeX,
+} from 'lucide-react';
+import { useWorkspace } from '@/state/workspace';
 import { useNetwork } from '@/state/network';
 import { useUi } from '@/state/ui';
+import { useVoiceRoom } from '@/state/voiceRoom';
+import { useStreamRoom } from '@/state/streamRoom';
 import { Avatar, IconButton } from '@/components/ui';
-import { colorFor, vars, type Message, type Room } from '@/lib/model';
-import { clockTime } from '@/lib/format';
+import { colorFor, vars, type Room } from '@/lib/model';
+import { copyText } from '@/lib/clipboard';
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, clampSidebarWidth } from '@/lib/stream/presentation';
 import './sidebar.css';
 
 export function RoomSidebar({ compact = false }: { compact?: boolean }) {
   const rooms = useWorkspace((state) => state.rooms);
-  const messages = useWorkspace((state) => state.messages);
   const settings = useWorkspace((state) => state.settings);
   const updateSettings = useWorkspace((state) => state.updateSettings);
   const view = useUi((state) => state.view);
   const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
+  const voiceRoomId = useVoiceRoom((state) => state.roomId);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const collapsed = settings.sidebarCollapsed || compact;
 
-  const recent = useMemo<Message[]>(() => {
-    const all: Message[] = [];
-    for (const room of rooms) {
-      const list = messages[scopeKey('room', room.id)];
-      if (list && list.length) all.push(list[list.length - 1]);
-    }
-    return all.sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
-  }, [messages, rooms]);
-
   const activeRoomId = view.kind === 'room' ? view.roomId : null;
+  const activeRoom =
+    activeRoomId !== null ? rooms.find((room) => room.id === activeRoomId) ?? null : null;
 
   const onResizeStart = useCallback(
     (event: ReactMouseEvent) => {
@@ -113,7 +123,7 @@ export function RoomSidebar({ compact = false }: { compact?: boolean }) {
     <aside className="md-side" aria-label="Rooms">
       <div className="md-side__scroll">
         <div className="md-side__head">
-          <h2 className="md-eyebrow">Your rooms</h2>
+          <h2 className="md-eyebrow">Rooms</h2>
           <div className="md-side__headactions">
             <IconButton
               label="Collapse the room panel"
@@ -149,6 +159,7 @@ export function RoomSidebar({ compact = false }: { compact?: boolean }) {
                   <RoomRow
                     room={room}
                     active={room.id === activeRoomId}
+                    live={voiceRoomId === room.id}
                     onOpen={() => navigate({ kind: 'room', roomId: room.id })}
                   />
                 </li>
@@ -156,48 +167,9 @@ export function RoomSidebar({ compact = false }: { compact?: boolean }) {
             </ul>
           )}
         </div>
-
-        <div className="md-side__divider" />
-
-        <div className="md-side__head md-side__head--tight">
-          <h2 className="md-eyebrow">Room chat</h2>
-        </div>
-
-        <div className="md-side__recent">
-          {recent.length === 0 ? (
-            <p className="md-side__hint">
-              Messages from your rooms appear here. Open a room to start talking.
-            </p>
-          ) : (
-            recent.map((message) => {
-              const room = rooms.find((item) => item.id === message.scopeId);
-              return (
-                <button
-                  key={message.id}
-                  type="button"
-                  className="md-recent"
-                  onClick={() =>
-                    room ? navigate({ kind: 'room', roomId: room.id }) : undefined
-                  }
-                >
-                  <Avatar name={message.authorName} size={30} />
-                  <span className="md-recent__body">
-                    <span className="md-recent__meta">
-                      <span className="md-recent__name">{message.authorName}</span>
-                      <span className="md-recent__time">{clockTime(message.createdAt)}</span>
-                    </span>
-                    <span className="md-recent__text">{message.body}</span>
-                    {room ? <span className="md-recent__room">#{room.name}</span> : null}
-                  </span>
-                </button>
-              );
-            })
-          )}
-        </div>
       </div>
 
-      <ConnectionBadge />
-
+      <VoiceDock room={activeRoom} />
 
       <span
         className="md-side__resizer"
@@ -223,24 +195,159 @@ export function RoomSidebar({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function ConnectionBadge() {
+/* ---- Voice and controls dock ------------------------------------------- */
+
+function VoiceDock({ room }: { room: Room | null }) {
+  const navigate = useUi((state) => state.navigate);
+  const openModal = useUi((state) => state.openModal);
+  const pushToast = useUi((state) => state.pushToast);
   const status = useNetwork((state) => state.status);
   const user = useNetwork((state) => state.user);
-  if (status === 'signed-out' || !user) return null;
+  const profile = useWorkspace((state) => state.profile);
+  const inVoice = useVoiceRoom((state) => Boolean(state.roomId));
+  const muted = useVoiceRoom((state) => state.muted);
+  const deafened = useVoiceRoom((state) => state.deafened);
+  const camera = useVoiceRoom((state) => state.cameraEnabled);
+  const cameraStarting = useVoiceRoom((state) => state.cameraStarting);
+  const toggleMuted = useVoiceRoom((state) => state.toggleMuted);
+  const toggleDeafened = useVoiceRoom((state) => state.toggleDeafened);
+  const toggleCamera = useVoiceRoom((state) => state.toggleCamera);
+  const leaveVoice = useVoiceRoom((state) => state.leave);
+  const sharing = useStreamRoom((state) => state.hosting);
+  const stopHosting = useStreamRoom((state) => state.stopHosting);
 
-  const label =
+  const name = user?.displayName ?? profile?.displayName ?? 'Guest';
+  const stateLabel =
     status === 'online'
-      ? `@${user.username} · Connected`
+      ? 'Connected'
       : status === 'reconnecting'
-        ? 'Reconnecting…'
+        ? 'Reconnecting'
         : status === 'connecting'
-          ? 'Connecting…'
+          ? 'Connecting'
           : 'Offline';
 
+  const copyInvite = async () => {
+    if (!room) {
+      pushToast('Open a room to copy its invite code', 'info');
+      return;
+    }
+    const ok = await copyText(room.inviteCode);
+    pushToast(
+      ok ? `Invite code ${room.inviteCode} copied` : 'Could not copy invite code',
+      ok ? 'success' : 'error',
+    );
+  };
+
   return (
-    <div className="md-connection" data-state={status} title="Meldrift server connection">
-      <span className="md-connection__dot" aria-hidden="true" />
-      <span className="md-connection__label">{label}</span>
+    <div className="md-voicedock">
+      <p className="md-voicedock__title">Voice &amp; Controls</p>
+      <div className="md-voicedock__row">
+        <button
+          type="button"
+          className="md-voicedock__btn"
+          data-on={inVoice && !muted}
+          disabled={!inVoice}
+          aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
+          title={inVoice ? (muted ? 'Unmute microphone' : 'Mute microphone') : 'Join voice first'}
+          onClick={toggleMuted}
+        >
+          {muted ? <MicOff size={16} /> : <Mic size={16} />}
+        </button>
+        <button
+          type="button"
+          className="md-voicedock__btn"
+          data-on={deafened}
+          disabled={!inVoice}
+          aria-label={deafened ? 'Undeafen' : 'Deafen'}
+          title={deafened ? 'Undeafen' : 'Deafen'}
+          onClick={toggleDeafened}
+        >
+          {deafened ? <VolumeX size={16} /> : <Headphones size={16} />}
+        </button>
+        <button
+          type="button"
+          className="md-voicedock__btn"
+          data-on={camera}
+          disabled={!inVoice || cameraStarting}
+          aria-label={camera ? 'Turn camera off' : 'Turn camera on'}
+          title={inVoice ? (camera ? 'Turn camera off' : 'Turn camera on') : 'Join voice first'}
+          onClick={() => void toggleCamera()}
+        >
+          {camera ? <Video size={16} /> : <VideoOff size={16} />}
+        </button>
+        <button
+          type="button"
+          className="md-voicedock__btn"
+          data-on={sharing}
+          aria-label={sharing ? 'Stop sharing your screen' : 'Share your screen'}
+          title={
+            sharing
+              ? 'Stop sharing your screen'
+              : room
+                ? 'Share a window or your screen'
+                : 'Open a room to share your screen'
+          }
+          onClick={() => {
+            if (sharing) {
+              stopHosting();
+              return;
+            }
+            if (room) {
+              openModal('stream', { roomId: room.id, mode: 'window' });
+              return;
+            }
+            pushToast('Open a room to share your screen', 'info');
+          }}
+        >
+          <ScreenShare size={16} />
+        </button>
+        <button
+          type="button"
+          className="md-voicedock__btn"
+          aria-label="Copy invite link"
+          title="Copy invite code"
+          onClick={() => void copyInvite()}
+        >
+          <Link2 size={16} />
+        </button>
+        {inVoice ? (
+          <button
+            type="button"
+            className="md-voicedock__btn md-voicedock__btn--leave"
+            aria-label="Leave voice"
+            title="Leave voice"
+            onClick={() => leaveVoice()}
+          >
+            <PhoneOff size={16} />
+          </button>
+        ) : null}
+      </div>
+
+      <div className="md-voicedock__user">
+        <button
+          type="button"
+          className="md-voicedock__btn md-voicedock__settings"
+          aria-label="Settings"
+          title="Settings"
+          onClick={() => navigate({ kind: 'settings' })}
+        >
+          <Settings size={16} />
+        </button>
+        <Avatar
+          name={name}
+          color={profile?.avatarColor}
+          size={30}
+          presence={status === 'online' ? 'online' : 'offline'}
+        />
+        <span className="md-voicedock__copy">
+          <span className="md-voicedock__name">{name}</span>
+          <span className="md-voicedock__meta">
+            <span className="md-voicedock__dot" data-state={status} />
+            {stateLabel}
+            {inVoice ? ' · In voice' : ''}
+          </span>
+        </span>
+      </div>
     </div>
   );
 }
@@ -248,14 +355,21 @@ function ConnectionBadge() {
 function RoomRow({
   room,
   active,
+  live,
   onOpen,
 }: {
   room: Room;
   active: boolean;
+  live: boolean;
   onOpen: () => void;
 }) {
   const accent = colorFor(room.id);
   const isGame = room.kind === 'game';
+  const meta = live
+    ? 'LIVE'
+    : isGame
+      ? room.gameTitle ?? 'Game room'
+      : 'Voice room';
   return (
     <button type="button" className="md-roomrow" data-active={active} onClick={onOpen}>
       <span
@@ -267,11 +381,12 @@ function RoomRow({
       </span>
       <span className="md-roomrow__body">
         <span className="md-roomrow__name">{room.name}</span>
-        <span className="md-roomrow__meta">
-          {isGame ? room.gameTitle ?? 'Game room' : 'Voice room'}
+        <span className="md-roomrow__meta" data-live={live}>
+          {meta}
         </span>
       </span>
-      {active ? <span className="md-roomrow__dot" aria-hidden="true" /> : null}
+      {live ? <span className="md-roomrow__live" aria-label="Live" /> : null}
+      {active && !live ? <span className="md-roomrow__dot" aria-hidden="true" /> : null}
     </button>
   );
 }

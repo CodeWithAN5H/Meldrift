@@ -469,7 +469,7 @@ export function ControlQueueTab() {
           <span className="md-hint">Start a stream first</span>
         ) : enabled ? (
           isHost ? (
-            <span className="md-hint">Approve in the context panel</span>
+            <span className="md-hint">Approve queued players here</span>
           ) : local === 'requesting' ? (
             <Button size="sm" onClick={() => cancel()}>
               Cancel request

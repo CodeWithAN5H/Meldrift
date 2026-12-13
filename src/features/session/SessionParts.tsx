@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Crown, Headphones, Mic, MicOff, Video, VideoOff, VolumeX } from 'lucide-react';
+import { Crown, Gamepad2, Headphones, Mic, MicOff, Video, VideoOff, VolumeX } from 'lucide-react';
 import { Avatar } from '@/components/ui';
 import { describeConnection } from '@/lib/voice/model';
 import { useVoiceRoom } from '@/state/voiceRoom';
@@ -205,6 +205,78 @@ function CameraTile({ person }: { person: SessionPerson }) {
  * always "Camera", never "live", so a camera is not mistaken for a shared
  * screen. Non-camera people get an honest avatar tile in mixed Server grids.
  */
+/* One live-room participant card: name on the left, avatar or camera preview
+   on the right, and the one true activity at the bottom. */
+export function PersonCard({
+  person,
+  controlling = false,
+}: {
+  person: SessionPerson;
+  controlling?: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const stream = person.cameraStream;
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.srcObject !== stream) video.srcObject = stream;
+    if (stream) void video.play().catch(() => undefined);
+    return () => {
+      if (video.srcObject === stream) video.srcObject = null;
+    };
+  }, [stream]);
+
+  const stateLabel = controlling
+    ? 'Controlling'
+    : person.speaking
+      ? 'Speaking'
+      : person.muted
+        ? 'Muted'
+        : person.deafened
+          ? 'Deafened'
+          : 'Listening';
+
+  return (
+    <div
+      className="md-person"
+      data-speaking={person.speaking && !controlling}
+      data-controlling={controlling || undefined}
+      data-muted={person.muted && !controlling ? true : undefined}
+      aria-label={`${person.displayName}, ${stateLabel}`}
+    >
+      <div className="md-person__head">
+        <span className="md-person__name">
+          {person.displayName}
+          {person.self ? ' \u00b7 You' : ''}
+          {person.host ? <Crown size={10} className="md-person__crown" aria-label="Host" /> : null}
+        </span>
+        {stream ? (
+          <span className="md-person__camera" aria-hidden="true">
+            <video ref={videoRef} autoPlay muted playsInline />
+          </span>
+        ) : (
+          <Avatar name={person.displayName} color={person.avatarColor} size={34} />
+        )}
+      </div>
+      <span className="md-person__state">
+        {controlling ? (
+          <Gamepad2 size={12} />
+        ) : person.speaking ? (
+          <Mic size={12} />
+        ) : person.muted ? (
+          <MicOff size={12} />
+        ) : person.deafened ? (
+          <VolumeX size={12} />
+        ) : (
+          <Headphones size={12} />
+        )}
+        {stateLabel}
+      </span>
+    </div>
+  );
+}
+
 export function CameraGrid({
   people,
   variant = 'stage',

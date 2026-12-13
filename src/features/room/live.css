@@ -1,0 +1,766 @@
+/* ==========================================================================
+   Live room - Obsidian Pulse
+   Header, stage card with the control bar, participant cards, a Chat/Queue/
+   Info side panel, and the sidebar Voice & Controls dock.
+   Every value resolves to a design token.
+   ========================================================================== */
+
+.md-live {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-app);
+}
+
+.md-live__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---- Header ------------------------------------------------------------ */
+
+.md-live__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.md-live__tile {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: var(--r-md);
+  color: color-mix(in srgb, var(--tile-a, var(--accent)) 74%, var(--text-primary));
+  background: color-mix(in srgb, var(--tile-a, var(--accent)) 13%, var(--surface-raised));
+  border: 1px solid color-mix(in srgb, var(--tile-a, var(--accent)) 28%, var(--line));
+}
+
+.md-live__tile[data-live='true'] {
+  color: var(--accent-bright);
+  border-color: var(--line-accent);
+  background: var(--accent-wash);
+}
+
+.md-live__heading {
+  min-width: 0;
+  flex: 1;
+}
+
+.md-live__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-lg);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.md-live__livedot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: var(--r-pill);
+  background: var(--text-tertiary);
+}
+
+.md-live__livedot[data-live='true'] {
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-wash);
+}
+
+.md-live__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.md-live__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.md-live__chip[data-live='true'] {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 38%, transparent);
+  background: var(--green-wash);
+}
+
+.md-live__chip[data-handoff='true'] {
+  color: var(--accent-secondary-bright);
+  border-color: var(--line-secondary);
+  background: var(--accent-secondary-wash);
+}
+
+.md-live__chip[data-quiet='true'] {
+  font-weight: 500;
+  color: var(--text-tertiary);
+  background: transparent;
+}
+
+.md-live__chipdot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: currentColor;
+}
+
+.md-live__chipmeta {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+.md-live__chip[data-live='true'] .md-live__chipmeta {
+  color: color-mix(in srgb, var(--green) 78%, var(--text-primary));
+}
+
+.md-live__code {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.md-live__code:hover {
+  color: var(--accent-bright);
+  border-color: var(--line-accent);
+}
+
+.md-live__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* ---- Stage ------------------------------------------------------------- */
+
+.md-live__stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 14px 18px 0;
+}
+
+.md-live__stagecard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-xl);
+  border: 1px solid var(--line);
+  background: var(--surface-sunken);
+  overflow: hidden;
+  box-shadow: var(--shadow-panel);
+}
+
+.md-live__media {
+  position: relative;
+  flex: 1;
+  min-height: 150px;
+}
+
+.md-live__media .md-stage {
+  height: 100%;
+}
+
+.md-live__idle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(46, 230, 197, 0.07), transparent 60%),
+    radial-gradient(ellipse at 80% 100%, rgba(123, 97, 255, 0.08), transparent 55%),
+    var(--bg-void);
+}
+
+.md-live__idleicon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line-accent);
+  background: var(--accent-wash);
+  color: var(--accent-bright);
+}
+
+.md-live__idle h2 {
+  font-size: var(--fs-md);
+  font-weight: 620;
+}
+
+.md-live__idle p {
+  max-width: 360px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.md-live__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: none;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line-hairline);
+  background: var(--surface-panel);
+}
+
+.md-live__barwho {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.md-live__barwho strong {
+  color: var(--text-primary);
+  font-weight: 650;
+}
+
+.md-live__baricon {
+  color: var(--accent-bright);
+  flex: none;
+}
+
+.md-live__barmeta {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--text-tertiary);
+}
+
+.md-live__barspacer {
+  flex: 1;
+}
+
+.md-live__bar--voice {
+  padding: 8px 12px;
+}
+
+.md-live__bar--voice .md-sessionctl {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* ---- Participant cards ------------------------------------------------- */
+
+.md-live__tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  flex: none;
+  padding: 12px 18px 14px;
+}
+
+.md-live__join {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 92px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-lg);
+  background: transparent;
+}
+
+.md-live__joinicon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: var(--r-md);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+}
+
+.md-live__joincopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.md-live__joincopy strong {
+  font-size: var(--fs-sm);
+  font-weight: 620;
+}
+
+.md-live__joincopy span {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+.md-person {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 92px;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--surface-card);
+  min-width: 0;
+}
+
+.md-person[data-speaking='true'] {
+  border-color: var(--line-accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-card));
+  box-shadow: inset 0 0 0 1px var(--line-accent);
+}
+
+.md-person[data-controlling='true'] {
+  border-color: var(--line-secondary);
+  background: color-mix(in srgb, var(--accent-secondary) 8%, var(--surface-card));
+}
+
+.md-person__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.md-person__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--fs-base);
+  font-weight: 620;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-person__crown {
+  color: var(--amber);
+  flex: none;
+}
+
+.md-person__camera {
+  width: 86px;
+  height: 50px;
+  flex: none;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--bg-void);
+}
+
+.md-person__camera video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.md-person__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+.md-person[data-speaking='true'] .md-person__state {
+  color: var(--accent-bright);
+}
+
+.md-person[data-controlling='true'] .md-person__state {
+  color: var(--accent-secondary-bright);
+}
+
+.md-person[data-muted='true'] .md-person__state {
+  color: var(--amber);
+}
+
+/* ---- Chat / queue / info panel ----------------------------------------- */
+
+.md-live__side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--line-hairline);
+  background: var(--surface-panel);
+}
+
+.md-live__tabs {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex: none;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.md-live__tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 0 13px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.md-live__tab:hover {
+  color: var(--text-secondary);
+}
+
+.md-live__tab[data-active='true'] {
+  color: var(--text-primary);
+}
+
+.md-live__tab[data-active='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.md-live__tabcount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--surface-raised-2);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.md-live__tabspacer {
+  flex: 1;
+}
+
+.md-live__tabmeta {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--text-tertiary);
+}
+
+.md-live__tabbody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.md-live__tabbody .md-chat {
+  flex: 1;
+  min-height: 0;
+}
+
+.md-live__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.md-live__state[data-state='connected'] {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 36%, transparent);
+  background: var(--green-wash);
+}
+
+.md-live__statedot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: currentColor;
+}
+
+.md-live__queue {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.md-live__controlwrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--line-hairline);
+}
+
+.md-live__sectiontitle {
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.md-live__details {
+  gap: 0;
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+}
+
+.md-live__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.md-live__detail p {
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.md-live__note {
+  margin-top: 10px;
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.md-live__notice {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: var(--fs-micro);
+  color: var(--amber);
+}
+
+/* ---- Sidebar Voice & Controls dock ------------------------------------- */
+
+.md-voicedock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 12px 14px;
+  border-top: 1px solid var(--line-hairline);
+  background: var(--surface-panel);
+}
+
+.md-voicedock__title {
+  padding: 0 4px;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.md-voicedock__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.md-voicedock__btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  transition: color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.md-voicedock__btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--line-strong);
+  background: var(--surface-raised-hover);
+}
+
+.md-voicedock__btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.md-voicedock__btn:disabled {
+  opacity: 0.4;
+}
+
+.md-voicedock__btn[data-on='true'] {
+  color: var(--accent);
+  border-color: var(--line-accent);
+  background: var(--accent-wash);
+}
+
+.md-voicedock__user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-hairline);
+}
+
+.md-voicedock__settings {
+  width: 30px;
+  height: 30px;
+  background: transparent;
+  border-color: transparent;
+}
+
+.md-voicedock__copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.md-voicedock__name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-voicedock__meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-micro);
+  color: var(--text-tertiary);
+}
+
+.md-voicedock__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--r-pill);
+  background: var(--text-tertiary);
+}
+
+.md-voicedock__dot[data-state='online'] {
+  background: var(--green);
+}
+
+.md-voicedock__dot[data-state='connecting'],
+.md-voicedock__dot[data-state='reconnecting'] {
+  background: var(--amber);
+}
+
+.md-voicedock__dot[data-state='offline'] {
+  background: var(--red);
+}
+
+/* Room rows: the live marker is a real green dot, the meta turns green. */
+.md-roomrow__live {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-wash);
+}
+
+.md-roomrow__meta[data-live='true'] {
+  color: var(--green);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+@media (max-width: 1120px) {
+  .md-live {
+    grid-template-columns: minmax(0, 1fr) 250px;
+  }
+
+  .md-live__tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Live stream chrome in a room follows the reference: green LIVE, mint chips. */
+.md-live .md-stage__badge[data-live='true'] {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 42%, transparent);
+  background: var(--green-wash);
+}
+
+.md-live .md-stage__badge[data-live='true'] .md-stage__badge-dot {
+  background: var(--green);
+}
+
+.md-voicedock__btn--leave {
+  color: #ff8fa0;
+  border-color: color-mix(in srgb, var(--red) 34%, transparent);
+  background: var(--red-wash);
+}
+
+.md-voicedock__btn--leave:hover:not(:disabled) {
+  color: #fff;
+  border-color: var(--red);
+  background: color-mix(in srgb, var(--red) 24%, var(--surface-raised));
+}
