@@ -18,11 +18,14 @@ export function Menu({
   label = 'More actions',
   trigger,
   align = 'end',
+  triggerClassName,
 }: {
   items: MenuItem[];
   label?: string;
   trigger?: ReactNode;
   align?: 'start' | 'end';
+  /** Extra class for the default (ellipsis) trigger, e.g. to give it a box. */
+  triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const { ref } = useDismiss(open, () => setOpen(false));
@@ -43,9 +46,10 @@ export function Menu({
         <IconButton
           label={label}
           aria-expanded={open}
+          className={triggerClassName}
           onClick={() => setOpen((value) => !value)}
         >
-          <MoreHorizontal size={17} />
+          <MoreHorizontal size={16} />
         </IconButton>
       )}
 

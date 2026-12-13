@@ -16,7 +16,6 @@ import {
   PhoneOff,
   Plus,
   ScreenShare,
-  Settings,
   Video,
   VideoOff,
   VolumeX,
@@ -198,7 +197,6 @@ export function RoomSidebar({ compact = false }: { compact?: boolean }) {
 /* ---- Voice and controls dock ------------------------------------------- */
 
 function VoiceDock({ room }: { room: Room | null }) {
-  const navigate = useUi((state) => state.navigate);
   const openModal = useUi((state) => state.openModal);
   const pushToast = useUi((state) => state.pushToast);
   const status = useNetwork((state) => state.status);
@@ -324,15 +322,6 @@ function VoiceDock({ room }: { room: Room | null }) {
       </div>
 
       <div className="md-voicedock__user">
-        <button
-          type="button"
-          className="md-voicedock__btn md-voicedock__settings"
-          aria-label="Settings"
-          title="Settings"
-          onClick={() => navigate({ kind: 'settings' })}
-        >
-          <Settings size={16} />
-        </button>
         <Avatar
           name={name}
           color={profile?.avatarColor}

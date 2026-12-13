@@ -9,7 +9,7 @@
   justify-content: center;
   min-width: 30px;
   height: 30px;
-  padding: 0 8px;
+  padding: 0;
   border-radius: var(--r-md);
   color: var(--text-secondary);
   transition: background var(--dur-fast) var(--ease-out),

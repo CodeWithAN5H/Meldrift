@@ -3,14 +3,12 @@ import {
   Copy,
   Gamepad2,
   Hand,
-  Hash,
   Headphones,
   Loader2,
   MonitorUp,
   Play,
   ShieldCheck,
   Trash2,
-  UserPlus,
   Users,
 } from 'lucide-react';
 import { useRoom, useWorkspace } from '@/state/workspace';
@@ -161,7 +159,7 @@ export function RoomView({ roomId }: { roomId: string }) {
                 title="Copy invite code"
                 onClick={() => void copyInvite()}
               >
-                <Hash size={11} />
+                <Copy size={11} />
                 {room.inviteCode}
               </button>
 
@@ -176,13 +174,14 @@ export function RoomView({ roomId }: { roomId: string }) {
           </div>
 
           <div className="md-live__actions">
-            <Button size="sm" icon={<UserPlus size={14} />} onClick={() => void copyInvite()}>
+            <Button size="sm" onClick={() => void copyInvite()}>
               Invite
             </Button>
             <Button size="sm" onClick={() => navigate({ kind: 'rooms' })}>
-              Leave room
+              Leave Room
             </Button>
             <Menu
+              triggerClassName="md-live__more"
               items={[
                 {
                   id: 'copy',
@@ -337,10 +336,14 @@ export function RoomView({ roomId }: { roomId: string }) {
           {tab === 'queue' ? (
             <div className="md-live__queue">
               <ControlQueueTab />
-              <div className="md-live__controlwrap">
-                <p className="md-live__sectiontitle">Remote control</p>
-                <ControlPanel isOwner={room.isOwned} />
-              </div>
+              {/* The setup panel only has something to say while a stream runs;
+                  a second "remote control is off" card under the queue is noise. */}
+              {live ? (
+                <div className="md-live__controlwrap">
+                  <p className="md-live__sectiontitle">Remote control</p>
+                  <ControlPanel isOwner={room.isOwned} />
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -393,6 +396,7 @@ function RoomControlBar({
   const emergencyStop = useControlRoom((state) => state.emergencyStop);
   const watch = useStreamRoom((state) => state.watch);
   const watching = useStreamRoom((state) => state.watching);
+  const streaming = useStreamRoom((state) => Boolean(state.session));
 
   const controller = control?.controller ?? null;
   const enabled = Boolean(control?.enabled);
@@ -426,7 +430,7 @@ function RoomControlBar({
       </span>
 
       {next ? (
-        <span className="md-live__chip" data-quiet="true">
+        <span className="md-live__chip">
           <Hand size={11} />
           Next: {next.userId === selfId ? `You (${profile?.displayName ?? 'you'})` : next.displayName}
         </span>
@@ -458,7 +462,17 @@ function RoomControlBar({
             Emergency stop · Ctrl+Alt+F12
           </Button>
         ) : (
-          <Button size="sm" icon={<ShieldCheck size={13} />} onClick={onOpenQueue}>
+          <Button
+            size="sm"
+            icon={<ShieldCheck size={13} />}
+            disabled={!streaming}
+            title={
+              streaming
+                ? 'Choose a screen or window, then allow remote players'
+                : 'Start a stream first'
+            }
+            onClick={onOpenQueue}
+          >
             Enable control
           </Button>
         )

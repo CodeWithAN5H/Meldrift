@@ -102,22 +102,22 @@
   white-space: nowrap;
 }
 
+/* The reference keeps the live chip neutral and lets the dot carry the colour. */
 .md-live__chip[data-live='true'] {
-  color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 38%, transparent);
-  background: var(--green-wash);
+  color: var(--text-primary);
+  border-color: var(--line);
+  background: var(--surface-raised);
+}
+
+.md-live__chip[data-live='true'] .md-live__chipdot {
+  background: var(--green);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--green) 70%, transparent);
 }
 
 .md-live__chip[data-handoff='true'] {
   color: var(--accent-secondary-bright);
   border-color: var(--line-secondary);
   background: var(--accent-secondary-wash);
-}
-
-.md-live__chip[data-quiet='true'] {
-  font-weight: 500;
-  color: var(--text-tertiary);
-  background: transparent;
 }
 
 .md-live__chipdot {
@@ -133,22 +133,44 @@
 }
 
 .md-live__chip[data-live='true'] .md-live__chipmeta {
-  color: color-mix(in srgb, var(--green) 78%, var(--text-primary));
+  color: var(--text-tertiary);
 }
 
 .md-live__code {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 22px;
   padding: 0 8px;
   border-radius: var(--r-pill);
   border: 1px solid var(--line);
-  background: transparent;
+  background: var(--surface-raised);
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
+  font-weight: 600;
   letter-spacing: 0.06em;
+  color: var(--text-primary);
+}
+
+.md-live__code:hover {
+  color: var(--accent-bright);
+  border-color: var(--line-accent);
+}
+
+.md-live__more {
+  width: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-raised);
   color: var(--text-secondary);
+  box-shadow: var(--inset-top);
+}
+
+.md-live__more:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--line-strong);
+  background: var(--surface-raised-hover);
 }
 
 .md-live__code:hover {
@@ -234,15 +256,22 @@
   color: var(--text-secondary);
 }
 
+/* The control bar floats inside the stage card instead of stacking a second
+   bordered strip under the picture. */
 .md-live__bar {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
   flex: none;
-  padding: 10px 12px;
-  border-top: 1px solid var(--line-hairline);
-  background: var(--surface-panel);
+  min-height: 38px;
+  margin: 10px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--surface-float) 92%, transparent);
+  box-shadow: var(--shadow-panel), var(--inset-top);
+  backdrop-filter: blur(12px);
 }
 
 .md-live__barwho {
@@ -276,7 +305,7 @@
 }
 
 .md-live__bar--voice {
-  padding: 8px 12px;
+  padding: 4px 8px;
 }
 
 .md-live__bar--voice .md-sessionctl {
@@ -618,7 +647,7 @@
 .md-voicedock__row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .md-voicedock__btn {
@@ -627,10 +656,11 @@
   width: 34px;
   height: 34px;
   flex: none;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-md);
   border: 1px solid var(--line);
   background: var(--surface-raised);
   color: var(--text-secondary);
+  box-shadow: var(--inset-top);
   transition: color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
     background var(--dur-fast) var(--ease-out),
@@ -652,9 +682,9 @@
 }
 
 .md-voicedock__btn[data-on='true'] {
-  color: var(--accent);
-  border-color: var(--line-accent);
-  background: var(--accent-wash);
+  color: var(--text-primary);
+  border-color: var(--line-strong);
+  background: var(--surface-raised-hover);
 }
 
 .md-voicedock__user {
@@ -663,13 +693,6 @@
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--line-hairline);
-}
-
-.md-voicedock__settings {
-  width: 30px;
-  height: 30px;
-  background: transparent;
-  border-color: transparent;
 }
 
 .md-voicedock__copy {
@@ -754,6 +777,8 @@
 }
 
 .md-voicedock__btn--leave {
+  /* The five voice controls keep the reference rhythm; leaving sits apart. */
+  margin-left: auto;
   color: #ff8fa0;
   border-color: color-mix(in srgb, var(--red) 34%, transparent);
   background: var(--red-wash);
