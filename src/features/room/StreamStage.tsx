@@ -395,13 +395,10 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
         </div>
         <div className="md-stage__foot md-stream__controls">
           <span className="md-stream__stats">
-            {hostRuntime?.width && hostRuntime?.height
-              ? `${hostRuntime.width}×${hostRuntime.height}`
-              : '—'}
-            {' · '}
-            {hostRuntime?.fps ? `${Math.round(hostRuntime.fps)} fps` : '—'}
-            {' · '}
             {formatBitrate(hostRuntime?.bitrateKbps)}
+            {typeof hostRuntime?.sendDelayMs === 'number'
+              ? ` · send queue ${hostRuntime.sendDelayMs} ms`
+              : ''}
             {hostRuntime?.quality === 'bandwidth' ? ' · network limited' : ''}
             {hostRuntime?.quality === 'cpu' ? ' · encoder limited' : ''}
           </span>
@@ -431,6 +428,13 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
               </option>
             ))}
           </select>
+          <span className="md-stream__stats" title="What the encoder is really sending now">
+            {hostRuntime?.width && hostRuntime?.height
+              ? `${hostRuntime.width}×${hostRuntime.height}`
+              : '—'}
+            {' · '}
+            {hostRuntime?.fps ? `${Math.round(hostRuntime.fps)} fps` : '—'}
+          </span>
           {fullscreenButton}
           <Button
             size="sm"
@@ -531,6 +535,9 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
             {viewerRuntime?.fps ? `${Math.round(viewerRuntime.fps)} fps` : '—'}
             {' · '}
             {formatBitrate(viewerRuntime?.bitrateKbps)}
+            {typeof viewerRuntime?.jitterBufferMs === 'number'
+              ? ` · buffer ${Math.round(viewerRuntime.jitterBufferMs)} ms`
+              : ''}
             {viewerRuntime?.dropped ? ` · ${viewerRuntime.dropped} dropped` : ''}
             {hasRemoteAudio ? '' : ' · no game audio'}
           </span>

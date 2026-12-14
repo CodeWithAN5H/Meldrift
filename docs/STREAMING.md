@@ -215,10 +215,18 @@ applies one adaptation step:
 exists) and divides the ceiling by the viewer count, so the first seconds do
   not fill the send queue and add delay.
 
-The UI shows the real encoded resolution, frame rate, approximate outgoing
-bitrate, dropped frames (viewer) and whether the stream is network- or
-encoder-limited. These are measurements from `RTCPeerConnection.getStats()`, not
-invented labels. The adaptive loop never recreates peer connections.
+The UI shows the real encoded resolution and frame rate next to the preset
+(what the encoder actually sends, not the preset's limit), the approximate
+outgoing bitrate, whether the stream is network- or encoder-limited, the
+measured host send-queue delay (`totalPacketSendDelay`), and for the viewer the
+dropped frames and the measured jitter-buffer delay (`jitterBufferDelay`). These
+are measurements from `RTCPeerConnection.getStats()`, not invented labels.
+
+The viewer's playout buffer adapts between 20 and 150 ms: it doubles when jitter
+or dropped frames appear, and each clean sample gives back 40% of the extra
+buffer, so a short burst does not leave the viewer far behind. The buffer delay
+is also recorded in Settings → Diagnostics. The adaptive loop never recreates
+peer connections.
 
 ## Bandwidth: host upload is the real limit
 

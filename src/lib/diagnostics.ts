@@ -19,6 +19,8 @@ export type MetricName =
   | 'video.bitrate'
   | 'video.jitter'
   | 'video.dropped'
+  | 'video.sendDelay'
+  | 'video.jitterBuffer'
   | 'voice.peerConnect';
 
 export const METRIC_LABELS: Record<MetricName, string> = {
@@ -29,6 +31,8 @@ export const METRIC_LABELS: Record<MetricName, string> = {
   'video.bitrate': 'Video bitrate (kbps)',
   'video.jitter': 'Receive jitter (ms)',
   'video.dropped': 'Frames dropped',
+  'video.sendDelay': 'Host send queue (ms)',
+  'video.jitterBuffer': 'Viewer jitter buffer (ms)',
   'voice.peerConnect': 'Voice peer connect (ms)',
 };
 

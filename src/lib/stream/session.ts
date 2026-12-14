@@ -76,14 +76,23 @@ interface Totals {
   packetsLost: number;
   bytesSent: number;
   framesEncoded: number;
+  totalSendDelay: number;
 }
 
-const EMPTY_TOTALS: Totals = { packetsSent: 0, packetsLost: 0, bytesSent: 0, framesEncoded: 0 };
+const EMPTY_TOTALS: Totals = {
+  packetsSent: 0,
+  packetsLost: 0,
+  bytesSent: 0,
+  framesEncoded: 0,
+  totalSendDelay: 0,
+};
 
 export interface HostStats {
   sample: StreamSample;
   /** Payload bits per second over the sampling interval, all viewers summed. */
   bitrateKbps: number;
+  /** Average time a packet waited in the host's send queue, in ms. */
+  sendDelayMs: number | null;
   bytesSent: number;
   framesEncoded: number;
   framesPerSecond: number | null;
@@ -313,6 +322,7 @@ export class StreamHostSession {
     let quality: StreamQualityReason = 'unknown';
     let available: number | undefined;
     let rtt: number | undefined;
+    let sendDelayDelta = 0;
 
     for (const peer of this.peers.values()) {
       let report: RTCStatsReport;
@@ -332,13 +342,16 @@ export class StreamHostSession {
       const lostDelta = Math.max(0, summary.sample.packetsLostDelta - previous.packetsLost);
       const bytesDelta = Math.max(0, summary.bytesSent - previous.bytesSent);
       const framesDelta = Math.max(0, summary.framesEncoded - previous.framesEncoded);
+      const delayDelta = Math.max(0, summary.totalSendDelaySec - previous.totalSendDelay);
       this.totals.set(peer.userId, {
         packetsSent: summary.sample.packetsSentDelta,
         packetsLost: summary.sample.packetsLostDelta,
         bytesSent: summary.bytesSent,
         framesEncoded: summary.framesEncoded,
+        totalSendDelay: summary.totalSendDelaySec,
       });
 
+      sendDelayDelta += delayDelta;
       aggregate.packetsSent += sentDelta;
       aggregate.packetsLost += lostDelta;
       aggregate.bytesSent += bytesDelta;
@@ -362,6 +375,10 @@ export class StreamHostSession {
 
     const elapsedSeconds = 2;
     const bitrateKbps = Math.round((aggregate.bytesSent * 8) / elapsedSeconds / 1000);
+    // A queue is delay: this is the measured time packets spent buffered
+    // before they left the host, not an estimate.
+    const sendDelayMs =
+      aggregate.packetsSent > 0 ? Math.round((sendDelayDelta / aggregate.packetsSent) * 1000) : null;
     sample = {
       packetsSentDelta: aggregate.packetsSent,
       packetsLostDelta: aggregate.packetsLost,
@@ -375,6 +392,7 @@ export class StreamHostSession {
     return {
       sample,
       bitrateKbps,
+      sendDelayMs,
       bytesSent,
       framesEncoded: aggregate.framesEncoded,
       framesPerSecond,

@@ -154,7 +154,9 @@ export function nextPlayoutDelay(
   if (sample.droppedFrames > 0 || sample.jitterMs > 90) {
     return Math.min(PLAYOUT_MAX_MS, Math.max(PLAYOUT_MIN_MS * 2, Math.round(current * 2)));
   }
-  if (sample.jitterMs < 25) return Math.max(PLAYOUT_MIN_MS, Math.round(current * 0.75));
+  // Heal fast: every clean sample gives back 40% of the extra buffer, so a
+  // short jitter burst does not leave the viewer 100 ms behind for long.
+  if (sample.jitterMs < 25) return Math.max(PLAYOUT_MIN_MS, Math.round(current * 0.6));
   return current;
 }
 
@@ -415,6 +417,8 @@ export interface SenderStatsSummary {
   sample: StreamSample;
   bytesSent: number;
   framesEncoded: number;
+  /** Cumulative seconds video packets spent in the host's send queue. */
+  totalSendDelaySec: number;
   frameWidth: number | null;
   frameHeight: number | null;
   framesPerSecond: number | null;
@@ -441,6 +445,7 @@ export function readSenderReport(
   let packetsLost = 0;
   let bytesSent = 0;
   let framesEncoded = 0;
+  let totalSendDelaySec = 0;
   let frameWidth: number | null = null;
   let frameHeight: number | null = null;
   let framesPerSecond: number | null = null;
@@ -459,6 +464,7 @@ export function readSenderReport(
       packetsSent += Number(stat.packetsSent ?? 0);
       bytesSent += Number(stat.bytesSent ?? 0);
       framesEncoded += Number(stat.framesEncoded ?? 0);
+      totalSendDelaySec += Number(stat.totalPacketSendDelay ?? 0);
       frameWidth = typeof stat.frameWidth === 'number' ? stat.frameWidth : frameWidth;
       frameHeight = typeof stat.frameHeight === 'number' ? stat.frameHeight : frameHeight;
       framesPerSecond =
@@ -494,6 +500,7 @@ export function readSenderReport(
     },
     bytesSent,
     framesEncoded,
+    totalSendDelaySec,
     frameWidth,
     frameHeight,
     framesPerSecond,
@@ -513,6 +520,8 @@ export interface ReceiverStatsSummary {
   frameWidth: number | null;
   frameHeight: number | null;
   framesPerSecond: number | null;
+  /** Average time a frame waited in the viewer's jitter buffer. */
+  jitterBufferMs: number | null;
   codec: string | null;
   decoder: string | null;
 }
@@ -531,13 +540,24 @@ export function readReceiverReport(
     frameWidth: null,
     frameHeight: null,
     framesPerSecond: null,
+    jitterBufferMs: null,
     codec: null,
     decoder: null,
   };
+  let jitterBufferDelaySec = 0;
+  let jitterBufferEmitted = 0;
   for (const entry of report as Iterable<unknown>) {
     const stat = (Array.isArray(entry) ? entry[1] : entry) as StatsLike | null;
     if (!stat || typeof stat.type !== 'string') continue;
     if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+      jitterBufferDelaySec = Math.max(
+        jitterBufferDelaySec,
+        Number(stat.jitterBufferDelay ?? 0),
+      );
+      jitterBufferEmitted = Math.max(
+        jitterBufferEmitted,
+        Number(stat.jitterBufferEmittedCount ?? 0),
+      );
       summary = {
         ...summary,
         bytesReceived: summary.bytesReceived + Number(stat.bytesReceived ?? 0),
@@ -557,6 +577,14 @@ export function readReceiverReport(
         codec: typeof stat.codecId === 'string' ? codecLookup(stat.codecId) : summary.codec,
       };
     }
+  }
+  // Real buffer delay: cumulative time in the jitter buffer over the frames
+  // that left it. Unknown browsers report no counters, so it stays null.
+  if (jitterBufferEmitted > 0) {
+    summary = {
+      ...summary,
+      jitterBufferMs: (jitterBufferDelaySec / jitterBufferEmitted) * 1000,
+    };
   }
   return summary;
 }

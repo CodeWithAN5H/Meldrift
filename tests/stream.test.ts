@@ -177,8 +177,9 @@ describe('adaptive playout', () => {
     expect(nextPlayoutDelay(40, { jitterMs: 120, droppedFrames: 0 })).toBe(80);
     // Dropped frames are treated as evidence of underruns.
     expect(nextPlayoutDelay(40, { jitterMs: 10, droppedFrames: 1 })).toBe(80);
-    // A stable link shrinks the buffer instead of pinning it at the maximum.
-    expect(nextPlayoutDelay(120, { jitterMs: 5, droppedFrames: 0 })).toBe(90);
+    // A stable link gives back 40% of the extra buffer per sample, so a short
+    // jitter burst does not leave the viewer far behind for long.
+    expect(nextPlayoutDelay(120, { jitterMs: 5, droppedFrames: 0 })).toBe(72);
     expect(nextPlayoutDelay(150, { jitterMs: 300, droppedFrames: 9 })).toBe(150);
   });
 });
@@ -337,6 +338,7 @@ describe('stats parsing and formatting', () => {
         framesPerSecond: 30,
         encoderImplementation: 'ExternalEncoder',
         qualityLimitationReason: 'bandwidth',
+        totalPacketSendDelay: 0.6,
         codecId: 'codec-1',
       },
       { type: 'codec', id: 'codec-1', mimeType: 'video/VP8' },
@@ -351,6 +353,7 @@ describe('stats parsing and formatting', () => {
     expect(summary.codec).toBe('video/VP8');
     expect(summary.sample.rttMs).toBeCloseTo(120);
     expect(summary.sample.availableOutgoingKbps).toBe(2500);
+    expect(summary.totalSendDelaySec).toBeCloseTo(0.6);
   });
 
   it('reads inbound video counters', () => {
@@ -369,12 +372,16 @@ describe('stats parsing and formatting', () => {
           frameHeight: 1080,
           framesPerSecond: 60,
           decoderImplementation: 'ExternalDecoder',
+          jitterBufferDelay: 0.3,
+          jitterBufferEmittedCount: 60,
           codecId: 'codec-1',
         },
         { type: 'codec', id: 'codec-1', mimeType: 'video/H264' },
       ],
       () => 'video/H264',
     );
+    // 0.3 s over 60 frames: a real 5 ms average in the jitter buffer.
+    expect(summary.jitterBufferMs).toBeCloseTo(5);
     expect(summary.framesDropped).toBe(3);
     expect(summary.decoder).toBe('ExternalDecoder');
     expect(summary.codec).toBe('video/H264');
@@ -568,15 +575,31 @@ describe('host video sessions', () => {
     await host.addViewer('viewer-a');
     await host.addViewer('viewer-b');
     FakePeerConnection.instances[0].stats = [
-      { type: 'outbound-rtp', kind: 'video', packetsSent: 100, bytesSent: 10_000, framesEncoded: 30 },
+      {
+        type: 'outbound-rtp',
+        kind: 'video',
+        packetsSent: 100,
+        bytesSent: 10_000,
+        framesEncoded: 30,
+        totalPacketSendDelay: 0.2,
+      },
     ];
     FakePeerConnection.instances[1].stats = [
-      { type: 'outbound-rtp', kind: 'video', packetsSent: 100, bytesSent: 10_000, framesEncoded: 30 },
+      {
+        type: 'outbound-rtp',
+        kind: 'video',
+        packetsSent: 100,
+        bytesSent: 10_000,
+        framesEncoded: 30,
+        totalPacketSendDelay: 0.2,
+      },
     ];
     const stats = await host.collectStats();
     expect(stats.bytesSent).toBe(20_000);
     expect(stats.bitrateKbps).toBe(80);
     expect(stats.framesEncoded).toBe(60);
+    // 0.4 s of queue time over 200 packets: 2 ms average in the send queue.
+    expect(stats.sendDelayMs).toBe(2);
 
     host.closePeer('viewer-a');
     expect(FakePeerConnection.instances[0].closed).toBe(true);
@@ -672,6 +695,8 @@ describe('viewer video sessions', () => {
     expect(stats?.bytesReceived).toBe(123_000);
     expect(stats?.framesDropped).toBe(1);
     expect(stats?.frameWidth).toBe(1280);
+    // No jitter-buffer counters in this report: no number is invented.
+    expect(stats?.jitterBufferMs).toBeNull();
     viewer.close();
   });
 });

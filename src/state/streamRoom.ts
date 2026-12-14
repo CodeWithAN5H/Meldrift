@@ -63,6 +63,8 @@ export interface HostRuntime {
   fps: number;
   width: number | null;
   height: number | null;
+  /** Measured time packets wait in the host's send queue, in ms. */
+  sendDelayMs: number | null;
   encoder: string | null;
   codec: string | null;
   quality: StreamQualityReason;
@@ -74,6 +76,8 @@ export interface ViewerRuntime {
   width: number | null;
   height: number | null;
   dropped: number;
+  /** Measured time a frame waits in the viewer's jitter buffer, in ms. */
+  jitterBufferMs: number | null;
   codec: string | null;
   decoder: string | null;
 }
@@ -391,6 +395,7 @@ function applyHostTrack(stream: MediaStream, mode: StreamMode, preset: StreamPre
       fps: settings.frameRate ?? 0,
       width: settings.width ?? null,
       height: settings.height ?? null,
+      sendDelayMs: null,
       encoder: null,
       codec: null,
       quality: 'unknown',
@@ -419,12 +424,14 @@ function startHostStats(): void {
       await hostSession.applyEncoding(encodeState, useStreamRoom.getState().preset);
       diagnostics.record('video.fps', stats.framesPerSecond ?? 0);
       diagnostics.record('video.bitrate', stats.bitrateKbps);
+      if (stats.sendDelayMs !== null) diagnostics.record('video.sendDelay', stats.sendDelayMs);
       useStreamRoom.setState({
         hostRuntime: {
           bitrateKbps: stats.bitrateKbps,
           fps: stats.framesPerSecond ?? 0,
           width: stats.frameWidth,
           height: stats.frameHeight,
+          sendDelayMs: stats.sendDelayMs,
           encoder: stats.encoder,
           codec: stats.codec,
           quality: stats.quality,
@@ -449,6 +456,9 @@ function startViewerStats(): void {
       diagnostics.record('video.bitrate', elapsed > 0 ? Math.round((deltaBytes * 8) / elapsed / 1000) : 0);
       diagnostics.record('video.jitter', stats.jitterMs);
       diagnostics.record('video.dropped', stats.framesDropped);
+      if (stats.jitterBufferMs !== null) {
+        diagnostics.record('video.jitterBuffer', Math.round(stats.jitterBufferMs));
+      }
       // Adapt the playout buffer instead of pinning it to zero: zero is the
       // lowest latency but stutters as soon as a packet is late.
       const droppedDelta = Math.max(0, stats.framesDropped - lastViewerDropped);
@@ -468,6 +478,7 @@ function startViewerStats(): void {
           width: stats.frameWidth,
           height: stats.frameHeight,
           dropped: stats.framesDropped,
+          jitterBufferMs: stats.jitterBufferMs,
           codec: stats.codec,
           decoder: stats.decoder,
         },
