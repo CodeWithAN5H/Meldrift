@@ -212,6 +212,10 @@ function closeViewerSession(): void {
 }
 
 function hostFailure(message: string): void {
+  // Sharing can fail before there is a stage to show `error` on (the server
+  // refused the stream, or it never confirmed it). Without this toast the
+  // dialog just closed and nothing said why.
+  useUi.getState().pushToast(message, 'error');
   hostGeneration += 1;
   clearTimers();
   hostSession?.closeAll();
