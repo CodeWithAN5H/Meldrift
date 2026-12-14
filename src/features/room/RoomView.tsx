@@ -259,7 +259,6 @@ export function RoomView({ roomId }: { roomId: string }) {
             <RoomControlBar
               room={room}
               online={online}
-              onOpenQueue={() => setTab('queue')}
               onFullscreen={toggleStageFullscreen}
             />
           </div>
@@ -389,12 +388,10 @@ function useElapsed(since: number | null | undefined): string {
 function RoomControlBar({
   room,
   online,
-  onOpenQueue,
   onFullscreen,
 }: {
   room: Room;
   online: boolean;
-  onOpenQueue: () => void;
   onFullscreen: () => void;
 }) {
   const profile = useWorkspace((state) => state.profile);
@@ -424,6 +421,9 @@ function RoomControlBar({
   const audioMuted = useStreamRoom((state) => state.systemAudioMuted);
   const setAudioMuted = useStreamRoom((state) => state.setSystemAudioMuted);
   const disableControl = useControlRoom((state) => state.disable);
+  const enableControl = useControlRoom((state) => state.enable);
+  const controlBusy = useControlRoom((state) => state.busy);
+  const pushToast = useUi((state) => state.pushToast);
 
   const controller = control?.controller ?? null;
   const enabled = Boolean(control?.enabled);
@@ -498,13 +498,18 @@ function RoomControlBar({
           <Button
             size="sm"
             icon={<ShieldCheck size={13} />}
-            disabled={!streaming}
+            disabled={!streaming || controlBusy}
             title={
               streaming
-                ? 'Choose a screen or window, then allow remote players'
+                ? 'Allow remote players to control the window or screen you are sharing'
                 : 'Start a stream first'
             }
-            onClick={onOpenQueue}
+            onClick={() => {
+              void enableControl().then((ok) => {
+                if (ok) pushToast('Remote control enabled for this stream', 'success');
+                else pushToast(useControlRoom.getState().error ?? 'Could not enable control', 'error');
+              });
+            }}
           >
             Enable control
           </Button>

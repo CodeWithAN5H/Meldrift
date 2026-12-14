@@ -8,7 +8,6 @@ import {
   Lock,
   MonitorPlay,
   Play,
-  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   UserX,
@@ -20,7 +19,6 @@ import { NO_STREAM_CONTROL_ERROR, useControlRoom } from '@/state/controlRoom';
 import { isDesktopLabel, isDesktopTarget } from '@/lib/control/desktop';
 import { useNetwork } from '@/state/network';
 import { useStreamRoom } from '@/state/streamRoom';
-import { useUi } from '@/state/ui';
 
 /* --------------------------------------------------------------------------
    Remote-control panel.
@@ -135,66 +133,26 @@ export function ControlQueue({ compact }: { compact?: boolean }) {
 function HostControl() {
   const session = useControlRoom((state) => state.session);
   const armed = useControlRoom((state) => state.armed);
-  const targets = useControlRoom((state) => state.targets);
-  const targetId = useControlRoom((state) => state.targetId);
   const error = useControlRoom((state) => state.error);
-  const busy = useControlRoom((state) => state.busy);
-  const enable = useControlRoom((state) => state.enable);
   const disable = useControlRoom((state) => state.disable);
   const revoke = useControlRoom((state) => state.revoke);
   const resumeTarget = useControlRoom((state) => state.resumeTarget);
   const emergencyStop = useControlRoom((state) => state.emergencyStop);
-  const refreshTargets = useControlRoom((state) => state.refreshTargets);
-  const setTargetId = useControlRoom((state) => state.setTargetId);
   const systemKeys = useControlRoom((state) => state.systemKeys);
   const setSystemKeys = useControlRoom((state) => state.setSystemKeys);
-  const pushToast = useUi((state) => state.pushToast);
-  const streaming = useStreamRoom((state) => Boolean(state.session));
+  const streamMode = useStreamRoom((state) => state.mode);
 
-  const screens = targets.filter((target) => isDesktopTarget(target));
-  const windows = targets.filter((target) => !isDesktopTarget(target));
-  const screenChosen = isDesktopTarget(targets.find((target) => target.id === targetId));
   const armedScreen = armed ? isDesktopTarget(armed) : isDesktopLabel(session?.targetLabel);
 
   if (!session?.enabled) {
     return (
       <div className="md-control">
         <p className="md-control__note">
-          <ShieldCheck size={13} /> Off by default. Choose your entire screen (works like a remote
-          desktop) or one window (for a single game), then enable control. No key or mouse event
+          <ShieldCheck size={13} /> Off by default. Use <strong>Enable control</strong> in the stage
+          bar: Meldrift grants the window or screen you are sharing, and no key or mouse event
           reaches this PC until you approve a player.
         </p>
-        <div className="md-control__targetrow">
-          <select
-            className="md-select md-select--sm"
-            aria-label="Screen or window to control"
-            value={targetId}
-            onChange={(event) => setTargetId(event.target.value)}
-          >
-            <option value="">Choose a screen or window…</option>
-            {screens.length > 0 ? (
-              <optgroup label="Entire screen">
-                {screens.map((target) => (
-                  <option key={target.id} value={target.id}>
-                    {target.title}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null}
-            <optgroup label="One window">
-              {windows.map((target) => (
-                <option key={target.id} value={target.id}>
-                  {target.title} — {target.process}
-                  {target.minimized ? ' (minimised)' : ''}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-          <Button size="sm" icon={<RefreshCw size={12} />} onClick={() => void refreshTargets()}>
-            Refresh
-          </Button>
-        </div>
-        {screenChosen ? (
+        {streamMode === 'desktop' ? (
           <label className="md-control__option">
             <input
               type="checkbox"
@@ -205,24 +163,6 @@ function HostControl() {
             stays protected, and Ctrl+Alt+F12 stops control at any time.
           </label>
         ) : null}
-        <div className="md-control__actions">
-          <Button
-            size="sm"
-            variant="primary"
-            icon={<ShieldCheck size={13} />}
-            disabled={busy || !targetId || !streaming}
-            title={streaming ? 'Allow remote players for this stream' : 'Start a stream first'}
-            onClick={() =>
-              void enable().then((ok) => {
-                if (ok) pushToast('Remote control enabled for this stream', 'success');
-                else pushToast(useControlRoom.getState().error ?? 'Could not enable control', 'error');
-              })
-            }
-          >
-            Enable remote control
-          </Button>
-          {!streaming ? <span className="md-hint">Start a stream first</span> : null}
-        </div>
         {error && error !== NO_STREAM_CONTROL_ERROR ? (
           <p className="md-note md-note--error">{error}</p>
         ) : null}

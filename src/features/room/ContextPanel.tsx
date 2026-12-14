@@ -18,9 +18,15 @@ import { useVoiceRoom } from '@/state/voiceRoom';
 import { useStreamRoom, STREAM_VIEWER_LIMIT } from '@/state/streamRoom';
 import { useControlRoom } from '@/state/controlRoom';
 import { ControlPanel } from '@/features/room/ControlPanel';
-import { Avatar, IconButton } from '@/components/ui';
+import { Avatar, Button, IconButton } from '@/components/ui';
 import { describeConnection } from '@/lib/voice/model';
-import { modeLabel, presetLabel } from '@/lib/stream/model';
+import {
+  STREAM_PRESET_ORDER,
+  STREAM_PRESET_SPECS,
+  modeLabel,
+  presetLabel,
+} from '@/lib/stream/model';
+import type { StreamPreset } from '@shared/protocol';
 import { copyText } from '@/lib/clipboard';
 import '@/features/voice/voice.css';
 import './room.css';
@@ -66,6 +72,9 @@ export function ContextPanel({ roomId }: { roomId: string }) {
   const controlLocal = useControlRoom((state) =>
     state.roomId === roomId ? state.local : 'idle',
   );
+  const controlDisable = useControlRoom((state) => state.disable);
+  const setPreset = useStreamRoom((state) => state.setPreset);
+  const openModal = useUi((state) => state.openModal);
 
   if (!room || !profile) return null;
 
@@ -263,6 +272,45 @@ export function ContextPanel({ roomId }: { roomId: string }) {
           <Eye size={11} /> Spectators never send input
         </span>
       </section>
+
+      {streamSession && streamHosting ? (
+        <section className="md-context__section">
+          <header className="md-context__head">
+            <h2 className="md-eyebrow">Stream</h2>
+            <span className="md-control__state" data-on="true">
+              {modeLabel(streamMode)}
+            </span>
+          </header>
+          <div className="md-control__targetrow">
+            <select
+              className="md-select md-select--sm"
+              aria-label="Stream quality"
+              value={streamPreset}
+              onChange={(event) => setPreset(event.target.value as StreamPreset)}
+            >
+              {STREAM_PRESET_ORDER.map((item) => (
+                <option key={item} value={item}>
+                  {STREAM_PRESET_SPECS[item].label}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              onClick={() => {
+                // A new source is a new picture: control is granted per picture,
+                // so turn it off and let the host enable it again.
+                if (controlSession?.enabled) controlDisable();
+                openModal('stream', { roomId, mode: streamMode });
+              }}
+            >
+              Change source
+            </Button>
+          </div>
+          <p className="md-context__foot">
+            Quality changes apply live. The capture stays at the Settings ceiling.
+          </p>
+        </section>
+      ) : null}
 
       {streamSession ? (
         <section className="md-context__section">

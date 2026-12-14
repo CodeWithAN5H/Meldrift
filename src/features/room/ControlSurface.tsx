@@ -413,6 +413,7 @@ export function ControlSurface({
       role="application"
       aria-label={`Remote game control: ${label}`}
       data-locked={locked}
+      data-controlling={active && !inputPaused}
       data-focused={focused}
       data-paused={inputPaused}
       data-mode={desktop ? 'desktop' : 'window'}

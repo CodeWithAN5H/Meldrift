@@ -28,7 +28,7 @@ import {
   type ControlTarget,
   type NativeKey,
 } from '@/lib/control/desktop';
-import { chooseTargetId } from '@/lib/control/targets';
+import { streamTargetId } from '@/lib/control/targets';
 import { codeForVirtualKey, isBlockedCombination, keyStrokeFor } from '@/lib/control/keys';
 
 /* --------------------------------------------------------------------------
@@ -547,10 +547,16 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       const targets = await controlDesktop.targets();
       // Prefer the window that is currently being streamed: granting control of
       // the picture everyone is watching is the least surprising choice.
-      const captureLabel = useStreamRoom.getState().captureLabel ?? '';
+      const stream = useStreamRoom.getState();
       // A closed window must not stay selected: approval would arm an id that
-      // no longer exists and silently fail.
-      const preferred = chooseTargetId(targets, get().targetId, captureLabel);
+      // no longer exists and silently fail. The streamed window or display is
+      // preferred, so the stage's one-click Enable control needs no picker.
+      const preferred = streamTargetId(
+        targets,
+        stream.captureLabel ?? '',
+        stream.mode,
+        get().targetId,
+      );
       set({ targets, targetId: preferred, error: null });
     } catch (error) {
       set({ error: messageOf(error) });
@@ -567,13 +573,32 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       set({ error: 'Remote control needs the Windows desktop app.' });
       return false;
     }
-    const target = state.targets.find((item) => item.id === state.targetId);
+    // One click: refresh the live list and grant the picture that is being
+    // shared right now. A window stream grants that window; a screen stream
+    // grants that display, so no screen/window picker is needed.
+    set({ busy: true, error: null });
+    await get().refreshTargets();
+    const fresh = get();
+    const stream = useStreamRoom.getState();
+    const targetId = streamTargetId(
+      fresh.targets,
+      stream.captureLabel ?? '',
+      stream.mode,
+      fresh.targetId,
+    );
+    const target = fresh.targets.find((item) => item.id === targetId);
     if (!target) {
-      set({ error: 'Choose the screen or window you are granting control of.' });
+      set({
+        busy: false,
+        error: 'No window or screen is available to control. Start sharing again.',
+      });
       return false;
     }
-    const roomId = state.roomId;
-    set({ busy: true, error: null });
+    const roomId = fresh.roomId;
+    if (!roomId) {
+      set({ busy: false });
+      return false;
+    }
     const ok = send({
       t: 'control.enable',
       roomId,
@@ -585,7 +610,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
       set({ error: 'The server connection dropped.' });
       return false;
     }
-    set({ enabledTargetId: target.id });
+    set({ targetId: target.id, enabledTargetId: target.id });
     return true;
   },
 
@@ -637,7 +662,7 @@ export const useControlRoom = create<ControlRoomState>((set, get) => ({
     }
     const target = state.targets.find((item) => item.id === state.targetId);
     if (!target) {
-      set({ error: 'Choose the screen or window you are granting control of.' });
+      set({ error: 'The shared window is no longer open. Enable control again.' });
       return;
     }
     if (!sameEnabledTarget(state, target)) {

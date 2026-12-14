@@ -20,7 +20,7 @@ import {
   ControlHostSession,
   type ControlClientSignal,
 } from '@/lib/control/session';
-import { chooseTargetId } from '@/lib/control/targets';
+import { chooseTargetId, streamTargetId } from '@/lib/control/targets';
 import type { ControlTarget } from '@/lib/control/desktop';
 
 /* Remote-control client tests. The peer connections and data channels are
@@ -51,6 +51,32 @@ describe('control target selection', () => {
     expect(
       chooseTargetId([target('a', 'Minimised', true), target('b', 'Visible')], '', 'nothing'),
     ).toBe('b');
+  });
+});
+
+describe('stream target selection', () => {
+  const screen: ControlTarget = {
+    id: 'desktop:0',
+    title: 'Entire screen, 1 main display',
+    process: 'Desktop',
+    minimized: false,
+  };
+  const game = target('window-1', 'RDR2');
+  const browser = target('window-2', 'YouTube — Brave');
+
+  it('grants the shared window for a window stream', () => {
+    expect(streamTargetId([screen, game, browser], 'YouTube — Brave', 'window', '')).toBe(
+      'window-2',
+    );
+  });
+
+  it('grants the shared display for a screen stream', () => {
+    expect(streamTargetId([screen, game], 'Entire screen', 'desktop', '')).toBe('desktop:0');
+  });
+
+  it('falls back to the streamed title, then the first live target', () => {
+    expect(streamTargetId([screen, game], 'Playing RDR2', 'window', '')).toBe('window-1');
+    expect(streamTargetId([screen, game], 'nothing', 'window', '')).toBe('window-1');
   });
 });
 

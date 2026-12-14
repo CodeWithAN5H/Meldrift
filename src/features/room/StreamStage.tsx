@@ -12,7 +12,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { StreamMode, StreamPreset } from '@shared/protocol';
+import type { StreamMode } from '@shared/protocol';
 import { Avatar, Button, Spinner } from '@/components/ui';
 import { useUi } from '@/state/ui';
 import { useStreamRoom, STREAM_VIEWER_LIMIT } from '@/state/streamRoom';
@@ -23,8 +23,6 @@ import { useWorkspace } from '@/state/workspace';
 import { copyText } from '@/lib/clipboard';
 import { isTauri } from '@/lib/ipc';
 import {
-  STREAM_PRESET_ORDER,
-  STREAM_PRESET_SPECS,
   formatBitrate,
   modeLabel,
   presetLabel,
@@ -160,7 +158,6 @@ export interface StreamScope {
 
 export function StreamStage({ scope, online }: { scope: StreamScope; online: boolean }) {
   const profile = useWorkspace((state) => state.profile);
-  const openModal = useUi((state) => state.openModal);
   const session = useStreamRoom((state) => state.session);
   const hosting = useStreamRoom((state) => state.hosting);
   const watching = useStreamRoom((state) => state.watching);
@@ -173,7 +170,6 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
   const viewers = useStreamRoom((state) => state.viewers);
   const hostRuntime = useStreamRoom((state) => state.hostRuntime);
   const viewerRuntime = useStreamRoom((state) => state.viewerRuntime);
-  const preset = useStreamRoom((state) => state.preset);
   const mode = useStreamRoom((state) => state.mode);
   const error = useStreamRoom((state) => state.error);
   const notice = useStreamRoom((state) => state.notice);
@@ -182,7 +178,6 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
   const systemAudioMuted = useStreamRoom((state) => state.systemAudioMuted);
   const setSystemAudioMuted = useStreamRoom((state) => state.setSystemAudioMuted);
   const stopHosting = useStreamRoom((state) => state.stopHosting);
-  const setPreset = useStreamRoom((state) => state.setPreset);
   const watch = useStreamRoom((state) => state.watch);
   const unwatch = useStreamRoom((state) => state.unwatch);
   const pushToast = useUi((state) => state.pushToast);
@@ -190,7 +185,6 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
   const controlLocal = useControlRoom((state) => state.local);
   const controlPausedByUser = useControlRoom((state) => state.pausedByUser);
   const controllerPaused = useControlRoom((state) => state.controllerPaused);
-  const controlRevoke = useControlRoom((state) => state.revoke);
   const controlDisable = useControlRoom((state) => state.disable);
   const selfId = useNetwork((state) => state.user?.id);
   const mineControl = Boolean(
@@ -311,7 +305,6 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
   };
 
   const mine = Boolean(session && profile && session.host.userId === profile.id);
-  const openSetup = (mode: StreamMode) => openModal('stream', { roomId: scope.id, mode });
   const streamLive = Boolean(session) && !hosting;
 
   const stageProps = {
@@ -416,18 +409,6 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
               {audioAvailable ? 'No system audio track' : 'Window capture has no system audio'}
             </span>
           )}
-          <select
-            className="md-select md-select--sm"
-            value={preset}
-            aria-label="Stream quality"
-            onChange={(event) => setPreset(event.target.value as StreamPreset)}
-          >
-            {STREAM_PRESET_ORDER.map((item) => (
-              <option key={item} value={item}>
-                {STREAM_PRESET_SPECS[item].label}
-              </option>
-            ))}
-          </select>
           <span className="md-stream__stats" title="What the encoder is really sending now">
             {hostRuntime?.width && hostRuntime?.height
               ? `${hostRuntime.width}×${hostRuntime.height}`
@@ -436,17 +417,6 @@ export function StreamStage({ scope, online }: { scope: StreamScope; online: boo
             {hostRuntime?.fps ? `${Math.round(hostRuntime.fps)} fps` : '—'}
           </span>
           {fullscreenButton}
-          <Button
-            size="sm"
-            onClick={() => {
-              if (controlSession?.controller) {
-                controlRevoke('The host changed the shared window.');
-              }
-              openSetup(session?.mode ?? 'window');
-            }}
-          >
-            Change source
-          </Button>
           <Button
             size="sm"
             variant="danger"

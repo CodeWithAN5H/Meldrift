@@ -955,6 +955,13 @@
   cursor: none;
 }
 
+/* The host's own pointer is already inside the shared picture. Hide this PC's
+   pointer over the video while control is live, so both sides see one cursor
+   (the host's), like a remote-desktop tool. The HUD keeps its own pointer. */
+.md-controlsurface[data-controlling="true"] .md-stream__video {
+  cursor: none;
+}
+
 .md-controlsurface__hud {
   position: absolute;
   left: 0;
