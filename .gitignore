@@ -34,3 +34,7 @@ cloudflare/.dev.vars.*
 
 # Local M6 verification data
 .m6-test/
+
+# Custom setup crate build output
+installer/target/
+installer/gen/

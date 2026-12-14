@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Meldrift Setup</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="win" id="win" data-mode="install">
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar__brand">
+        <svg width="20" height="20" viewBox="0 0 32 32" aria-hidden="true">
+          <defs>
+            <linearGradient id="mgrad" x1="6" y1="4" x2="26" y2="29" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#5ff0d6" />
+              <stop offset="55%" stop-color="#2ee6c5" />
+              <stop offset="100%" stop-color="#1db89c" />
+            </linearGradient>
+          </defs>
+          <path d="M16 7.4c2.5-2.3 6.1-2.1 8.1.6 1.8 2.4 1.7 5.6.6 9.6l-1.5 5.4c-.5 1.7-2.7 2.2-3.9.9L16 20.1l-3.3 3.8c-1.2 1.3-3.4.8-3.9-.9l-1.5-5.4c-1.1-4-1.2-7.2.6-9.6 2-2.7 5.6-2.9 8.1-.6Z" fill="url(#mgrad)" />
+          <path d="M16 11.6c.9-1.2 2.7-1.4 3.6-.2.6.8.6 1.9.1 3.2l-.4 1.4c-.3.9-1.4 1.1-2 .3l-1.3-1.6-1.3 1.6c-.6.8-1.7.6-2-.3l-.4-1.4c-.5-1.3-.5-2.4.1-3.2.9-1.2 2.7-1 3.6.2Z" fill="#070809" fill-opacity="0.58" />
+        </svg>
+        <span id="winTitle">Meldrift Setup</span>
+        <span class="titlebar__tag" id="versionTag">v0.7.1-alpha.1</span>
+      </div>
+      <div class="titlebar__controls">
+        <button class="win-ctrl" id="minimizeBtn" type="button" aria-label="Minimize" title="Minimize">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12" /></svg>
+        </button>
+        <button class="win-ctrl win-ctrl--close" id="closeBtn" type="button" aria-label="Close" title="Close">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ================= SETUP / UPDATE ================= -->
+    <section class="pane" id="pane-setup" data-active="false" aria-label="Meldrift Setup">
+      <div class="head">
+        <div class="head__left">
+          <div class="emblem">
+            <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M16 7.4c2.5-2.3 6.1-2.1 8.1.6 1.8 2.4 1.7 5.6.6 9.6l-1.5 5.4c-.5 1.7-2.7 2.2-3.9.9L16 20.1l-3.3 3.8c-1.2 1.3-3.4.8-3.9-.9l-1.5-5.4c-1.1-4-1.2-7.2.6-9.6 2-2.7 5.6-2.9 8.1-.6Z" fill="#2ee6c5" />
+              <path d="M16 11.6c.9-1.2 2.7-1.4 3.6-.2.6.8.6 1.9.1 3.2l-.4 1.4c-.3.9-1.4 1.1-2 .3l-1.3-1.6-1.3 1.6c-.6.8-1.7.6-2-.3l-.4-1.4c-.5-1.3-.5-2.4.1-3.2.9-1.2 2.7-1 3.6.2Z" fill="#070809" fill-opacity="0.6" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="head__title" id="setupTitle">Install Meldrift</h1>
+            <p class="head__sub" id="setupSub">Your game. Everyone's turn. — Voice, live game streaming & turn-based remote control.</p>
+          </div>
+        </div>
+        <div class="badges">
+          <span class="pill pill--mono">Windows 10/11 x64</span>
+          <span class="pill" id="signedPill">Checking signature…</span>
+          <span class="pill pill--indigo" id="updatePill" hidden></span>
+        </div>
+      </div>
+
+      <div class="steps" id="steps">
+        <div class="step" data-state="active"><span class="step__num">1</span><span>Destination &amp; Options</span></div>
+        <div class="step" data-state="pending"><span class="step__num">2</span><span id="step2Label">Installing Runtime &amp; Sidecar</span></div>
+        <div class="step" data-state="pending"><span class="step__num">3</span><span>Ready to Launch</span></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card__title">
+            <span>Install Destination</span>
+            <span class="mono muted" id="requiredSize">—</span>
+          </div>
+          <div class="path-row">
+            <input class="path-input" id="installDir" spellcheck="false" autocomplete="off" aria-label="Install folder" />
+            <button class="btn" id="browseBtn" type="button">Browse</button>
+          </div>
+          <div class="verify-grid">
+            <div class="verify-box">
+              <div class="verify-box__k">WebView2 Runtime</div>
+              <div class="verify-box__v" id="webviewState">Checking…</div>
+            </div>
+            <div class="verify-box">
+              <div class="verify-box__k">Local Signaling Sidecar</div>
+              <div class="verify-box__v" id="sidecarState">Checking…</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card__title">
+            <span>Shortcuts &amp; Integration</span>
+            <span class="mono muted" id="workspaceNote" hidden>Workspace preserved</span>
+          </div>
+          <div class="opt-list">
+            <div class="opt-row toggle-opt" id="desktopOpt" data-checked="true" role="switch" aria-checked="true" tabindex="0">
+              <div class="opt-row__main">
+                <div class="check">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12" /></svg>
+                </div>
+                <div>
+                  <div class="opt-row__label">Create Desktop Shortcut</div>
+                  <div class="opt-row__desc">Quick launch from the Windows desktop</div>
+                </div>
+              </div>
+            </div>
+            <div class="opt-row toggle-opt" id="startMenuOpt" data-checked="true" role="switch" aria-checked="true" tabindex="0">
+              <div class="opt-row__main">
+                <div class="check">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12" /></svg>
+                </div>
+                <div>
+                  <div class="opt-row__label">Add to Start Menu</div>
+                  <div class="opt-row__desc">Registers Meldrift &amp; the uninstaller entry</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="progress-card">
+        <div class="progress-head">
+          <div class="progress-status">
+            <span class="dot" id="setupDot"></span>
+            <span id="setupStatus">Ready to install Meldrift.</span>
+          </div>
+          <div class="progress-meta" id="setupMeta">Awaiting confirmation</div>
+        </div>
+        <div class="track"><div class="fill" id="setupFill"></div></div>
+      </div>
+
+      <footer class="foot">
+        <div class="foot__note">Free &amp; private — zero subscriptions, zero ads, no background telemetry.</div>
+        <div class="foot__actions" id="setupActions"></div>
+      </footer>
+    </section>
+
+    <!-- ================= UNINSTALL ================= -->
+    <section class="pane" id="pane-uninstall" data-active="false" aria-label="Meldrift Uninstaller">
+      <div class="head">
+        <div class="head__left">
+          <div class="emblem emblem--coral">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ff4d6a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" y1="11" x2="10" y2="17" /><line x1="14" y1="11" x2="14" y2="17" /></svg>
+          </div>
+          <div>
+            <h1 class="head__title">Uninstall Meldrift</h1>
+            <p class="head__sub">Remove application binaries from this PC while choosing what local data to keep.</p>
+          </div>
+        </div>
+        <div class="badges">
+          <span class="pill pill--mono" id="uninstallVersion">—</span>
+          <span class="pill pill--coral"><span class="dot dot--coral"></span>Uninstall Mode</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card__title">
+          <span>Removal &amp; Data Preservation</span>
+          <span class="mono muted" id="uninstallDir">—</span>
+        </div>
+        <div class="opt-list">
+          <div class="opt-row toggle-switch" id="keepOpt" data-checked="true" role="switch" aria-checked="true" tabindex="0">
+            <div class="opt-row__main">
+              <div>
+                <div class="opt-row__label">Keep local workspace &amp; SQLite history</div>
+                <div class="opt-row__desc">Preserves your profile, rooms, friends, DMs and audio device preferences for future reinstalls.</div>
+              </div>
+            </div>
+            <div class="switch" aria-hidden="true"></div>
+          </div>
+
+          <div class="opt-row opt-row--danger toggle-switch" id="wipeOpt" data-checked="false" role="switch" aria-checked="false" tabindex="0">
+            <div class="opt-row__main">
+              <div>
+                <div class="opt-row__label" id="wipeLabel">Also delete local SQLite database &amp; diagnostic logs</div>
+                <div class="opt-row__desc">Permanently erases local accounts, saved room invite codes and message history on this PC.</div>
+              </div>
+            </div>
+            <div class="switch" aria-hidden="true"></div>
+          </div>
+
+          <div class="opt-row toggle-switch" id="cleanupOpt" data-checked="true" role="switch" aria-checked="true" tabindex="0">
+            <div class="opt-row__main">
+              <div>
+                <div class="opt-row__label">Stop bundled signaling sidecar &amp; remove desktop/Start Menu shortcuts</div>
+                <div class="opt-row__desc">Ensures meldrift-server.exe is cleanly terminated before removing binaries.</div>
+              </div>
+            </div>
+            <div class="switch" aria-hidden="true"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="progress-card">
+        <div class="progress-head">
+          <div class="progress-status">
+            <span class="dot dot--coral" id="uninstallDot"></span>
+            <span id="uninstallStatus">Ready to remove Meldrift binaries.</span>
+          </div>
+          <div class="progress-meta" id="uninstallMeta">Awaiting confirmation</div>
+        </div>
+        <div class="track"><div class="fill fill--coral" id="uninstallFill"></div></div>
+      </div>
+
+      <footer class="foot">
+        <div class="foot__note" id="uninstallNote">Changed your mind? You can close safely — nothing has been modified yet.</div>
+        <div class="foot__actions" id="uninstallActions"></div>
+      </footer>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

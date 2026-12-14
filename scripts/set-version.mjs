@@ -18,6 +18,9 @@ const files = {
   cargo: 'src-tauri/Cargo.toml',
   lock: 'src-tauri/Cargo.lock',
   version: 'src/lib/version.ts',
+  installerTauri: 'installer/tauri.conf.json',
+  installerCargo: 'installer/Cargo.toml',
+  installerLock: 'installer/Cargo.lock',
 };
 const read = (path) => readFileSync(join(root, path), 'utf8');
 const write = (path, text) => writeFileSync(join(root, path), text, 'utf8');
@@ -50,15 +53,36 @@ function replaceJsonVersion(path, version) {
 replaceJsonVersion(files.package, requested);
 replaceJsonVersion(files.server, requested);
 replaceJsonVersion(files.tauri, requested);
+replaceJsonVersion(files.installerTauri, requested);
 
 const cargoBefore = read(files.cargo);
 if (!/^version\s*=\s*"[^"]+"/m.test(cargoBefore)) throw new Error('No version in Cargo.toml');
 write(files.cargo, cargoBefore.replace(/^version\s*=\s*"[^"]+"/m, `version = "${requested}"`));
 
+const installerCargoBefore = read(files.installerCargo);
+if (!/^version\s*=\s*"[^"]+"/m.test(installerCargoBefore)) {
+  throw new Error('No version in installer/Cargo.toml');
+}
+write(
+  files.installerCargo,
+  installerCargoBefore.replace(/^version\s*=\s*"[^"]+"/m, `version = "${requested}"`),
+);
+
 const lockBefore = read(files.lock);
 const lockPattern = /(\[\[package\]\]\s*\nname = "meldrift"\s*\nversion = ")[^"]+(")/;
 if (!lockPattern.test(lockBefore)) throw new Error('No meldrift package in Cargo.lock');
 write(files.lock, lockBefore.replace(lockPattern, `$1${requested}$2`));
+
+const installerLockBefore = read(files.installerLock);
+const installerLockPattern =
+  /(\[\[package\]\]\s*\nname = "meldrift-setup"\s*\nversion = ")[^"]+(")/;
+if (!installerLockPattern.test(installerLockBefore)) {
+  throw new Error('No meldrift-setup package in installer/Cargo.lock');
+}
+write(
+  files.installerLock,
+  installerLockBefore.replace(installerLockPattern, `$1${requested}$2`),
+);
 
 const versionBefore = read(files.version);
 if (!/APP_VERSION\s*=\s*'[^']+'/.test(versionBefore)) throw new Error('No APP_VERSION in version.ts');

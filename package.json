@@ -17,6 +17,7 @@
     "app:dev": "tauri dev",
     "app:build": "tauri build",
     "app:package": "tauri build && node scripts/package.mjs",
+    "installer:build": "node scripts/build-installer.mjs",
     "version:set": "node scripts/set-version.mjs",
     "release:local": "node scripts/release-local.mjs",
     "release:local:test": "node scripts/release-local.mjs --allow-unsigned-installer",

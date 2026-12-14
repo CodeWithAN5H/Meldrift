@@ -16,6 +16,11 @@ const tauri = JSON.parse(read('src-tauri/tauri.conf.json')).version;
 const cargo = read('src-tauri/Cargo.toml').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
 const lock = read('src-tauri/Cargo.lock').match(/\[\[package\]\]\s*\nname = "meldrift"\s*\nversion = "([^"]+)"/)?.[1];
 const ts = read('src/lib/version.ts').match(/APP_VERSION\s*=\s*'([^']+)'/)?.[1];
+const installerTauri = JSON.parse(read('installer/tauri.conf.json')).version;
+const installerCargo = read('installer/Cargo.toml').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+const installerLock = read('installer/Cargo.lock').match(
+  /\[\[package\]\]\s*\nname = "meldrift-setup"\s*\nversion = "([^"]+)"/,
+)?.[1];
 
 const seen = {
   'package.json': pkg,
@@ -24,6 +29,9 @@ const seen = {
   'Cargo.toml': cargo,
   'Cargo.lock': lock,
   'version.ts': ts,
+  'installer/tauri.conf.json': installerTauri,
+  'installer/Cargo.toml': installerCargo,
+  'installer/Cargo.lock': installerLock,
 };
 const unique = new Set(Object.values(seen));
 
