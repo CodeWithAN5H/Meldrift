@@ -31,7 +31,13 @@ const ceiling = { maxHeight: 1080, maxFps: 60 };
 
 describe('capture constraints', () => {
   it('caps presets by the host settings ceiling', () => {
+    // Auto, Balanced and Quality are 1080p60 presets; the Settings ceiling caps them.
     expect(captureBounds('auto', { maxHeight: 1080, maxFps: 60 })).toEqual({
+      width: 1920,
+      height: 1080,
+      fps: 60,
+    });
+    expect(captureBounds('auto', { maxHeight: 720, maxFps: 30 })).toEqual({
       width: 1280,
       height: 720,
       fps: 30,
@@ -44,8 +50,35 @@ describe('capture constraints', () => {
     expect(captureBounds('quality', ceiling)).toEqual({ width: 1920, height: 1080, fps: 60 });
   });
 
+  it('captures at the Settings ceiling, not at the preset size', () => {
+    const type = displayCaptureConstraints('desktop', ceiling) as unknown as {
+      video: {
+        displaySurface: string;
+        width: { ideal: number };
+        height: { ideal: number };
+        frameRate: { ideal: number; max: number };
+      };
+      monitorTypeSurfaces: string;
+      surfaceSwitching: string;
+      audio: boolean;
+    };
+    // Auto asks for 1080p60 capture when Settings allow it; the encoder alone
+    // decides the real output size and frame rate for the chosen preset.
+    expect(type.video.width.ideal).toBe(1920);
+    expect(type.video.height.ideal).toBe(1080);
+    expect(type.video.frameRate.ideal).toBe(60);
+    expect(type.video.frameRate.max).toBe(60);
+
+    const small = displayCaptureConstraints('window', { maxHeight: 720, maxFps: 30 }) as unknown as {
+      video: { width: { ideal: number }; height: { ideal: number }; frameRate: { ideal: number } };
+    };
+    expect(small.video.width.ideal).toBe(1280);
+    expect(small.video.height.ideal).toBe(720);
+    expect(small.video.frameRate.ideal).toBe(30);
+  });
+
   it('never offers desktop surfaces in window mode', () => {
-    const window = displayCaptureConstraints('window', 'auto', ceiling) as unknown as {
+    const window = displayCaptureConstraints('window', ceiling) as unknown as {
       video: { displaySurface: string };
       monitorTypeSurfaces: string;
       surfaceSwitching: string;
@@ -56,7 +89,7 @@ describe('capture constraints', () => {
     expect(window.surfaceSwitching).toBe('exclude');
     expect(window.audio).toBe(false);
 
-    const desktop = displayCaptureConstraints('desktop', 'auto', ceiling) as unknown as {
+    const desktop = displayCaptureConstraints('desktop', ceiling) as unknown as {
       video: { displaySurface: string };
       monitorTypeSurfaces: string;
     };
@@ -65,7 +98,7 @@ describe('capture constraints', () => {
   });
 
   it('requests loopback audio only for display capture', () => {
-    const desktop = displayCaptureConstraints('desktop', 'auto', ceiling, {
+    const desktop = displayCaptureConstraints('desktop', ceiling, {
       includeSystemAudio: true,
     }) as unknown as {
       audio: { echoCancellation: boolean; autoGainControl: boolean } | false;
@@ -80,7 +113,7 @@ describe('capture constraints', () => {
     }
     expect(systemAudioSupport('desktop')).toBe('display-only');
 
-    const window = displayCaptureConstraints('window', 'auto', ceiling, {
+    const window = displayCaptureConstraints('window', ceiling, {
       includeSystemAudio: true,
     }) as unknown as { audio: false; systemAudio: string };
     expect(window.audio).toBe(false);
@@ -89,7 +122,7 @@ describe('capture constraints', () => {
   });
 
   it('asks for desktop audio without Meldrift\'s own voice chat', () => {
-    const desktop = displayCaptureConstraints('desktop', 'auto', ceiling, {
+    const desktop = displayCaptureConstraints('desktop', ceiling, {
       includeSystemAudio: true,
     }) as unknown as { audio: { restrictOwnAudio?: boolean } | false };
     expect(desktop.audio).not.toBe(false);
@@ -167,15 +200,16 @@ describe('adaptive encoding', () => {
   });
 
   it('keeps frame rate first for smooth and resolution first for quality', () => {
-    const smooth = initialEncodeState('smooth', ceiling);
+    // A 720p ceiling leaves Smooth room to shrink before it touches frame rate.
+    const smooth = initialEncodeState('smooth', { maxHeight: 720, maxFps: 30 });
     const afterSmooth = adaptEncoding(
       smooth,
       { packetsSentDelta: 800, packetsLostDelta: 200, availableOutgoingKbps: 300 },
       'smooth',
-      ceiling,
+      { maxHeight: 720, maxFps: 30 },
     );
     expect(afterSmooth.state.maxFps).toBe(smooth.maxFps);
-    expect(afterSmooth.state.scale).toBeGreaterThan(1);
+    expect(afterSmooth.state.scale).toBeGreaterThan(smooth.scale);
 
     const quality = initialEncodeState('quality', ceiling);
     let afterQuality: EncodeState = quality;
@@ -200,7 +234,7 @@ describe('adaptive encoding', () => {
     );
     expect(result.pressure).toBe(false);
     expect(result.state.bitrateKbps).toBeGreaterThan(tight.bitrateKbps);
-    expect(result.state.bitrateKbps).toBeLessThanOrEqual(3000);
+    expect(result.state.bitrateKbps).toBeLessThanOrEqual(6000);
     expect(result.state.scale).toBeLessThan(tight.scale);
     expect(result.state.maxFps).toBeGreaterThan(tight.maxFps);
   });
@@ -224,9 +258,68 @@ describe('adaptive encoding', () => {
     expect(result.state.scale).toBeGreaterThan(1);
   });
 
-  it('starts a high-bitrate preset near its ceiling, not at 1800 kbps', () => {
-    expect(initialEncodeState('quality', ceiling).bitrateKbps).toBeGreaterThan(1800);
-    expect(initialEncodeState('auto', ceiling).bitrateKbps).toBe(1800);
+  it('starts under the measured upload and shares the ceiling between viewers', () => {
+    // Auto 1080p60 6 Mbps, Balanced 10 Mbps, Quality 14 Mbps; 70% without a
+    // measurement yet, so the send queue never fills in the first seconds.
+    expect(initialEncodeState('auto', ceiling).bitrateKbps).toBe(4200);
+    expect(initialEncodeState('balanced', ceiling).bitrateKbps).toBe(7000);
+    expect(initialEncodeState('quality', ceiling).bitrateKbps).toBe(9800);
+    // A measured upload sets the start at 70% of what the link reported.
+    expect(initialEncodeState('quality', ceiling, { availableKbps: 5000 }).bitrateKbps).toBe(3500);
+    // Two viewers share the host upload.
+    expect(initialEncodeState('quality', ceiling, { viewers: 2 }).bitrateKbps).toBe(4900);
+    expect(initialEncodeState('auto', ceiling, { viewers: 2, availableKbps: 8000 }).bitrateKbps).toBe(
+      3000,
+    );
+  });
+
+  it('never targets more than 85% of the measured upload', () => {
+    const start: EncodeState = { bitrateKbps: 5000, scale: 1, maxFps: 60 };
+    const result = adaptEncoding(
+      start,
+      { packetsSentDelta: 900, packetsLostDelta: 0, availableOutgoingKbps: 4000, rttMs: 40 },
+      'auto',
+      ceiling,
+    );
+    expect(result.pressure).toBe(true);
+    expect(result.state.bitrateKbps).toBeLessThanOrEqual(3400);
+  });
+
+  it('holds the bitrate inside the hysteresis band instead of sawing', () => {
+    const state: EncodeState = { bitrateKbps: 3000, scale: 1, maxFps: 60 };
+    // 1.2x available is above the 1.10x cut and below the 1.35x rise threshold.
+    const result = adaptEncoding(
+      state,
+      { packetsSentDelta: 900, packetsLostDelta: 0, availableOutgoingKbps: 3600, rttMs: 40 },
+      'auto',
+      ceiling,
+    );
+    expect(result.pressure).toBe(false);
+    expect(result.state.bitrateKbps).toBe(3000);
+  });
+
+  it('keeps Auto at 720p or better for one viewer and caps Quality at 1.5x', () => {
+    let auto = initialEncodeState('auto', ceiling);
+    let quality = initialEncodeState('quality', ceiling);
+    for (let step = 0; step < 12; step += 1) {
+      auto = adaptEncoding(
+        auto,
+        { packetsSentDelta: 900, packetsLostDelta: 100, qualityLimitationReason: 'bandwidth' },
+        'auto',
+        ceiling,
+      ).state;
+      quality = adaptEncoding(
+        quality,
+        { packetsSentDelta: 900, packetsLostDelta: 100, qualityLimitationReason: 'bandwidth' },
+        'quality',
+        ceiling,
+      ).state;
+    }
+    // 1080p capture × 1.5 is 720p, the floor for Auto.
+    expect(auto.scale).toBeLessThanOrEqual(1.5);
+    expect(quality.scale).toBeLessThanOrEqual(1.5);
+    // Even at the floor the stream stays above the preset minimum bitrate.
+    expect(auto.bitrateKbps).toBeGreaterThanOrEqual(800);
   });
 });
 

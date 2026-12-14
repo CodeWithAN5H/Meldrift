@@ -142,6 +142,8 @@ let lastViewerSampleAt = 0;
 let lastViewerDropped = 0;
 let remoteAudioEndedHandler: (() => void) | null = null;
 let trackEndedHandler: (() => void) | null = null;
+/** Last upload estimate WebRTC measured, so a preset switch starts under it. */
+let lastAvailableKbps: number | null = null;
 
 function ceiling(): CaptureCeiling {
   const settings = useWorkspace.getState().settings;
@@ -217,6 +219,7 @@ function hostFailure(message: string): void {
   // dialog just closed and nothing said why.
   useUi.getState().pushToast(message, 'error');
   hostGeneration += 1;
+  lastAvailableKbps = null;
   clearTimers();
   hostSession?.closeAll();
   hostSession = null;
@@ -247,6 +250,7 @@ function teardownHost(options: { notifyServer: boolean; reason?: string }): void
   stoppingCapture = true;
   stopCaptureStream();
   stoppingCapture = false;
+  lastAvailableKbps = null;
   if (options.notifyServer && state.roomId) {
     streamEvent({ t: 'stream.stop', roomId: state.roomId });
   }
@@ -283,9 +287,11 @@ function failViewer(message: string): void {
   });
 }
 
-async function captureDisplay(mode: StreamMode, preset: StreamPreset): Promise<MediaStream> {
+async function captureDisplay(mode: StreamMode): Promise<MediaStream> {
   const includeSystemAudio = useWorkspace.getState().settings.shareSystemAudio;
-  const constraints = displayCaptureConstraints(mode, preset, ceiling(), { includeSystemAudio });
+  // Capture always runs at the Settings ceiling, never at the preset's size: the
+  // encoder scales and rate-limits per viewer, so a preset switch is instant.
+  const constraints = displayCaptureConstraints(mode, ceiling(), { includeSystemAudio });
   const stream = await navigator.mediaDevices.getDisplayMedia(constraints);
   if (stream.getVideoTracks().length === 0) {
     stream.getTracks().forEach((track) => track.stop());
@@ -347,6 +353,23 @@ function applyHostTrack(stream: MediaStream, mode: StreamMode, preset: StreamPre
       void excludeOwnAudio(captureAudio);
     }
   }
+  // Windows puts a "share system audio" box in its picker and leaves it
+  // unchecked. The desktop app asks Chromium to tick it
+  // (--system-audio-capture-default_checked). When the runtime still returns
+  // video only, say so once instead of letting viewers wonder why the game is
+  // silent.
+  if (
+    mode === 'desktop' &&
+    !captureAudio &&
+    useWorkspace.getState().settings.shareSystemAudio
+  ) {
+    useUi
+      .getState()
+      .pushToast(
+        'Windows did not share the desktop sound, so viewers will not hear the game. Share the display again and turn on "Share system audio" in the Windows picker.',
+        'info',
+      );
+  }
   stoppingCapture = false;
   trackEndedHandler = () => {
     if (stoppingCapture) return;
@@ -382,11 +405,15 @@ function startHostStats(): void {
     if (!hostSession || !state.hosting) return;
     void hostSession.collectStats().then(async (stats) => {
       if (!hostSession || !useStreamRoom.getState().hosting) return;
+      if (stats.sample.availableOutgoingKbps !== undefined) {
+        lastAvailableKbps = stats.sample.availableOutgoingKbps;
+      }
       const analysis = adaptEncoding(
         encodeState,
         stats.sample,
         useStreamRoom.getState().preset,
         ceiling(),
+        hostSession.viewerCount,
       );
       encodeState = analysis.state;
       await hostSession.applyEncoding(encodeState, useStreamRoom.getState().preset);
@@ -521,12 +548,13 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       systemAudioMuted: false,
       pausedShare: null,
     });
+    lastAvailableKbps = null;
     encodeState = initialEncodeState(preset, ceiling());
     const generation = (hostGeneration += 1);
 
     let stream: MediaStream;
     try {
-      stream = await captureDisplay(mode, preset);
+      stream = await captureDisplay(mode);
     } catch (error) {
       // Closing the picker is a normal cancel, not a failure: no error state
       // and no toast, so one click cancels the whole share flow.
@@ -617,7 +645,7 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
     try {
       // The picker opens while the old stream keeps running; cancelling it
       // leaves the existing stream untouched.
-      stream = await captureDisplay(mode, preset);
+      stream = await captureDisplay(mode);
     } catch (error) {
       if (!isCaptureCancelled(error)) {
         useUi.getState().pushToast(describeCaptureError(error), 'info');
@@ -643,7 +671,10 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
     await hostSession.replaceTrack(track);
     // A source change can add or remove loopback audio (window ↔ display).
     await hostSession.replaceAudioTrack(captureAudio);
-    encodeState = initialEncodeState(preset, ceiling());
+    encodeState = initialEncodeState(preset, ceiling(), {
+      availableKbps: lastAvailableKbps,
+      viewers: hostSession.viewerCount,
+    });
     await hostSession.applyEncoding(encodeState, preset);
     send({ t: 'stream.start', roomId, mode, preset });
     if (oldStream && oldStream !== stream) {
@@ -757,7 +788,10 @@ export const useStreamRoom = create<StreamRoomState>((set, get) => ({
       return;
     }
     const roomId = get().roomId;
-    encodeState = initialEncodeState(preset, ceiling());
+    encodeState = initialEncodeState(preset, ceiling(), {
+      availableKbps: lastAvailableKbps,
+      viewers: hostSession?.viewerCount ?? 1,
+    });
     set({ preset });
     if (roomId) send({ t: 'stream.preset', roomId, preset });
     if (hostSession) void hostSession.applyEncoding(encodeState, preset);

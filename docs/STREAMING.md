@@ -76,23 +76,40 @@ no error: cancelling is one click.
 The host explicitly chooses **Entire display**. Then `monitorTypeSurfaces:
 'include'` and `displaySurface: 'monitor'` are used, and the desktop app passes
 `--auto-select-desktop-capture-source=Entire screen` to WebView2, so the main
-display is captured without a second picker. The setup dialog warns that
+display is captured without a second picker.
+
+Desktop sound needs the picker's **Also share system audio** box. Chromium
+leaves that box unchecked, even when the page asks for `systemAudio: 'include'`
+(Chromium issue 328843677), and a picker that auto-selects never shows it. The
+desktop app therefore also passes `--system-audio-capture-default_checked`, so
+the box starts on. Windows applies the loopback to the screen, not to a single
+window, which is why window capture has no audio. If the runtime still returns
+video only, Meldrift tells the host instead of letting viewers hear nothing. The setup dialog warns that
 everything on the selected display is visible, including notifications.
 Switching between window and display is always an explicit host action; there is
 no automatic fallback.
 
 ### Capture constraints
 
-| Preset | Capture request (capped by Settings) | Target bitrate |
+Capture always requests the Settings ceiling (up to 1920×1080 at 60 fps), never
+the preset's size. `getDisplayMedia` is opened once; a preset switch only changes
+the encoder's `setParameters` (bitrate, frame rate, `scaleResolutionDownBy`), so
+it is instant and cannot interrupt an open capture. The preset is the encoder's
+limit:
+
+| Preset | Encoder target (one viewer, full upload) | Minimum output |
 | --- | --- | --- |
-| Auto | up to 1280×720, 30 fps | 3.0 Mbps |
-| Smooth | up to 1280×720, 30 fps | 1.8 Mbps |
-| Balanced | up to 1920×1080, 30 fps | 4.0 Mbps |
-| Quality | up to 1920×1080, 60 fps | 8.0 Mbps |
+| Auto | up to 1080p60, 6 Mbps | 720p (scale ≤ 1.5) |
+| Smooth | up to 720p30, 1.8 Mbps | 720p from a 1080p capture |
+| Balanced | up to 1080p60, 10 Mbps | 1.5× with one viewer |
+| Quality | up to 1080p60, 14 Mbps | 1.5× with one viewer |
 
 Settings → Streaming sets the host's ceiling (720p/1080p, 30/60 fps). The
 preset's resolution and frame rate are clamped to that ceiling. 1080p60 is never
-forced; the encoder and network decide what is actually sustainable.
+forced; the encoder and network decide what is actually sustainable. The preset
+ceiling is shared between viewers, and a measured upload caps it: a stream
+starts at 70% of `availableOutgoingBitrate` (or 70% of the ceiling before a
+measurement exists) and never targets more than 85% of the measured upload.
 
 ### Capture lifecycle
 
@@ -167,30 +184,36 @@ decodes or forwards video frames.
 
 | Preset | Behaviour |
 | --- | --- |
-| **Auto** (default) | 720p30 baseline, adapts bitrate and scale to the measured link. |
-| **Smooth** | Keeps frame rate; sacrifices resolution first when the link tightens. |
-| **Balanced** | 1080p30 with bitrate headroom; mixed degradation. |
-| **Quality** | 1080p60 where possible; preserves resolution and lowers frame rate first. |
+| **Auto** (default) | Up to 1080p60 and 6 Mbps; adapts bitrate and scale to the measured link. |
+| **Smooth** | Up to 720p30; keeps frame rate, sacrifices resolution first. |
+| **Balanced** | Up to 1080p60 and 10 Mbps; mixed degradation. |
+| **Quality** | Up to 1080p60 and 14 Mbps; preserves resolution and lowers frame rate first. |
 
 Every two seconds the host reads WebRTC sender statistics for each viewer and
 applies one adaptation step:
 
 - **Pressure:** more than 3% packet loss, `qualityLimitationReason: bandwidth`,
   an encoder that reports `qualityLimitationReason: cpu`, available outgoing
-  bitrate below 1.15× the current target, or RTT over 250 ms. Bitrate drops 15%.
-  Smooth/balanced/Auto increase the encoder downscale; Quality reduces frame
-  rate first. An encoder that cannot keep up is treated as pressure, so the
-  loop never raises the bitrate while frames are being dropped.
+  bitrate below 1.10× the current target, or RTT over 250 ms. Bitrate drops 28%
+  and lands under 85% of the measured upload at once, so a queue does not build
+  up. Auto/Smooth/Balanced increase the encoder downscale before frame rate;
+  Quality reduces frame rate first. An encoder that cannot keep up is treated as
+  pressure, so the loop never raises the bitrate while frames are dropped.
 - **Healthy:** under 1% loss, no bandwidth limitation, available bitrate above
-  1.4× the target, RTT under 180 ms. Bitrate rises 6% toward the preset ceiling,
-  scale recovers, then frame rate.
-- Values are clamped to the preset's minimum/maximum. `degradationPreference`
-  is `maintain-framerate` for Auto, Smooth and Balanced, because a game looks
-  worse with a stuttering picture than with a softer one. Only Quality keeps
+  1.35× the target, RTT under 180 ms. Bitrate rises 13% toward the cap, scale
+  recovers, then frame rate. Between 1.10× and 1.35× available the target holds
+  still: that hysteresis band stops the bitrate sawing up and down every step.
+- Values are clamped to the preset's minimum and to the cap: the preset ceiling
+  divided by the viewer count, and 85% of the measured upload. The encoder
+  downscale stays between the preset's own size and its floor: Auto never
+  encodes below 720p, and with one viewer no preset drops past 1.5× (720p from
+  a 1080p capture). More viewers allow up to 2×. `degradationPreference` is
+  `maintain-framerate` for Auto, Smooth and Balanced, because a game looks worse
+  with a stuttering picture than with a softer one. Only Quality keeps
   `maintain-resolution`.
-- A new stream starts near its preset ceiling (60% of the maximum, never below
-  1800 kbps), so a high-bitrate preset does not spend its first half minute
-  starved while the loop climbs 6% every two seconds.
+- A new stream starts at 70% of the ceiling (or of the measured upload when one
+exists) and divides the ceiling by the viewer count, so the first seconds do
+  not fill the send queue and add delay.
 
 The UI shows the real encoded resolution, frame rate, approximate outgoing
 bitrate, dropped frames (viewer) and whether the stream is network- or
@@ -202,11 +225,11 @@ invented labels. The adaptive loop never recreates peer connections.
 Each viewer gets its own encoded stream. Host upstream therefore grows nearly
 linearly with viewers:
 
-| Viewers | Auto (~3 Mbps) | Balanced (~4 Mbps) | Quality (~8 Mbps) |
+| Viewers | Auto (up to 6 Mbps) | Balanced (up to 10 Mbps) | Quality (up to 14 Mbps) |
 | --- | --- | --- | --- |
-| 1 | ~3 Mbps | ~4 Mbps | ~8 Mbps |
-| 2 | ~6 Mbps | ~8 Mbps | ~16 Mbps |
-| 4 (cap) | ~12 Mbps | ~16 Mbps | ~32 Mbps |
+| 1 | 6 Mbps | 10 Mbps | 14 Mbps |
+| 2 | 12 Mbps | 20 Mbps | 28 Mbps |
+| 4 (cap) | 24 Mbps | 40 Mbps | 56 Mbps |
 
 Real encoders often send less than the ceiling for static scenes, but plan for
 the ceiling. Four viewers is the enforced cap because this is a host→viewer mesh,

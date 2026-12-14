@@ -24,12 +24,12 @@ export interface StreamPresetSpec {
 export const STREAM_PRESET_SPECS: Record<StreamPreset, StreamPresetSpec> = {
   auto: {
     label: 'Auto',
-    summary: '720p30, adapts bitrate and scale to the network. Recommended.',
-    maxWidth: 1280,
-    maxHeight: 720,
-    maxFps: 30,
-    maxBitrateKbps: 3000,
-    minBitrateKbps: 500,
+    summary: 'Up to 1080p60, adapts bitrate and scale to your network. Recommended.',
+    maxWidth: 1920,
+    maxHeight: 1080,
+    maxFps: 60,
+    maxBitrateKbps: 6000,
+    minBitrateKbps: 800,
     priority: 'balanced',
   },
   smooth: {
@@ -44,22 +44,22 @@ export const STREAM_PRESET_SPECS: Record<StreamPreset, StreamPresetSpec> = {
   },
   balanced: {
     label: 'Balanced',
-    summary: '1080p30 with room to recover from short network dips.',
+    summary: '1080p60 up to 10 Mbps, with room to recover from short network dips.',
     maxWidth: 1920,
     maxHeight: 1080,
-    maxFps: 30,
-    maxBitrateKbps: 4000,
-    minBitrateKbps: 700,
+    maxFps: 60,
+    maxBitrateKbps: 10000,
+    minBitrateKbps: 1000,
     priority: 'balanced',
   },
   quality: {
     label: 'Quality',
-    summary: '1080p60 where the encoder and upload can sustain it.',
+    summary: '1080p60 up to 14 Mbps for the sharpest picture.',
     maxWidth: 1920,
     maxHeight: 1080,
     maxFps: 60,
-    maxBitrateKbps: 8000,
-    minBitrateKbps: 1200,
+    maxBitrateKbps: 14000,
+    minBitrateKbps: 1500,
     priority: 'resolution',
   },
 };
@@ -86,6 +86,24 @@ export function captureBounds(
   const height = Math.max(360, Math.min(spec.maxHeight, ceiling.maxHeight));
   const width = Math.min(spec.maxWidth, Math.round((height * 16) / 9));
   const fps = Math.max(15, Math.min(spec.maxFps, ceiling.maxFps));
+  return { width, height, fps };
+}
+
+/**
+ * What the capture itself runs at: the host's Settings ceiling only, never the
+ * preset. Capture is the expensive step (Windows Graphics Capture and the
+ * hardware scaler), and a live preset switch cannot change an open capture.
+ * The encoder alone picks the output size and frame rate from the preset, so
+ * Auto, Balanced and Quality can switch instantly on one capture.
+ */
+export function captureCeilingBounds(ceiling: CaptureCeiling): {
+  width: number;
+  height: number;
+  fps: number;
+} {
+  const height = Math.max(360, Math.min(1080, ceiling.maxHeight));
+  const width = Math.min(1920, Math.round((height * 16) / 9));
+  const fps = Math.max(15, Math.min(60, ceiling.maxFps));
   return { width, height, fps };
 }
 
@@ -146,11 +164,10 @@ export function systemAudioSupport(mode: StreamMode): 'display-only' | 'window-u
 
 export function displayCaptureConstraints(
   mode: StreamMode,
-  preset: StreamPreset,
   ceiling: CaptureCeiling,
   options: { includeSystemAudio?: boolean } = {},
 ): DisplayMediaStreamOptions {
-  const bounds = captureBounds(preset, ceiling);
+  const bounds = captureCeilingBounds(ceiling);
   const withAudio = Boolean(options.includeSystemAudio) && mode === 'desktop';
   const video: MediaTrackConstraints & {
     displaySurface?: 'window' | 'monitor';
@@ -232,21 +249,52 @@ export interface EncodingAnalysis {
   reason: StreamQualityReason;
 }
 
+/**
+ * Allowed encoder downscale range for a preset at the capture ceiling.
+ * `min` keeps the encoded picture at the preset's own maximum size, `max`
+ * bounds how far pressure may shrink it: Auto never encodes below 720p, and
+ * with a single viewer no preset drops past 1.5x (720p from a 1080p capture).
+ */
+export function encoderScaleRange(
+  preset: StreamPreset,
+  ceiling: CaptureCeiling,
+  viewers = 1,
+): { min: number; max: number } {
+  const bounds = captureBounds(preset, ceiling);
+  const capture = captureCeilingBounds(ceiling);
+  const round = (value: number) => Number(value.toFixed(3));
+  const min = round(Math.max(1, Math.min(2, capture.height / bounds.height)));
+  const count = Math.max(1, Math.round(viewers));
+  const autoMax = Math.max(min, Math.min(2, capture.height / Math.min(720, bounds.height)));
+  const max = round(
+    Math.min(2, Math.max(min, preset === 'auto' ? autoMax : count <= 1 ? 1.5 : 2)),
+  );
+  return { min, max };
+}
+
+/**
+ * Starting point for a stream or a preset switch. The preset ceiling is shared
+ * between the viewers, and a measured upload caps it: start at 70% of what the
+ * link reported so the send queue never fills, and let the loop climb toward
+ * 85% from there. Without a measurement yet, start at 70% of the ceiling.
+ */
 export function initialEncodeState(
   preset: StreamPreset,
   ceiling: CaptureCeiling,
+  options: { availableKbps?: number | null; viewers?: number } = {},
 ): EncodeState {
   const spec = STREAM_PRESET_SPECS[preset];
   const bounds = captureBounds(preset, ceiling);
+  const viewers = Math.max(1, Math.round(options.viewers ?? 1));
+  const range = encoderScaleRange(preset, ceiling, viewers);
+  const perViewerMax = Math.max(1, Math.round(spec.maxBitrateKbps / viewers));
+  const minKbps = Math.min(spec.minBitrateKbps, perViewerMax);
+  const available =
+    options.availableKbps != null && options.availableKbps > 0 ? options.availableKbps : null;
+  const bitrate = available === null ? Math.round(perViewerMax * 0.7) : Math.round(available * 0.7);
   return {
-    // Start near the preset's ceiling instead of a fixed 1800 kbps. A starved
-    // encoder drops frames while the adaptive loop climbs 6% every two seconds,
-    // which is the stutter a viewer sees in the first half minute of a stream.
-    bitrateKbps: Math.min(
-      spec.maxBitrateKbps,
-      Math.max(spec.minBitrateKbps, 1800, Math.round(spec.maxBitrateKbps * 0.6)),
-    ),
-    scale: 1,
+    bitrateKbps: Math.min(perViewerMax, Math.max(minKbps, bitrate)),
+    scale: range.min,
     maxFps: bounds.fps,
   };
 }
@@ -269,18 +317,27 @@ export function qualityReason(reason: string | undefined): StreamQualityReason {
 
 /**
  * One adaptation step. Loss above 3%, a bandwidth limitation, a shrinking
- * available bitrate or a high RTT tightens the stream (up to 15% bitrate at a
- * time). Sustained health walks it back toward the preset ceiling. Framerate-
- * first presets trade resolution; quality presets trade frame rate.
+ * available bitrate or a high RTT tightens the stream sharply (28% bitrate at a
+ * time, and never above 85% of the measured upload). The link has to clear the
+ * current target by 35% before the stream climbs (13% per step); the gap between
+ * the cut and rise thresholds is the hysteresis band, so small swings change
+ * nothing. Framerate-first presets trade resolution; Quality trades frame rate.
+ * `viewers` is the number of people the host uploads to: the preset ceiling is
+ * shared between them.
  */
 export function adaptEncoding(
   previous: EncodeState,
   sample: StreamSample,
   preset: StreamPreset,
   ceiling: CaptureCeiling,
+  viewers = 1,
 ): EncodingAnalysis {
   const spec = STREAM_PRESET_SPECS[preset];
   const bounds = captureBounds(preset, ceiling);
+  const range = encoderScaleRange(preset, ceiling, viewers);
+  const count = Math.max(1, Math.round(viewers));
+  const perViewerMax = Math.max(1, Math.round(spec.maxBitrateKbps / count));
+  const minKbps = Math.min(spec.minBitrateKbps, perViewerMax);
   const sent = Math.max(0, sample.packetsSentDelta);
   const lost = Math.max(0, sample.packetsLostDelta);
   const lossRatio = sent + lost > 0 ? lost / (sent + lost) : 0;
@@ -288,44 +345,55 @@ export function adaptEncoding(
     sample.availableOutgoingKbps !== undefined && sample.availableOutgoingKbps > 0
       ? sample.availableOutgoingKbps
       : null;
+  // A queue is delay: never aim above 85% of what the link measured.
+  const capKbps =
+    availableKbps === null
+      ? perViewerMax
+      : Math.max(minKbps, Math.min(perViewerMax, Math.round(availableKbps * 0.85)));
 
   // A CPU-limited encoder cannot encode more pixels. Without this the loop
   // kept raising the bitrate while frames were being dropped, which is exactly
   // the stutter a viewer sees while playing.
   const cpuLimited = qualityReason(sample.qualityLimitationReason) === 'cpu';
+  const bandwidthLimited = qualityReason(sample.qualityLimitationReason) === 'bandwidth';
   const pressure =
     lossRatio > 0.03 ||
-    qualityReason(sample.qualityLimitationReason) === 'bandwidth' ||
+    bandwidthLimited ||
     cpuLimited ||
-    (availableKbps !== null && availableKbps < previous.bitrateKbps * 1.15) ||
+    (availableKbps !== null && availableKbps < previous.bitrateKbps * 1.1) ||
     (sample.rttMs !== undefined && sample.rttMs > 250);
   const healthy =
     !cpuLimited &&
     lossRatio < 0.01 &&
-    qualityReason(sample.qualityLimitationReason) !== 'bandwidth' &&
-    (availableKbps === null || availableKbps > previous.bitrateKbps * 1.4) &&
+    !bandwidthLimited &&
+    (availableKbps === null || availableKbps > previous.bitrateKbps * 1.35) &&
     (sample.rttMs === undefined || sample.rttMs < 180);
 
   const next: EncodeState = { ...previous };
   if (pressure) {
-    next.bitrateKbps = Math.max(spec.minBitrateKbps, Math.round(previous.bitrateKbps * 0.85));
+    // Step down 28%, and land under the measured cap at once instead of
+    // spending several steps above it.
+    next.bitrateKbps = Math.min(
+      Math.round(previous.bitrateKbps * 0.72),
+      availableKbps !== null ? capKbps : perViewerMax,
+    );
     if (spec.priority === 'resolution') {
       if (previous.maxFps > 24) next.maxFps = Math.max(24, previous.maxFps - 5);
-      else next.scale = Math.min(2, previous.scale * 1.08);
+      else next.scale = Math.min(range.max, previous.scale * 1.12);
     } else {
-      next.scale = Math.min(2, previous.scale * 1.08);
-      if (previous.scale >= 1.98) {
+      next.scale = Math.min(range.max, previous.scale * 1.12);
+      if (previous.scale >= range.max - 0.01) {
         next.maxFps = Math.max(spec.priority === 'framerate' ? 24 : 20, previous.maxFps - 4);
       }
     }
   } else if (healthy) {
-    next.bitrateKbps = Math.min(spec.maxBitrateKbps, Math.round(previous.bitrateKbps * 1.06));
-    if (previous.scale > 1) next.scale = Math.max(1, previous.scale * 0.93);
-    if (previous.maxFps < bounds.fps) next.maxFps = Math.min(bounds.fps, previous.maxFps + 2);
+    next.bitrateKbps = Math.round(previous.bitrateKbps * 1.13);
+    if (previous.scale > range.min) next.scale = Math.max(range.min, previous.scale * 0.85);
+    if (previous.maxFps < bounds.fps) next.maxFps = Math.min(bounds.fps, previous.maxFps + 4);
   }
 
-  next.bitrateKbps = Math.max(spec.minBitrateKbps, Math.min(spec.maxBitrateKbps, next.bitrateKbps));
-  next.scale = Math.max(1, Math.min(2, Number(next.scale.toFixed(3))));
+  next.bitrateKbps = Math.max(minKbps, Math.min(capKbps, next.bitrateKbps));
+  next.scale = Math.max(range.min, Math.min(range.max, Number(next.scale.toFixed(3))));
   next.maxFps = Math.max(15, Math.min(bounds.fps, Math.round(next.maxFps)));
 
   return {
@@ -334,7 +402,7 @@ export function adaptEncoding(
     pressure,
     availableKbps,
     reason: pressure
-      ? qualityReason(sample.qualityLimitationReason) === 'bandwidth' || lossRatio > 0.03
+      ? bandwidthLimited || lossRatio > 0.03
         ? 'bandwidth'
         : qualityReason(sample.qualityLimitationReason)
       : healthy
