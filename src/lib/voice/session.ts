@@ -57,8 +57,6 @@ interface Peer {
   restartTimer: ReturnType<typeof setTimeout> | null;
   /** Bounds how long "Connecting" may last before the peer is rebuilt. */
   connectTimer: ReturnType<typeof setTimeout> | null;
-  /** Negotiations attempted for this peer; a rebuild is allowed exactly once. */
-  attempts: number;
   createdAt: number;
 }
 
@@ -70,10 +68,12 @@ const MAX_OPUS_BITRATE = 48_000;
  * with a retry path, which is what a leave/rejoin cycle needs.
  */
 export const VOICE_CONNECT_TIMEOUT_MS = 12_000;
-const MAX_NEGOTIATION_ATTEMPTS = 2;
-/** A failed peer is rebuilt automatically this many times before giving up. */
-const MAX_FAILURE_REBUILDS = 3;
-const FAILURE_REBUILD_MS = 1_500;
+/** A brief `disconnected` blip may heal itself; only then rebuild the peer. */
+const DISCONNECT_GRACE_MS = 3_500;
+/** Rebuild backoff base; capped at 15 s so recovery never gives up. */
+const REBUILD_BASE_MS = 400;
+/** Rebuilds in a row before the user is told the call is not recovering. */
+const PERSISTENT_FAILURE_ATTEMPTS = 3;
 
 function fingerprintOf(sdp: string | undefined): string | null {
   if (!sdp) return null;
@@ -331,6 +331,7 @@ export class VoiceMesh {
    * someone rejoined: their media session is new, so the old peer is unusable.
    */
   resetPeer(userId: string): void {
+    this.failures.delete(userId);
     this.closePeer(userId);
   }
 
@@ -387,7 +388,6 @@ export class VoiceMesh {
       restarting: false,
       restartTimer: null,
       connectTimer: null,
-      attempts: 1,
       createdAt: typeof performance !== 'undefined' ? performance.now() : Date.now(),
     };
     this.peers.set(userId, peer);
@@ -425,10 +425,24 @@ export class VoiceMesh {
         this.failures.delete(userId);
         if (peer.connectTimer) clearTimeout(peer.connectTimer);
         peer.connectTimer = null;
+        if (peer.restartTimer) clearTimeout(peer.restartTimer);
+        peer.restartTimer = null;
+        peer.restarting = false;
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
         this.deps.onPeerConnected?.(userId, Math.max(0, Math.round(now - peer.createdAt)));
       }
-      if (state === 'failed') this.scheduleIceRestart(peer);
+      // `failed` is final, `disconnected` may heal on its own: give that blip a
+      // few seconds, then rebuild the connection instead of leaving the call
+      // silent on "Reconnecting" until someone leaves and rejoins.
+      if (state === 'failed') {
+        this.scheduleRebuild(peer, 0, 'Voice could not reconnect. Leave and rejoin the voice channel.');
+      } else if (state === 'reconnecting') {
+        this.scheduleRebuild(
+          peer,
+          DISCONNECT_GRACE_MS,
+          'Voice could not reconnect. Leave and rejoin the voice channel.',
+        );
+      }
     };
 
     this.startMonitor();
@@ -520,81 +534,76 @@ export class VoiceMesh {
     }
   }
 
-  private scheduleIceRestart(peer: Peer): void {
+  /** Failed rebuild attempts for a peer; cleared when it connects or resets. */
+  private failures = new Map<string, number>();
+
+  /**
+   * Stops a broken media path from ending the call. Any failed negotiation or
+   * failed connection drops the peer and sends a fresh offer with a new DTLS
+   * fingerprint, so the other side accepts it as a new session too.
+   *
+   * An ICE-restart offer on the existing connection was not enough here: when
+   * the answering side had already reached `failed` it rebuilt its own
+   * connection, and the offerer rejected the answer with that new fingerprint.
+   * One network blip after minutes of talking therefore left both sides on
+   * "Reconnecting" until someone left and rejoined. Retries back off and never
+   * stop on their own while the call is open.
+   */
+  private scheduleRebuild(peer: Peer, graceMs: number, message: string): void {
     if (!peer.offerer || peer.restarting) return;
     peer.restarting = true;
-    peer.restartTimer = setTimeout(async () => {
+    const failures = this.failures.get(peer.userId) ?? 0;
+    const backoff = Math.min(15_000, REBUILD_BASE_MS * 2 ** Math.min(failures, 5));
+    const delay = Math.max(graceMs, backoff) + Math.random() * 300;
+    peer.restartTimer = setTimeout(() => {
       peer.restartTimer = null;
-      if (!this.peers.has(peer.userId)) return;
-      try {
-        const offer = await peer.pc.createOffer({ iceRestart: true });
-        await peer.pc.setLocalDescription(offer);
-        const sdp = peer.pc.localDescription?.sdp ?? offer.sdp ?? '';
-        if (sdp) this.deps.send({ t: 'voice.offer', to: peer.userId, sdp });
-      } catch {
-        // The store surfaces the failed connection state; a later rejoin retries.
-      } finally {
-        // A failed restart may recover and fail again; one attempt must not
-        // disable ICE restart for the rest of the call.
-        peer.restarting = false;
-      }
-    }, 900 + Math.random() * 400);
+      peer.restarting = false;
+      if (this.peers.get(peer.userId) !== peer) return;
+      if (peer.pc.connectionState === 'connected') return;
+      if (!this.deps.localStream()) return;
+      const count = failures + 1;
+      this.failures.set(peer.userId, count);
+      // The first attempts stay quiet: a short blip should recover without
+      // noise. A call that is still broken after several attempts tells the
+      // user what is wrong, then keeps retrying in the background.
+      if (count === PERSISTENT_FAILURE_ATTEMPTS) this.deps.onAudioError(message);
+      this.closePeer(peer.userId);
+      void this.offerTo(peer.userId);
+    }, delay);
   }
-
-  private failures = new Map<string, number>();
 
   private fail(peer: Peer, message: string): void {
     peer.state = 'failed';
     if (peer.connectTimer) clearTimeout(peer.connectTimer);
     peer.connectTimer = null;
     this.deps.onPeerState(peer.userId, 'failed');
-    // Recover on our own instead of leaving the room on "Reconnecting" until
-    // everyone rejoins. Only the side that offers rebuilds, so both sides never
-    // offer at once; the other side accepts the fresh offer as a new session.
-    const count = (this.failures.get(peer.userId) ?? 0) + 1;
-    this.failures.set(peer.userId, count);
-    if (!peer.offerer || count > MAX_FAILURE_REBUILDS) {
-      if (count > MAX_FAILURE_REBUILDS) this.deps.onAudioError(message);
-      return;
-    }
-    const userId = peer.userId;
-    setTimeout(() => {
-      const current = this.peers.get(userId);
-      if (current !== peer || peer.state === 'connected') return;
-      if (!this.deps.localStream()) return;
-      this.closePeer(userId);
-      void this.offerTo(userId);
-    }, FAILURE_REBUILD_MS);
+    // Only the side that offers rebuilds, so both sides never offer at once;
+    // the other side accepts the fresh offer as a new session.
+    this.scheduleRebuild(peer, 0, message);
   }
 
   /**
-   * One bounded negotiation window per peer. On expiry the peer is rebuilt once
-   * with a fresh connection; a second expiry is surfaced as a failure instead of
-   * an endless "Connecting".
+   * One negotiation window per peer. On expiry the offering side reports the
+   * reconnecting state and tries a fresh connection; the call keeps retrying
+   * instead of ending on "Connecting".
    */
   private startConnectTimer(peer: Peer): void {
     if (peer.connectTimer) clearTimeout(peer.connectTimer);
     peer.connectTimer = setTimeout(() => {
       peer.connectTimer = null;
-      if (!this.peers.has(peer.userId)) return;
+      if (this.peers.get(peer.userId) !== peer) return;
       if (peer.state === 'connected') return;
       // Only the offering side rebuilds. If both sides re-offered at the same
       // moment, the offers collided and the call ended in "Leave and rejoin".
       if (!peer.offerer) return;
-      if (peer.attempts >= MAX_NEGOTIATION_ATTEMPTS) {
-        this.fail(peer, 'Voice connection timed out. Leave and rejoin the voice channel.');
-        return;
-      }
-      const attempts = peer.attempts + 1;
-      this.closePeer(peer.userId);
       if (!this.deps.localStream()) {
         this.deps.onAudioError('The microphone stopped, so voice could not reconnect.');
         return;
       }
-      void this.offerTo(peer.userId).then(() => {
-        const fresh = this.peers.get(peer.userId);
-        if (fresh) fresh.attempts = attempts;
-      });
+      this.deps.onPeerState(peer.userId, 'failed');
+      this.failures.set(peer.userId, (this.failures.get(peer.userId) ?? 0) + 1);
+      this.closePeer(peer.userId);
+      void this.offerTo(peer.userId);
     }, VOICE_CONNECT_TIMEOUT_MS);
   }
 

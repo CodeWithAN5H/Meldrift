@@ -17,7 +17,6 @@ export interface RealtimeHandlers {
 }
 
 const HEARTBEAT_MS = 25_000;
-const SILENCE_LIMIT_MS = 70_000;
 const ACK_TIMEOUT_MS = 15_000;
 /** How long a failed send keeps its clientId for a manual retry. */
 const RESEND_WINDOW_MS = 2 * 60_000;
@@ -36,6 +35,8 @@ export class RealtimeConnection {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private lastSeen = 0;
+  /** When the last ping went out; a tick with no reply since means a dead socket. */
+  private lastPingAt = 0;
   private pending = new Map<string, PendingSend>();
   /** The last send the server never confirmed, reused when the same draft is retried. */
   private unconfirmed: { key: string; clientId: string; at: number } | null = null;
@@ -136,6 +137,7 @@ export class RealtimeConnection {
 
     socket.onopen = () => {
       this.lastSeen = Date.now();
+      this.lastPingAt = 0;
       this.startHeartbeat();
     };
 
@@ -204,12 +206,18 @@ export class RealtimeConnection {
     this.clearHeartbeat();
     this.heartbeatTimer = setInterval(() => {
       if (this.socket?.readyState !== WebSocket.OPEN) return;
-      if (Date.now() - this.lastSeen > SILENCE_LIMIT_MS) {
-        // The socket looks open but nothing is coming back: force a reconnect.
+      // A ping that the server never answered means the socket is dead even
+      // though the browser still reports it open. Compare with our own last
+      // ping instead of wall-clock silence: a hidden or minimised window
+      // throttles timers to about one wake-up a minute, and that is not a
+      // broken connection. Closing a healthy socket for it dropped voice
+      // after a few minutes in the background.
+      if (this.lastPingAt > 0 && this.lastSeen < this.lastPingAt) {
         this.socket.close();
         return;
       }
-      this.send({ t: 'ping', ts: Date.now() });
+      this.lastPingAt = Date.now();
+      this.send({ t: 'ping', ts: this.lastPingAt });
     }, HEARTBEAT_MS);
   }
 

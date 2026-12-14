@@ -54,9 +54,11 @@ Version: `0.7.1-alpha.1` · Updated: 2026-12-09
   `RTCPeerConnection.connectionState` values.
 - ICE server configuration comes from the server (`GET /api/voice/ice`,
   authenticated) with optional per-device overrides in Settings → Audio.
-- ICE restart on failure, signaling reconnect with capped exponential backoff
-  and jitter, voice rejoin after reconnect, and complete cleanup on leave,
-  room switch, sign-out and app close.
+- A failed or long-disconnected voice connection is rebuilt with a fresh offer
+  (new DTLS fingerprint), with growing backoff and without giving up while the
+  call stays open; signaling reconnects with capped exponential backoff and
+  jitter, voice rejoins after reconnect, and leave, room switch, sign-out and
+  app close clean up completely.
 - No duplicate peers or captures across repeated join/leave/rejoin.
 
 **M4 — Game streaming**

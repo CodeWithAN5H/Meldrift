@@ -365,27 +365,100 @@ describe('voice mesh', () => {
     mesh.closeAll();
   });
 
-  it('can attempt another ICE restart after a failed restart attempt', async () => {
+  it('rebuilds with a fresh connection when a call fails mid-way', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mesh, sent } = makeMesh();
+      await mesh.offerTo('peer-a');
+      const first = FakePeerConnection.instances[0];
+      expect(sent).toHaveLength(1);
+
+      // Minutes into a call a network blip fails the connection. The offerer
+      // drops it and offers again with a new DTLS fingerprint, so the other
+      // side also builds a fresh peer instead of rejecting the answer.
+      first.connectionState = 'failed';
+      first.onconnectionstatechange?.();
+      await vi.advanceTimersByTimeAsync(1400);
+      expect(first.closed).toBe(true);
+      expect(FakePeerConnection.instances).toHaveLength(2);
+      expect(sent.filter((event) => event.t === 'voice.offer')).toHaveLength(2);
+
+      // The new connection fails too: recovery must not be disabled for the
+      // rest of the call.
+      const second = FakePeerConnection.instances[1];
+      second.connectionState = 'failed';
+      second.onconnectionstatechange?.();
+      await vi.advanceTimersByTimeAsync(1400);
+      expect(FakePeerConnection.instances).toHaveLength(3);
+      expect(sent.filter((event) => event.t === 'voice.offer')).toHaveLength(3);
+      mesh.closeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tells the user once when recovery keeps failing, and still keeps retrying', async () => {
+    vi.useFakeTimers();
+    const onAudioError = vi.fn();
+    try {
+      FakePeerConnection.instances = [];
+      const sent: unknown[] = [];
+      const mesh = new VoiceMesh({
+        iceServers: [],
+        localStream: () => localStream,
+        send: (event) => sent.push(event),
+        onPeerState: vi.fn(),
+        onRemoteLevel: vi.fn(),
+        onAudioError,
+        createPeerConnection: (config) =>
+          new FakePeerConnection(config) as unknown as RTCPeerConnection,
+        createAudioElement: () => new FakeAudio() as unknown as HTMLAudioElement,
+        attachAudio: () => undefined,
+      });
+
+      await mesh.offerTo('peer-a');
+      // Three failed connections in a row: the call is not recovering.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const pc = FakePeerConnection.instances[attempt];
+        pc.connectionState = 'failed';
+        pc.onconnectionstatechange?.();
+        await vi.advanceTimersByTimeAsync(2500);
+      }
+      expect(onAudioError).toHaveBeenCalledTimes(1);
+      expect(onAudioError.mock.calls[0][0]).toContain('rejoin');
+
+      // The message is not repeated, and recovery still tries again.
+      const fourth = FakePeerConnection.instances[3];
+      fourth.connectionState = 'failed';
+      fourth.onconnectionstatechange?.();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(onAudioError).toHaveBeenCalledTimes(1);
+      expect(FakePeerConnection.instances.length).toBeGreaterThan(4);
+      mesh.closeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits for a brief disconnect to heal before rebuilding', async () => {
     vi.useFakeTimers();
     try {
       const { mesh, sent } = makeMesh();
       await mesh.offerTo('peer-a');
       const pc = FakePeerConnection.instances[0];
-      expect(sent).toHaveLength(1);
+      pc.connectionState = 'connected';
+      pc.onconnectionstatechange?.();
+      pc.connectionState = 'disconnected';
+      pc.onconnectionstatechange?.();
 
-      pc.connectionState = 'failed';
-      pc.onconnectionstatechange?.();
-      await vi.advanceTimersByTimeAsync(1400);
-      expect(sent.filter((event) => event.t === 'voice.offer')).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(FakePeerConnection.instances).toHaveLength(1);
+      expect(sent.filter((event) => event.t === 'voice.offer')).toHaveLength(1);
 
-      // The connection never recovered and fails again: ICE restart must still
-      // be available instead of being disabled for the rest of the call.
-      pc.connectionState = 'connecting';
-      pc.onconnectionstatechange?.();
-      pc.connectionState = 'failed';
-      pc.onconnectionstatechange?.();
-      await vi.advanceTimersByTimeAsync(1400);
-      expect(sent.filter((event) => event.t === 'voice.offer')).toHaveLength(3);
+      // It did not recover: a long disconnect becomes a fresh connection.
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(FakePeerConnection.instances).toHaveLength(2);
+      expect(pc.closed).toBe(true);
       mesh.closeAll();
     } finally {
       vi.useRealTimers();
@@ -478,7 +551,7 @@ describe('voice mesh', () => {
     mesh.closeAll();
   });
 
-  it('never stays on "connecting" forever: one rebuild, then an honest failure', async () => {
+  it('keeps retrying a connection that never connects instead of ending the call', async () => {
     vi.useFakeTimers();
     const onPeerState = vi.fn();
     try {
@@ -500,12 +573,13 @@ describe('voice mesh', () => {
       expect(FakePeerConnection.instances).toHaveLength(1);
 
       await vi.advanceTimersByTimeAsync(VOICE_CONNECT_TIMEOUT_MS + 10);
-      // One rebuild with fresh ICE instead of sitting on "Connecting".
-      expect(FakePeerConnection.instances).toHaveLength(2);
-
-      await vi.advanceTimersByTimeAsync(VOICE_CONNECT_TIMEOUT_MS + 10);
+      // One rebuild with a fresh connection instead of sitting on "Connecting".
       expect(FakePeerConnection.instances).toHaveLength(2);
       expect(onPeerState).toHaveBeenCalledWith('peer-a', 'failed');
+
+      await vi.advanceTimersByTimeAsync(VOICE_CONNECT_TIMEOUT_MS + 10);
+      // Still not connected: try again rather than leaving the call dead.
+      expect(FakePeerConnection.instances).toHaveLength(3);
       mesh.closeAll();
     } finally {
       vi.useRealTimers();
